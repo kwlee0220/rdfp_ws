@@ -59,6 +59,25 @@ def as_launch_str(value: Any) -> str:
     return str(value)
 
 
+def recorder_output_dir(config: dict[str, Any]) -> str:
+    """``image_recorder.output_dir`` 를 검증해 반환한다 — 레코더 mp4 자리의 정본이다.
+
+    launch 인자 기본값 · 수집 스크립트(``run_collect_*.sh``) · ``.rdfprc`` 의
+    ``RDFP_RECORDINGS_DIR`` 가 모두 이 함수로 읽어 같은 규칙을 따른다. 빈 값을 그대로
+    두면 :func:`as_launch_str` 가 ``None`` 을 문자열 ``"None"`` 으로 바꿔 레코더가 실행
+    위치의 ``./None/`` 에 조용히 녹화하고 적재 설정은 다른 곳을 본다. ``""`` 은 레코더
+    노드만 기동에 실패해 mp4 가 없다 — 둘 다 오류 없이 지나가므로 여기서 막는다.
+
+    Raises:
+        KeyError: ``image_recorder`` 블록이나 ``output_dir`` 키가 없는 경우.
+        ValueError: 값이 문자열이 아니거나 비었거나 공백뿐인 경우.
+    """
+    value = config["image_recorder"]["output_dir"]
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"image_recorder.output_dir must be a non-empty path, got {value!r}")
+    return value.strip()
+
+
 def declare_config_file_argument(name: str, extra: str = "") -> DeclareLaunchArgument:
     """이미지 파이프라인 YAML 경로 argument 를 선언한다.
 
@@ -172,7 +191,7 @@ def declare_image_recorder_arguments(
         ),
         DeclareLaunchArgument(
             "image_recorder_output_dir",
-            default_value=as_launch_str(ir["output_dir"]),
+            default_value=recorder_output_dir(config),
             description="Output directory for recorded MP4 files",
         ),
         # 인코딩 설정 — **녹화 시점에 비가역이라** 코드 기본값이 아니라 YAML 이

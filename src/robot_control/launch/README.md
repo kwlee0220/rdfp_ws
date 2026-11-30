@@ -132,7 +132,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 아래 §2.1~2.4 는 **백엔드 하나당 표 하나**라 "이 인자가 저쪽에서는 뭐였지" 를 보려면 표
 둘을 펼쳐야 한다. 이 표는 그 반대다 — **백엔드마다 값이 갈리는 인자만** 모았다.
 모든 백엔드에서 같은 것(`log_level` `info`, `base_frame` `panda_link0`,
-`publish_rate` `50.0`, `enable_scene` `true`, `scene_publish_rate` `2.0`)은 뺐다.
+`publish_rate` `50.0`, `enable_scene` `true`, `scene_publish_rate` `10.0`)은 뺐다.
 
 `—` 는 **그 launch 가 그 인자를 선언하지 않는다**는 뜻이다(기본값이 없는 것과 다르다).
 `$이름` 은 **다른 인자에서 파생된다**는 뜻이다.
@@ -219,7 +219,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `ee_frame` | `panda_hand` | `launch_helpers/ee_pose.py` | EE pose TF lookup 대상 프레임 |
 | `publish_rate` | `50.0` | `launch_helpers/ee_pose.py` | `/ee_pose` 발행 Hz |
 | `enable_scene` | `true` | `launch_helpers/scene.py` | 백엔드 scene 상태 노드 기동 여부 |
-| `scene_publish_rate` | `2.0` | `launch_helpers/scene.py` | `/scene/objects` 발행 Hz |
+| `scene_publish_rate` | `10.0` | `launch_helpers/scene.py` | `/scene/objects` 발행 Hz |
 
 `scene_publish_rate` 가 `publish_rate` 라는 이름을 쓰지 않는 이유는 EE pose 인자와 이름이 충돌하기 때문이다.
 
@@ -286,7 +286,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `enable_image_viewer` | **`false`** | 2026-09-20 에 뒤집혔다 — 수집 계층이 같은 이름의 인자로 자기 뷰어를 띄워 **창이 두 개**가 되고, Isaac 이 이미 뷰포트를 그린다. ⚠️ 켜려면 GUI 가 있어야 한다 |
 | `camera_image_topic` | `/isaac/camera/image_raw` | 뷰어가 구독할 토픽 |
 | `enable_scene` | **`true`** | `/scene/objects` · `/scene/reset` |
-| `scene_publish_rate` | `2.0` | |
+| `scene_publish_rate` | `10.0` | sim 시계 타이머라 sim 이 느려지면 벽시계 간격이 늘어난다. 2 Hz 에서 트윈의 `scene_objects` 가 STALE 이 됐다 |
 
 **카메라 해상도·주파수 인자가 없다.** `config/isaac_scene.json` 의 `camera` 블록이 단일
 출처이며 `setup_graph.py` 도 같은 파일을 읽는다.
@@ -303,7 +303,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `enable_image_viewer` | **`false`** | `image_viewer_node` 를 띄운다. `camera_republish` 는 **`enable_camera` 가** 띄우는데 그 기본값이 이 인자에서 파생되므로 결과적으로 함께 뜬다. 이름은 수집 계층과 같고 기본값만 다르다 |
 | `camera_compressed_topic` | `/camera_image_aligned/compressed` | 소비자가 받는 압축 토픽 — 시뮬레이터 원본(`/camera_image/compressed`)의 stamp 를 `fb_camera_restamp` 가 관절과 같은 벽시계 축으로 옮긴 출력이다(2026-09-17). `camera_republish` 가 이것을 `camera_image_topic` 으로 되살리고, 수집 계층의 세션 레코더도 같은 값을 받는다. 원본은 프로파일 `simulator.camera_compressed_topic` |
 | `enable_gripper` · `fb_gripper_command_topic` · `fb_gripper_report_topic` | `true` · — · — | `robotiq_2f_gripper_node` — 액션이 아니라 관절 목표각 토픽으로 움직인다 |
-| `enable_scene` · `scene_publish_rate` | `true` · `2.0` | `functionbay_scene_state_node`. **이 백엔드만 `/scene/reset` 을 제공하지 않는다** |
+| `enable_scene` · `scene_publish_rate` | `true` · `10.0` | `functionbay_scene_state_node`. **이 백엔드만 `/scene/reset` 을 제공하지 않는다** |
 | `fb_joint_report_topic` · `fb_finger_position` · `fb_ready_timeout` | — | 펑션베이 전용 |
 
 ### 2.4 `panda_gazebo`
@@ -462,7 +462,7 @@ ros2_control_node start
 
 ### scene 노드는 기본 on 이다
 
-`enable_scene:=false` 로 끌 수 있지만 **기본값 `true` 는 의도적**이다. 노드는 2 Hz 타이머 하나를 쓰고 `/scene/reset` 요청이 오기 전까지 아무것도 바꾸지 않는 반면, 꺼 두면 robot twin 의 `reset_scene` 이 **서비스를 찾지 못해** 실패하면서 로그에 원인이 남지 않는다.
+`enable_scene:=false` 로 끌 수 있지만 **기본값 `true` 는 의도적**이다. 노드는 10 Hz 타이머 하나를 쓰고 `/scene/reset` 요청이 오기 전까지 아무것도 바꾸지 않는 반면, 꺼 두면 robot twin 의 `reset_scene` 이 **서비스를 찾지 못해** 실패하면서 로그에 원인이 남지 않는다.
 
 MoveIt 계획 파이프라인은 셋이 로드된다: OMPL, PILZ, CHOMP.
 

@@ -30,6 +30,10 @@ from sensor_msgs.msg import JointState
 from rcl_interfaces.srv import GetParameters
 
 from robot_control.errors import PlanningError
+# 실행 시작 알림은 스트리머도 쓰므로 가벼운 모듈에 두고 여기서 다시 내보낸다.
+from robot_control.moveit.execution_start import (  # noqa: F401
+    ExecutionStart, ExecutionStartCallback, notify_execution_start
+)
 from robot_control.ros2_utils import (
     await_future_spin, await_future_spin_nospin, check_timeout_and_get_remains
 )
@@ -568,7 +572,9 @@ class MoveGroupClient(abc.ABC):
                                    velocity_scaling: Optional[float] = None,
                                    planning_time: float = DEFAULT_PLANNING_TIME,
                                    tolerance: float = DEFAULT_JOINT_TOLERANCE,
-                                   externally_spun: bool = False) -> Future:
+                                   externally_spun: bool = False,
+                                   on_execution_start: Optional[ExecutionStartCallback] = None
+                                   ) -> Future:
         """:meth:`move_to_named_target` 의 비동기 버전.
 
         Args:
@@ -578,6 +584,8 @@ class MoveGroupClient(abc.ABC):
             tolerance: 각 관절 목표의 허용 오차(라디안).
             externally_spun: executor 가 다른 스레드에서 Node 를 spin 중이면
                 ``True``. 스트리밍 구현에서만 의미가 있고, 액션 구현은 무시한다.
+            on_execution_start: 계획이 끝나 실행을 시작하는 순간 한 번 불린다
+                (:class:`ExecutionStart`). 계획이 실패하면 불리지 않는다.
 
         Returns:
             최종 결과를 담는 ``Future``.
@@ -616,7 +624,8 @@ class MoveGroupClient(abc.ABC):
                              velocity_scaling: Optional[float] = None,
                              planning_time: float = DEFAULT_PLANNING_TIME,
                              tolerance: float = DEFAULT_JOINT_TOLERANCE,
-                             externally_spun: bool = False) -> Future:
+                             externally_spun: bool = False,
+                             on_execution_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`move_to_joints` 의 비동기 버전.
 
         Args:
@@ -626,6 +635,7 @@ class MoveGroupClient(abc.ABC):
             tolerance: 각 관절 목표의 허용 오차(라디안).
             externally_spun: executor 가 다른 스레드에서 Node 를 spin 중이면
                 ``True``. 스트리밍 구현에서만 의미가 있고, 액션 구현은 무시한다.
+            on_execution_start: 실행을 시작하는 순간 한 번 불린다 (:class:`ExecutionStart`).
 
         Returns:
             최종 결과를 담는 ``Future``.
@@ -663,8 +673,13 @@ class MoveGroupClient(abc.ABC):
                                 fraction_threshold: Optional[float] = None,
                                 max_step: Optional[float] = None,
                                 jump_threshold: Optional[float] = None,
-                                externally_spun: bool = False) -> Future:
+                                externally_spun: bool = False,
+                                on_execution_start: Optional[ExecutionStartCallback] = None
+                                ) -> Future:
         """:meth:`follow_trajectory` 의 비동기 버전.
+
+        ``on_execution_start`` 는 계획이 끝나 실행을 시작하는 순간 한 번 불린다
+        (:class:`ExecutionStart`). 계획 비율 미달 등으로 실행하지 않으면 불리지 않는다.
 
         Returns:
             :class:`CartesianPathResult` 로 resolve 되는 ``Future``. 실패하면 예외가

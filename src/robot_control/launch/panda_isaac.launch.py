@@ -227,8 +227,9 @@ def declare_isaac_arguments() -> list[DeclareLaunchArgument]:
             ),
         ),
         DeclareLaunchArgument(
-            'scene_publish_rate', default_value='2.0',
-            description='/scene/objects 발행 Hz',
+            'scene_publish_rate', default_value='10.0',
+            description=('/scene/objects 발행 Hz. sim 시계로 도는 타이머라 sim 이 느려지면 벽시계 '
+                         '간격이 늘어난다 — 트윈의 staleness 판정에 여유를 두려고 짧게 둔다'),
         ),
     ]
 

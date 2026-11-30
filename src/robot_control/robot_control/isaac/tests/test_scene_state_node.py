@@ -414,3 +414,89 @@ def test_frame_list_says_when_it_is_truncated():
     node = _resolved_node([BLOCK], many)
     line = _heartbeats(node)[-1]
     assert 'more)' in line, line
+
+
+# ----- 두 단계 배치 — 이전 자리에 남은 물체가 새 자리를 밀지 않게 ----------------
+
+from robot_control.isaac.scene_state_node import parked_pose             # noqa: E402
+
+
+class _TwoPassStub:
+    """`_on_reset` 의 배치 순서만 본다 — 서비스 호출은 기록으로 바꾼다."""
+
+    def __init__(self, fail_on=None) -> None:
+        self._root_prim = '/World/Scene'
+        self._by_name = {
+            'block_a': {'name': 'block_a', 'type': 'box', 'dimensions': [0.05, 0.05, 0.05]},
+            'cylinder_a': {'name': 'cylinder_a', 'type': 'cylinder', 'dimensions': [0.06, 0.03]},
+        }
+        self.calls = []
+        self._fail_on = fail_on
+
+        class _Ready:
+            def service_is_ready(self):
+                return True
+        self._set_cli = self._get_cli = _Ready()
+
+    _entity_path = IsaacSceneStateNode._entity_path
+    _check_known = IsaacSceneStateNode._check_known
+    _park = IsaacSceneStateNode._park
+    _on_reset = IsaacSceneStateNode._on_reset
+
+    def _set_state(self, entity, pose):
+        self.calls.append(('park', entity, pose.position.z))
+        return object()
+
+    def _place(self, obj):
+        self.calls.append(('place', self._entity_path(obj.name)))
+        return f'{obj.name} failed' if obj.name == self._fail_on else None
+
+    def _fail(self, response, message):
+        response.success = False
+        response.message = message
+        return response
+
+    def get_logger(self):
+        class _Log:
+            def info(self, *_):
+                pass
+        return _Log()
+
+
+def _reset_request(*names):
+    from rdfp_msgs.srv import ResetScene
+    request = ResetScene.Request()
+    for i, name in enumerate(names):
+        obj = _obj(name, *(('box', (0.05, 0.05, 0.05)) if name == 'block_a'
+                           else ('cylinder', (0.06, 0.03))))
+        obj.pose = _pose(0.4, -0.1 + 0.2 * i, 0.33)
+        request.objects.append(obj)
+    return request, ResetScene.Response()
+
+
+def test_every_object_is_parked_before_any_is_placed():
+    """새 자리를 이전 배치의 물체가 차지하고 있으면 먼저 놓은 물체가 밀린다 (2026-11-28)."""
+    stub = _TwoPassStub()
+    request, response = _reset_request('block_a', 'cylinder_a')
+    assert stub._on_reset(request, response).success
+    kinds = [c[0] for c in stub.calls]
+    assert kinds == ['park', 'park', 'place', 'place']
+
+
+def test_a_failed_placement_still_places_the_rest():
+    """중간에 그만두면 남은 물체가 공중에 비킨 채 떨어져 씬이 엉뚱해진다."""
+    stub = _TwoPassStub(fail_on='block_a')
+    request, response = _reset_request('block_a', 'cylinder_a')
+    result = stub._on_reset(request, response)
+    assert not result.success and 'block_a failed' in result.message
+    assert [c for c in stub.calls if c[0] == 'place'] == [
+        ('place', '/World/Scene/block_a'), ('place', '/World/Scene/cylinder_a')]
+
+
+def test_parked_pose_is_above_the_target_and_staggered():
+    target = _pose(0.42, -0.10, 0.325, qz=0.3826834, qw=0.9238795)
+    first, second = parked_pose(target, 0), parked_pose(target, 1)
+    assert (first.position.x, first.position.y) == (0.42, -0.10)
+    assert first.position.z >= target.position.z + 0.9
+    assert second.position.z > first.position.z
+    assert first.orientation == target.orientation

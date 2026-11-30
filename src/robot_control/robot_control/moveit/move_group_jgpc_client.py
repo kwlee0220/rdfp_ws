@@ -8,6 +8,7 @@ from geometry_msgs.msg import Pose
 from moveit_msgs.msg import MoveItErrorCodes, RobotTrajectory
 
 from robot_control.errors import PlanningError
+from robot_control.moveit.execution_start import ExecutionStartCallback
 from robot_control.moveit.move_group_client import (
     DEFAULT_JOINT_TOLERANCE,
     DEFAULT_PLANNING_TIME,
@@ -155,7 +156,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                                    tolerance: float = DEFAULT_JOINT_TOLERANCE,
                                    time_scaling: float = 1.0,
                                    publish_rate: Optional[float] = None,
-                                   externally_spun: bool = False) -> Future:
+                                   externally_spun: bool = False,
+                                   on_execution_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`move_to_named_target` 의 비동기 버전.
 
         Returns:
@@ -164,7 +166,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
         return self.move_to_named_target_streamed_async(
             name, velocity_scaling=velocity_scaling, planning_time=planning_time,
             tolerance=tolerance, time_scaling=time_scaling, publish_rate=publish_rate,
-            externally_spun=externally_spun
+            externally_spun=externally_spun, on_execution_start=on_execution_start
         )
 
     def move_to_joints(self, joint_values: dict[str, float], *,
@@ -191,7 +193,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                              tolerance: float = DEFAULT_JOINT_TOLERANCE,
                              time_scaling: float = 1.0,
                              publish_rate: Optional[float] = None,
-                             externally_spun: bool = False) -> Future:
+                             externally_spun: bool = False,
+                             on_execution_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`move_to_joints` 의 비동기 버전.
 
         Returns:
@@ -200,7 +203,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
         return self.move_to_joints_streamed_async(
             joint_values, velocity_scaling=velocity_scaling, planning_time=planning_time,
             tolerance=tolerance, time_scaling=time_scaling, publish_rate=publish_rate,
-            externally_spun=externally_spun
+            externally_spun=externally_spun, on_execution_start=on_execution_start
         )
 
     def move_to_joints_streamed(self, joint_values: dict[str, float], *,
@@ -248,7 +251,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                                       tolerance: float = DEFAULT_JOINT_TOLERANCE,
                                       time_scaling: float = 1.0,
                                       publish_rate: Optional[float] = None,
-                                      externally_spun: bool = False,) -> Future:
+                                      externally_spun: bool = False,
+                                      on_execution_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`move_to_joints_streamed` 의 비동기 버전.
 
         계획은 콜백 체인으로, 스트리밍은 별도 스레드에서 수행한다.
@@ -279,7 +283,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                     velocity_scaling=self._resolve_velocity_scaling(velocity_scaling),
                     publish_rate=self._rate(publish_rate),
                     externally_spun=externally_spun,
-                    target=_joint_target(trajectory, OPERATION_JOINTS)
+                    target=_joint_target(trajectory, OPERATION_JOINTS),
+                    on_start=on_execution_start
                 )
                 stream_future.add_done_callback(_on_stream_done)
             except Exception as exc:
@@ -380,7 +385,9 @@ class MoveGroupJgpcClient(MoveGroupClient):
                                 jump_threshold: Optional[float] = None,
                                 time_scaling: float = 1.0,
                                 publish_rate: Optional[float] = None,
-                                externally_spun: bool = False) -> Future:
+                                externally_spun: bool = False,
+                                on_execution_start: Optional[ExecutionStartCallback] = None
+                                ) -> Future:
         """:meth:`follow_trajectory` 의 비동기 버전.
 
         ``plan_trajectory_async`` → 계획 완료 콜백(검증/스케일링) → 스트리밍
@@ -455,7 +462,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                     velocity_scaling=vs,        # R1 기록용
                     publish_rate=self._rate(publish_rate),
                     externally_spun=externally_spun,
-                    target=goal
+                    target=goal,
+                    on_start=on_execution_start
                 )
                 stream_future.add_done_callback(_on_stream_done)
             except Exception as exc:
@@ -577,7 +585,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                                             tolerance: float = DEFAULT_JOINT_TOLERANCE,
                                             time_scaling: float = 1.0,
                                             publish_rate: Optional[float] = None,
-                                            externally_spun: bool = False,) -> Future:
+                                            externally_spun: bool = False,
+                                            on_execution_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`move_to_named_target_streamed` 의 비동기 버전.
 
         계획은 콜백 체인으로, 스트리밍은 별도 스레드에서 수행한다. Tk GUI 처럼
@@ -620,7 +629,8 @@ class MoveGroupJgpcClient(MoveGroupClient):
                     velocity_scaling=self._resolve_velocity_scaling(velocity_scaling),
                     publish_rate=self._rate(publish_rate),
                     externally_spun=externally_spun,
-                    target=_joint_target(trajectory, OPERATION_NAMED_TARGET)
+                    target=_joint_target(trajectory, OPERATION_NAMED_TARGET),
+                    on_start=on_execution_start
                 )
                 stream_future.add_done_callback(_on_stream_done)
             except Exception as exc:

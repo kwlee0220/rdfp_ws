@@ -22,8 +22,8 @@ JSON**(``config/isaac_scene.json``)을 읽는다. 두 곳에 적으면 조용히
 (`simulation_interfaces`)를 부른다.
 
     /scene/reset (rdfp_msgs/ResetScene)   ← 트윈. mock 과 **같은 계약**이다
-        -> 물체마다 /set_entity_state (simulation_interfaces)
-        -> 읽어서 확인 /get_entity_state
+        -> ① 모든 물체를 목표 위 공중으로 비킨다 /set_entity_state (simulation_interfaces)
+        -> ② 물체마다 목표에 놓고 /set_entity_state, 읽어서 확인 /get_entity_state
 
 **응답을 믿지 않고 읽어서 확인한다.** 실측(2026-09-02)에서 `result=1` 이고 메시지도
 `Successfully set state ...` 인데 **pose 가 그대로인 경우**가 있었다(rigid body 가 아닌
@@ -83,6 +83,9 @@ _ORIENTATION_TOLERANCE = 1e-3
 # 허용 오차에 더한다. 30 ms 면 4.4 mm 라 고정 1 mm 로는 정상 배치도 실패로 읽힌다
 # (실측 2026-09-02: 공중 배치가 그렇게 거부됐다).
 _GRAVITY_M_S2 = 9.81
+# 두 단계 배치에서 물체를 비키는 높이(목표 z 위)와, 순번마다 더 띄우는 간격.
+_PARK_LIFT_M = 1.0
+_PARK_STEP_M = 0.15
 
 # `SceneObjects.msg` 가 권장하는 QoS. **구독 측도 맞춰야 한다** — volatile 로
 # 구독하면 매칭 자체가 되지 않아 값이 영영 오지 않는다.
@@ -102,6 +105,23 @@ def _drift_allowance(elapsed_sec: float) -> float:
     공중 배치가 늘 거부된다.
     """
     return 0.5 * _GRAVITY_M_S2 * elapsed_sec * elapsed_sec
+
+
+def parked_pose(target: Any, index: int) -> Any:
+    """두 단계 배치의 첫 단계 자리 — 목표와 같은 x·y·자세에서 위로 띄운다.
+
+    높이는 팔이 닿지 않는 곳이어야 한다(비킨 물체가 팔에 걸리면 둘째 단계 전에 밀린다).
+    1 m 를 자유낙하하는 데 약 0.45 s 가 걸리고, 둘째 단계는 물체 하나에 수십 ms 라 그 전에
+    내려놓는다.
+    """
+    from geometry_msgs.msg import Pose
+
+    park = Pose()
+    park.position.x = target.position.x
+    park.position.y = target.position.y
+    park.position.z = target.position.z + _PARK_LIFT_M + _PARK_STEP_M * index
+    park.orientation = target.orientation
+    return park
 
 
 def _same_pose(actual: Any, wanted: Any, elapsed_sec: float = 0.0) -> bool:
@@ -292,10 +312,26 @@ class IsaacSceneStateNode(Node):
             if problem is not None:
                 return self._fail(response, problem)
 
-        for obj in request.objects:
-            problem = self._place(obj)
+        # **두 단계로 놓는다.** 하나씩 바로 놓으면, 먼저 놓은 물체의 새 자리를 아직 옮기지
+        # 않은 물체가 **이전 배치의 자리**에서 차지하고 있을 수 있다 — PhysX 가 파고든 둘을
+        # 떼어 내며 먼저 놓은 물체를 밀어내고, 확인에서 'did not move' 로 실패한다
+        # (2026-11-28 실측: 블록이 7 mm 밀렸다). 블록과 실린더가 영역을 공유해 자리가
+        # 바뀔 수 있게 하면서 생겼고, 서로 자리를 맞바꾸는 배치는 순서만으로 풀 수 없다.
+        # 그래서 ① 모든 물체를 각자 목표 위 공중으로 비킨 뒤 ② 하나씩 내려놓고 확인한다.
+        for index, obj in enumerate(request.objects):
+            problem = self._park(obj, index)
             if problem is not None:
                 return self._fail(response, problem)
+
+        # 하나가 실패해도 나머지는 마저 놓는다 — 그만두면 남은 물체가 공중에 비킨 채로
+        # 떨어져 씬이 레시피와 전혀 다른 상태가 된다. 보고는 첫 실패로 한다.
+        first_problem = None
+        for obj in request.objects:
+            problem = self._place(obj)
+            if problem is not None and first_problem is None:
+                first_problem = problem
+        if first_problem is not None:
+            return self._fail(response, first_problem)
 
         response.success = True
         response.message = ''
@@ -327,13 +363,22 @@ class IsaacSceneStateNode(Node):
                     'Isaac cannot change geometry')
         return None
 
-    def _place(self, obj: SceneObject) -> Optional[str]:
-        """물체 하나를 옮기고 **읽어서 확인한다.** 문제가 있으면 사유를 돌려준다."""
-        entity = self._entity_path(obj.name)
+    def _park(self, obj: SceneObject, index: int) -> Optional[str]:
+        """물체를 목표 자리 바로 위 공중으로 비킨다. 확인은 하지 않는다(곧 떨어진다).
 
+        x·y 는 목표와 같다 — 레시피의 `min_separation` 이 목표끼리의 간격을 지키므로 공중에서도
+        서로 부딪히지 않는다. 그래도 같은 x·y 를 받는 경우에 대비해 순번마다 높이를 더 띄운다.
+        """
+        park = parked_pose(obj.pose, index)
+        if self._set_state(self._entity_path(obj.name), park) is None:
+            return f"{_SET_ENTITY_STATE} did not respond for '{self._entity_path(obj.name)}'"
+        return None
+
+    def _set_state(self, entity: str, pose: Any) -> Optional[Any]:
+        """`/set_entity_state` 로 pose 를 쓰고 속도를 0 으로 둔다. 응답이 없으면 ``None``."""
         set_request = SetEntityState.Request()
         set_request.entity = entity
-        set_request.state.pose = obj.pose
+        set_request.state.pose = pose
         # twist 를 명시적으로 0 으로 둔다. 굴러가던 물체를 옮기기만 하면 속도가 남아
         # 놓자마자 다시 움직인다.
         set_request.state.twist.linear.x = 0.0
@@ -342,9 +387,14 @@ class IsaacSceneStateNode(Node):
         set_request.state.twist.angular.x = 0.0
         set_request.state.twist.angular.y = 0.0
         set_request.state.twist.angular.z = 0.0
+        return self._await(self._set_cli.call_async(set_request), _SET_ENTITY_STATE)
+
+    def _place(self, obj: SceneObject) -> Optional[str]:
+        """물체 하나를 옮기고 **읽어서 확인한다.** 문제가 있으면 사유를 돌려준다."""
+        entity = self._entity_path(obj.name)
 
         sent_at = time.monotonic()
-        result = self._await(self._set_cli.call_async(set_request), _SET_ENTITY_STATE)
+        result = self._set_state(entity, obj.pose)
         if result is None:
             return f"{_SET_ENTITY_STATE} did not respond for '{entity}'"
 

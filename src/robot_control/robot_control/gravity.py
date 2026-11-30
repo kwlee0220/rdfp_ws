@@ -42,12 +42,45 @@ from typing import Optional
 
 import math
 import os
+import re
 
 import numpy as np
 
 from robot_control.backend_profiles import BACKEND_PROFILES
 
 GRAVITY = np.array([0.0, 0.0, -9.81])
+
+# `<collision>` 안의 `<material>` 에 대해 `urdf_parser_py` 가 내는 경고 — :func:`_load_urdf` 가 거른다.
+_COLLISION_MATERIAL_WARNING = re.compile(r'Unknown tag "material" in .*/collision\[\d+\]$')
+
+
+def _load_urdf(urdf_path: str):
+    """URDF 를 읽되 `<collision>` 안의 `<material>` 경고만 걸러 낸다.
+
+    벤더 URDF(`panda_ftsensor_robotiq`)가 `panda_link0`~`7` 의 `<collision>` 에 `<material>` 을
+    두는데, URDF 규격에서 `<material>` 은 `<visual>` 전용이라 `urdf_parser_py` 가 링크마다
+    `Unknown tag "material"` 을 stderr 에 찍는다 — 보상을 켠 씬에서 스트리밍 클라이언트를 만들
+    때마다 8줄이다. 파서는 그 태그를 버리고 여기서 쓰는 것은 관성(질량 · COM)뿐이라 결과와
+    무관하다. 벤더 asset 이라 파일은 고치지 않는다.
+
+    **다른 경고는 그대로 내보낸다** — 질량이 빠진 링크 같은 진짜 문제까지 숨기면 안 된다.
+    파서가 경고를 모듈 전역 ``core.on_error`` 로 내므로 읽는 동안만 바꿔 끼우고 되돌린다.
+    """
+    from urdf_parser_py.urdf import URDF
+    from urdf_parser_py.xml_reflection import core
+
+    original = core.on_error
+
+    def _drop_collision_material(message: str) -> None:
+        if _COLLISION_MATERIAL_WARNING.match(message):
+            return
+        original(message)
+
+    core.on_error = _drop_collision_material
+    try:
+        return URDF.from_xml_file(urdf_path)
+    finally:
+        core.on_error = original
 
 
 def _rpy_to_matrix(roll: float, pitch: float, yaw: float) -> np.ndarray:
@@ -74,8 +107,6 @@ class GravityCompensator:
 
     def __init__(self, urdf_path: str, joint_names, kp, *, root_link: Optional[str] = None,
                  scale: float = 1.0) -> None:
-        from urdf_parser_py.urdf import URDF
-
         self.path = urdf_path
         self.joint_names: list = list(joint_names)
         if not self.joint_names:
@@ -91,7 +122,7 @@ class GravityCompensator:
             raise ValueError(f'every kp must be > 0, got {kp_list}')
         self.kp = np.array(kp_list)
 
-        self._robot = URDF.from_xml_file(urdf_path)
+        self._robot = _load_urdf(urdf_path)
         self._links = {link.name: link for link in self._robot.links}
         self._joints = {joint.name: joint for joint in self._robot.joints}
         missing = [n for n in self.joint_names if n not in self._joints]

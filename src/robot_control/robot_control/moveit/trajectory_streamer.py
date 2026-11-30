@@ -31,6 +31,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray
 from trajectory_msgs.msg import JointTrajectory
 
+from robot_control.moveit.execution_start import ExecutionStartCallback, notify_execution_start
 from robot_control.moveit.motion_event_publisher import (
     RESULT_ABORTED,
     RESULT_SUCCEEDED,
@@ -236,7 +237,8 @@ class TrajectoryStreamer:
                stop_event: Optional[threading.Event] = None,
                joint_names_timeout: float = DEFAULT_JOINT_NAMES_TIMEOUT_SEC,
                externally_spun: bool = False,
-               target: Optional[OperationTarget] = None) -> int:
+               target: Optional[OperationTarget] = None,
+               on_start: Optional[ExecutionStartCallback] = None) -> int:
         """계획된 trajectory 를 ``time_from_start`` 시각에 맞춰 발행한다(블로킹).
 
         각 point 를 궤적이 지정한 상대 시각에 발행하므로, 호출은 궤적 길이만큼
@@ -263,6 +265,8 @@ class TrajectoryStreamer:
             externally_spun: joint 순서 자동 조회 시 Node 를 직접 spin 할지 여부.
                 :meth:`resolve_joint_names` 참고. joint 순서가 이미 확정되어
                 있으면 사용되지 않는다.
+            on_start: 첫 명령을 보내기 직전(R1 발행 직후)에 한 번 불린다. 길이는 재생 배율을
+                반영한 **실제 재생 시간**이다(마지막 발행 샘플의 시각).
 
         Returns:
             실제로 발행한 명령 개수. ``publish_rate`` 를 주면 궤적 point 수와
@@ -319,6 +323,8 @@ class TrajectoryStreamer:
         ctx = MotionContext.from_target(
             target, operation_id=operation_id or '', stamp=t0,
             duration_sec=trajectory_duration_sec(joint_trajectory))
+        notify_execution_start(on_start, self._node, operation_id=operation_id or '',
+                               duration_sec=samples[-1][0] if samples else 0.0)
 
         started_at = time.monotonic()
         try:
@@ -366,7 +372,8 @@ class TrajectoryStreamer:
                      stop_event: Optional[threading.Event] = None,
                      joint_names_timeout: float = DEFAULT_JOINT_NAMES_TIMEOUT_SEC,
                      externally_spun: bool = False,
-                     target: Optional[OperationTarget] = None) -> Future:
+                     target: Optional[OperationTarget] = None,
+                     on_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`stream` 을 별도 스레드에서 실행하고 Future 를 반환한다.
 
         Tk GUI 처럼 호출 스레드를 블로킹할 수 없는 환경에서 사용한다.
@@ -398,7 +405,7 @@ class TrajectoryStreamer:
                                         stop_event=stop_event,
                                         joint_names_timeout=joint_names_timeout,
                                         externally_spun=externally_spun,
-                                        target=target)
+                                        target=target, on_start=on_start)
                 result_future.set_result(published)
             except Exception as exc:   # noqa: BLE001
                 result_future.set_exception(exc)

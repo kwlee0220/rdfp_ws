@@ -43,7 +43,9 @@ from robot_control.moveit.move_group_client import (
     _JOINT_GOAL_LABEL,
     _validate_joint_values,
     _validate_trajectory,
+    ExecutionStartCallback,
     moveit_error_name,
+    notify_execution_start,
     planning_error,
 )
 from robot_control.ros2_utils import await_future_spin, check_timeout_and_get_remains
@@ -363,7 +365,9 @@ class MoveGroupJtcClient(MoveGroupClient):
                                    velocity_scaling: Optional[float] = None,
                                    planning_time: float = DEFAULT_PLANNING_TIME,
                                    tolerance: float = DEFAULT_JOINT_TOLERANCE,
-                                   externally_spun: bool = False) -> Future:
+                                   externally_spun: bool = False,
+                                   on_execution_start: Optional[ExecutionStartCallback] = None
+                                   ) -> Future:
         """SRDF의 named target으로 로봇을 비동기 이동시킨다.
 
         캐시가 비어 있으면 ``get_parameters`` 서비스 호출(SRDF 조회) →
@@ -397,7 +401,8 @@ class MoveGroupJtcClient(MoveGroupClient):
             self._execute_joint_goal_async(
                 joint_values, velocity_scaling=vs, planning_time=planning_time,
                 tolerance=tolerance, what=what, operation=OPERATION_NAMED_TARGET,
-                externally_spun=externally_spun, result_future=result_future
+                externally_spun=externally_spun, result_future=result_future,
+                on_execution_start=on_execution_start
             )
 
         # SRDF 캐시가 있으면 바로 이동, 없으면 비동기 조회 후 이동
@@ -450,7 +455,9 @@ class MoveGroupJtcClient(MoveGroupClient):
                                   velocity_scaling: float, planning_time: float,
                                   tolerance: float, what: str, operation: str,
                                   externally_spun: bool = False,
-                                  result_future: Optional[Future] = None) -> Future:
+                                  result_future: Optional[Future] = None,
+                                  on_execution_start: Optional[ExecutionStartCallback] = None
+                                  ) -> Future:
         """joint 값 목표를 MoveGroup 액션으로 계획·실행한다(비동기).
 
         ``move_to_named_target_async`` 와 ``move_to_joints_async`` 가 공유하는
@@ -504,6 +511,9 @@ class MoveGroupJtcClient(MoveGroupClient):
                 # R1: goal 을 보내기 **직전**에 실행 궤적을 발행한다 (t₀).
                 ctx = self._begin_motion(trajectory, velocity_scaling, operation=operation,
                                          target_joint_names=names, target_joint_values=values)
+                if on_execution_start is not None:
+                    notify_execution_start(on_execution_start, self._node,
+                                           operation_id=ctx.operation_id, duration_sec=ctx.duration_sec)
                 self._node.get_logger().info('Sending goal (async)...')
                 goal_msg = ExecuteTrajectory.Goal(trajectory=trajectory)
                 goal_future = self._trajectory_follower.send_goal_async(goal_msg)
@@ -627,7 +637,8 @@ class MoveGroupJtcClient(MoveGroupClient):
                              velocity_scaling: Optional[float] = None,
                              planning_time: float = DEFAULT_PLANNING_TIME,
                              tolerance: float = DEFAULT_JOINT_TOLERANCE,
-                             externally_spun: bool = False) -> Future:
+                             externally_spun: bool = False,
+                             on_execution_start: Optional[ExecutionStartCallback] = None) -> Future:
         """:meth:`move_to_joints` 의 비동기 버전.
 
         ⚠️ **``externally_spun`` 을 정확히 줘야 한다.** 계획·실행을 나눈 뒤로
@@ -647,7 +658,7 @@ class MoveGroupJtcClient(MoveGroupClient):
         return self._execute_joint_goal_async(
             values, velocity_scaling=vs, planning_time=planning_time,
             tolerance=tolerance, what=_JOINT_GOAL_LABEL, operation=OPERATION_JOINTS,
-            externally_spun=externally_spun
+            externally_spun=externally_spun, on_execution_start=on_execution_start
         )
 
     def follow_trajectory(self, waypoints: list[Pose], *,
@@ -701,7 +712,9 @@ class MoveGroupJtcClient(MoveGroupClient):
                                 fraction_threshold: Optional[float] = None,
                                 max_step: Optional[float] = None,
                                 jump_threshold: Optional[float] = None,
-                                externally_spun: bool = False) -> Future:
+                                externally_spun: bool = False,
+                                on_execution_start: Optional[ExecutionStartCallback] = None
+                                ) -> Future:
         """waypoint 경로를 비동기로 계획하고 실행한다.
 
         ``plan_trajectory_async`` → 계획 완료 콜백 → ``send_goal_async`` →
@@ -787,6 +800,9 @@ class MoveGroupJtcClient(MoveGroupClient):
                 # R1: goal 을 보내기 **직전**에 실행 궤적을 발행한다 (t₀).
                 ctx = self._begin_motion(trajectory, vs, operation=OPERATION_CARTESIAN,
                                          target_pose=goal_pose)
+                if on_execution_start is not None:
+                    notify_execution_start(on_execution_start, self._node,
+                                           operation_id=ctx.operation_id, duration_sec=ctx.duration_sec)
                 goal_msg = ExecuteTrajectory.Goal(trajectory=trajectory)
                 goal_future = self._trajectory_follower.send_goal_async(goal_msg)
                 goal_future.add_done_callback(_on_goal_response)

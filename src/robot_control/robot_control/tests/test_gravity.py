@@ -214,3 +214,27 @@ def test_describe_follows_the_profile():
             assert spec['urdf_package'] in text, backend
         else:
             assert '없음' in text, backend
+
+
+def test_vendor_urdf_loads_without_collision_material_warnings(capsys):
+    """벤더 URDF 의 `<collision>` 안 `<material>` 경고 8줄이 안 찍힌다 (2026-11-27)."""
+    GravityCompensator(_urdf_path(), ARM_JOINTS, 2000.0)
+    assert 'Unknown tag "material"' not in capsys.readouterr().err
+
+
+def test_other_urdf_warnings_still_reach_stderr(tmp_path, capsys):
+    """거르는 것은 collision 의 material 하나뿐이다 — 다른 경고까지 숨기면 진짜 문제를 놓친다."""
+    from urdf_parser_py.xml_reflection import core
+
+    from robot_control.gravity import _load_urdf
+
+    urdf = tmp_path / 'r.urdf'
+    urdf.write_text('<robot name="r"><link name="a"><bogus/>'
+                    '<collision><material name="m"/><geometry><box size="1 1 1"/></geometry>'
+                    '</collision></link></robot>')
+    before = core.on_error
+    _load_urdf(str(urdf))
+    err = capsys.readouterr().err
+    assert 'Unknown tag "bogus"' in err
+    assert 'Unknown tag "material"' not in err
+    assert core.on_error is before          # 읽은 뒤 원래 처리기로 되돌린다

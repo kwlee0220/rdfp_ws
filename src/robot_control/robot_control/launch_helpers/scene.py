@@ -58,7 +58,10 @@ def declare_scene_arguments() -> list[DeclareLaunchArgument]:
         ),
         DeclareLaunchArgument(
             "scene_publish_rate",
-            default_value="2.0",
+            default_value="10.0",
+            # 트윈이 `scene_objects` 의 신선도를 벽시계로 판정하는데, Isaac 처럼 sim 시계로
+            # 도는 스택에서는 sim 이 느려지면 발행 간격이 벽시계로 늘어난다. 2 Hz 일 때
+            # 파지 직후 STALE 이 났다(2026-11-28) — 주기를 짧게 둬 여유를 만든다.
             description="Scene object publish rate in Hz",
         ),
     ]

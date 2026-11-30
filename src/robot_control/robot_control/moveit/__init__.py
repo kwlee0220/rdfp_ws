@@ -1,4 +1,5 @@
 from .move_group_client import CartesianPathResult, MoveGroupClient
+from .execution_start import ExecutionStart
 from robot_control.backend_profiles import BACKEND_PROFILES, backends
 from .move_group_factory import (
     CLIENT_MODES,
@@ -15,6 +16,7 @@ __all__ = [
     'BACKEND_PROFILES',
     'CLIENT_MODES',
     'CartesianPathResult',
+    'ExecutionStart',
     'MoveGroupClient',
     'MoveGroupJgpcClient',
     'MoveGroupJtcClient',
