@@ -102,7 +102,7 @@ rdfpctl doctor --db     # DB 접속까지 시험한다
 0 failed, 0 warning(s)
 ```
 
-각 항목은 `OK` · `WARN` · `FAIL` · `INFO` 중 하나로 표시되고, 문제가 있으면 해결 방법이 바로 아래 줄에 출력된다. `FAIL` 이 하나라도 있으면 종료 코드가 1 이다. 점검 항목 전체는 5.6.1절에 있다.
+각 항목은 `OK` · `WARN` · `FAIL` · `INFO` 중 하나로 표시되고, 문제가 있으면 해결 방법이 바로 아래 줄에 출력된다. `FAIL` 이 하나라도 있으면 종료 코드가 1 이다. 점검 항목 전체는 5.6.1절에 있다. 명령을 실행할 때마다 `rdfpctl` 이 자동으로 확인하는 것과, `doctor` 로도 드러나지 않는 것은 6.8절에 있다.
 
 ### 2.3 첫 명령 실행
 
@@ -556,6 +556,120 @@ rdfpctl: unknown backend 'panda_mock' (choices: panda_isaac, panda_functionbay)
 | 1 | 워크스페이스나 `.rdfprc` 를 찾지 못했다 · `doctor` 에 FAIL 이 있다 |
 | 127 | 하위 명령을 실행할 수 없다 |
 | `.rdfprc` 의 종료 코드 | `.rdfprc` 적용이 실패했다 |
+
+### 6.8 실행 전에 확인하는 것과 확인하지 않는 것
+
+`rdfpctl` 이 하위 명령을 실행하기 전에 확인하는 것은 **자리와 존재**다. 설정 **값**이 맞는지는 실행된 하위 명령이 판단한다. 미리 확인하려면 `--dry-run`(2.3절 · 6.5절)과 `doctor`(2.2절 · 5.6.1절)를 쓴다.
+
+#### 6.8.1 명령마다 자동으로 확인하는 순서
+
+| 순서 | 확인 | 실패하면 |
+|---|---|---|
+| 1 | 워크스페이스를 찾는다(8.3절) | `workspace not found` (종료 코드 1) |
+| 2 | 명령 표에 대상 · 동작이 있고, 위치 인자가 허용 값인가(6.4절) | 허용 목록을 보여 주고 거부한다 (종료 코드 2) |
+| 3 | `ws` 환경 명령이면 `.rdfprc` 파일이 있는가(8.1.1절) | `.rdfprc not found` (종료 코드 1) |
+| 4 | `.rdfprc` 를 적용한다 | 하위 명령을 실행하지 않고 `.rdfprc` 의 종료 코드로 끝난다 |
+| 5 | 하위 명령을 `exec` 로 실행한다 | 실행할 수 없으면 종료 코드 127 |
+
+- **2단계는 명령 표의 이름과 비교할 뿐이다.** 백엔드 인자가 `panda_isaac` 이어도 `config/backends/panda_isaac.yaml` 이 실제로 있는지는 보지 않는다.
+- **`stack down` 은 3·4단계를 건너뛴다.** 환경 설정이 손상된 상황에서도 정리는 되어야 하기 때문이다.
+- **`--dry-run` 은 2단계까지 확인한 뒤 출력하고 끝낸다.** 그래서 `.rdfprc` 가 없거나 적용에 실패하는 경우는 `--dry-run` 으로 드러나지 않는다. 이런 문제는 `doctor` 가 잡는다.
+
+#### 6.8.2 rdfpctl 이 확인하지 않는 것
+
+다음은 `--dry-run` · `doctor` 로도 드러나지 않고, 하위 명령을 실행해야 드러난다.
+
+| 확인하지 않는 것 | 드러나는 곳 |
+|---|---|
+| 설정 파일의 내용(`dataset_config.yaml` 의 키 · 경로) | `import` · `export` 등이 설정을 읽을 때 검증한다 |
+| `--config` 를 생략했을 때 쓰일 설정 파일 | 하위 명령이 기본 경로를 고른다(6.9절) — `--dry-run` 출력에는 나오지 않는다 |
+| launch 설정(`image_pipeline.yaml` · 백엔드 프로파일)의 키 | 키가 없으면 launch 가 `KeyError` 로 멈춘다 |
+| 트윈 · 시뮬레이터가 떠 있는가 | `collect start` 같은 하위 명령이 기동할 때 확인한다 |
+
+#### 6.8.3 권하는 확인 순서
+
+1. 처음 쓰거나 환경을 바꾼 뒤에는 `rdfpctl doctor --db` 로 빌드 · 데이터 경로 · DB 접속을 점검한다.
+2. 처음 쓰는 명령은 `rdfpctl --dry-run <대상> <동작> …` 으로 실행할 명령과 환경을 확인한다. `--dry-run` 은 맨 앞에 둔다(6.5절).
+3. 인자의 정확한 문법은 하위 명령의 `--help` 로 확인한다(6.2절).
+
+### 6.9 --config 를 생략할 때
+
+`rdfpctl` 은 `--config` 를 해석하지 않는다. 다른 인자와 같이 그대로 하위 명령에 전달하고, 생략해도 대신 채우지 않는다. 생략했을 때의 동작은 하위 명령마다 다르며 세 갈래로 나뉜다.
+
+#### 6.9.1 기본 설정 파일을 쓰는 명령
+
+`import` · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `gui dataset` · `gui replay` 는 `--config` 가 없으면 다음 파일을 쓴다.
+
+```text
+$RDFP_HOME/config/dataset_config.yaml      (RDFP_HOME 이 없으면 ./config/dataset_config.yaml)
+```
+
+- **`RDFP_HOME` 은 `.rdfprc` 가 워크스페이스 루트로 설정한다.** `rdfpctl` 은 하위 명령을 실행하기 전에 `.rdfprc` 를 적용하므로, 어느 디렉터리에서 실행해도 워크스페이스의 `config/dataset_config.yaml` 을 쓴다. `rdfpctl` 을 거치지 않고 `ros2 run rdfp …` 를 직접 실행하면서 `RDFP_HOME` 이 없으면 현재 디렉터리를 기준으로 찾는다.
+- **이 파일의 경로는 환경 변수로 채워진다.** 결국 `.rdfprc` 가 설정한 값을 따른다.
+
+  ```yaml
+  rosbag_dir:     ${RDFP_ROSBAG_DIR:-$HOME/rosbag}
+  output_mp4_dir: ${RDFP_VIDEOS_DIR:-/data/rdfp/videos}
+  recordings_dir: ${RDFP_RECORDINGS_DIR:-/data/rdfp/recordings}
+  db: { dsn_env: RDFP_DB_DSN }
+  ```
+
+- **기본 파일이 없으면** 대부분 `no --config given and default config not found` 를 출력하고 종료 코드 2 로 끝난다. 데이터셋 GUI 는 설정 없이 기동하고 화면에서 파일을 고르게 한다.
+- **`import` 에는 안전장치가 하나 더 있다.** `--config` 도 없고 `RDFP_ROSBAG_DIR` 도 비어 있으면 거부한다. 그대로 실행하면 기본 설정이 `$HOME/rosbag` 을 bag 루트로 쓰게 되기 때문이다. `.rdfprc` 가 이 변수를 설정하므로 `rdfpctl` 로 실행할 때는 이 경우가 생기지 않는다.
+
+#### 6.9.2 설정이 선택 사항인 명령
+
+`bag episodes` · `bag topics` · `bag delete` · `bag clear` 는 bag 만 다루므로 설정 없이도 실행된다. 설정이 없으면 다음 두 가지가 달라진다.
+
+- **bag 루트:** `--rosbag-dir` → 설정의 `rosbag_dir` → `RDFP_ROSBAG_DIR` 순으로 정한다. 설정이 없으면 `RDFP_ROSBAG_DIR` 을 쓴다.
+- **적재 여부:** `bag episodes` 목록의 적재 여부 열이 `?`(확인 못 함)로 표시된다. DB 를 알 수 없기 때문이다. 지정한 설정을 읽지 못해도 경고만 출력하고 목록은 그대로 보여 준다.
+
+`bag record` 는 `--config` 가 없으면 6.9.1절의 기본 설정을 읽어, 녹화 토픽 목록과 bag 루트가 적재 설정과 맞는지 대조한다.
+
+#### 6.9.3 --config 가 반드시 필요한 명령
+
+다음 명령은 기본 설정으로 대신하지 않고, `--config` 가 없으면 거부한다.
+
+| 명령 | 생략하면 | 이유 |
+|---|---|---|
+| `bag import` | `--config is required for export` | 고른 에피소드를 적재할 DB 와 mp4 위치를 정해야 한다 |
+| `import --check` | `import --check needs --config` | 점검 스크립트가 실행 로그와 DB 를 그 설정에서 읽는다 |
+| `data reset` | `--config is required` (종료 코드 2) | 지울 DB 와 경로를 기본값으로 정하면 위험하다 |
+
+`db clear` 는 `--config` 를 받지 않는다. DSN 환경 변수의 DB 에서 스키마만 비운다.
+
+#### 6.9.4 수집 회차의 dataset.yaml
+
+`collect start` 가 실행하는 수집 스크립트는 수집을 시작할 때 데이터 루트 아래에 `dataset.yaml` 을 만든다. 적재할 때 쓸 설정을 그 회차에서 실제로 쓴 경로로 고정하기 위해서다.
+
+```yaml
+rosbag_dir:     <데이터 루트>/rosbag
+output_mp4_dir: <데이터 루트>/videos
+recordings_dir: <레코더 mp4 위치>
+topics_file:    <녹화 토픽 목록>
+db: { dsn_env: RDFP_DB_DSN, schema: public }
+```
+
+이 파일을 만드는 이유는 세 가지다.
+
+1. **네 경로가 서로 맞아야 하고, 어긋나도 오류가 나지 않는다.**
+   - 레코더가 mp4 를 쓴 위치(`image_recorder.output_dir`)와 적재가 찾는 `recordings_dir` 이 다르면, 적재는 성공하지만 `image_frames` 가 0 건이 되어 학습 샘플 내보내기가 막힌다.
+   - 녹화한 bag 위치와 `rosbag_dir` 이 다르면, 적재가 빈 요약으로 성공한다.
+   - `--data-root` · `--recordings-dir` 로 정한 값을 나중에 손으로 옮겨 적으면 어긋나기 쉬우므로, 정한 시점에 파일로 남긴다.
+2. **적재하는 셸의 환경과 무관하게 같은 회차를 가리킨다.** 워크스페이스 기본 설정은 경로를 환경 변수로 채우므로 적재하는 셸에 따라 뜻이 바뀐다. 이 파일은 펼쳐진 절대 경로를 적는다. DB 는 DSN 값이 아니라 환경 변수 이름만 적으므로 비밀 값이 파일에 남지 않는다.
+3. **녹화를 시작할 때 적재 설정과 대조한다.** 녹화보다 먼저 만들고 `bag record` 의 `--config` 로 전달한다. 적재에서 제외될 토픽이 있으면 수집이 끝난 뒤가 아니라 시작할 때 경고한다.
+
+사용할 때 알아 둘 점:
+
+- **적재할 때 이 파일을 `--config` 로 지정한다.** 수집 스크립트가 종료할 때 적재 명령을 이 파일과 함께 출력한다. 생략하면 이 파일이 아니라 6.9.1절의 워크스페이스 기본 설정이 쓰인다. 기본 데이터 루트로 모았다면 두 파일이 가리키는 경로가 같지만, `--data-root` · `--recordings-dir` 로 바꿔 모았다면 다른 위치를 보게 되고 오류 없이 결과가 비거나 영상 프레임이 0 건이 된다.
+
+  ```bash
+  rdfpctl import --config "$RDFP_DATA_ROOT/dataset.yaml"
+  ```
+
+- **워크스페이스의 `config/dataset_config.yaml` 은 수정하지 않는다.** 수집 스크립트가 쓰는 것은 데이터 루트 아래의 파일뿐이다.
+- **같은 데이터 루트로 다시 수집하면 덮어쓴다.** 수집을 시작할 때 쓰므로, 앞 회차의 파일은 다음 회차가 시작될 때 바뀐다. 옵션이 같으면 내용도 같지만, `--recordings-dir` 를 바꿨다면 앞 회차의 경로가 사라진다. 경로를 바꿔 가며 모은 회차는 적재를 먼저 끝내거나 파일을 따로 보관한다.
+- **수집 스크립트를 거치지 않고 모은 데이터에는 이 파일이 갱신되지 않는다.** 파일 머리의 생성 시각을 보고, 적재하려는 회차의 파일인지 확인한다.
 
 ---
 
