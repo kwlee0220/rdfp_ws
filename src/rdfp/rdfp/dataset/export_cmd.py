@@ -1,11 +1,23 @@
 """`export` 콘솔 스크립트 — 적재된 에피소드를 학습 샘플 트리로 내보낸다 (E7).
 
-설계는 [E7_저장_형식_설계.md](../../../docs/learning/저장_형식.md) 다.
+설계는 [E7_저장_형식_설계.md](../../../../docs/learning/저장_형식.md) 다.
 
 ```bash
 ros2 run rdfp export --config dataset_config.yaml --out /data/rdfp/datasets/v2
 ros2 run rdfp export --config dataset_config.yaml --out /tmp/cmp --label joint_command
+ros2 run rdfp export --config dataset_config.yaml --out /data/rdfp/datasets/v2_ok --result success
 ```
+
+`--result` 는 작업 판정(`sessions.success`)으로 고른다 — 기본 선택과 `--episodes` 둘 다에 걸린다.
+**`none` 은 판정 없음이며 실패가 아니다**(텔레오퍼레이션 등). 실패 에피소드도 유효한 학습
+데이터라 기본은 거르지 않는다(스키마 주석).
+
+**LeRobot v3(`--format lerobot_v3`)는 lerobot 이 있는 파이썬에서 돈다.** ROS 파이썬에는 lerobot 이
+없으므로, 지금 파이썬에서 `lerobot` 을 못 찾으면 **`RDFP_LEROBOT_PYTHON` 의 파이썬으로 자신을
+`exec` 한다** — 데이터셋 GUI 가 쓰는 것과 같은 변수 · 같은 방식(명령 접두 + `-m rdfp.dataset.export_cmd`,
+`PYTHONPATH` 는 `rdfp` 루트)이라 `rdfpctl export --format lerobot_v3` 가 그대로 된다. `exec` 라 PID 와
+종료 코드가 이어진다. 변수가 없거나, 다시 실행한 쪽에서도 lerobot 이 없으면 이유를 말하고 멈춘다
+(무한 재실행을 막으려고 `RDFP_LEROBOT_REEXEC=1` 을 표시로 남긴다).
 
 **ROS 없이도 돈다** — DB 와 numpy 만 쓴다. 다른 dataset CLI 와 같은 `*_cmd.py`
 형제 모듈이며 `dataset <sub>` 디스패처를 되살리지 않는다.
@@ -16,7 +28,10 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 import argparse
+import importlib.util
 import logging
+import os
+import shlex
 import sys
 
 from .cli_common import (DEFAULT_CONFIG_FILE_PATH, add_common_args, add_config_arg,
@@ -53,6 +68,20 @@ def _all_episodes(conn) -> list:
         return [r[0] for r in cur.fetchall()]
 
 
+#: `--result` 값 → `sessions.success` 조건. 식별자가 아니라 고정 문자열이라 SQL 에 그대로 붙인다.
+_RESULT_SQL = {'success': 'success IS TRUE', 'failure': 'success IS FALSE', 'none': 'success IS NULL'}
+
+
+def filter_by_result(conn, ids: list, result: Optional[str]) -> list:
+    """`ids` 중 작업 판정이 `result` 인 것만 남긴다 (순서 유지). `result` 가 없으면 그대로."""
+    if not result:
+        return list(ids)
+    with conn.cursor() as cur:
+        cur.execute(f'SELECT id FROM sessions WHERE id = ANY(%s) AND {_RESULT_SQL[result]}', (list(ids),))
+        keep = {r[0] for r in cur.fetchall()}
+    return [i for i in ids if i in keep]
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog='export', description='적재된 에피소드를 ACT 학습 샘플 트리로 내보낸다 (E7).')
@@ -60,6 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_config_arg(p, required=False)
     p.add_argument('--out', required=True, help='데이터셋 루트 (없으면 만든다)')
     p.add_argument('--episodes', help='예: 1-3,7. 생략하면 영상이 있는 에피소드 전부')
+    p.add_argument('--result', choices=tuple(_RESULT_SQL),
+                   help='작업 판정으로 고른다 (none = 판정 없음 — 실패가 아니다). 생략하면 거르지 않는다')
     p.add_argument('--label', choices=(LABEL_PLAN, LABEL_COMMAND), default=LABEL_PLAN,
                    help='관절-계획(기본) 또는 관절-명령(비교 기준, 단일 백엔드만)')
     p.add_argument('--chunk-len', type=int, default=20,
@@ -85,9 +116,59 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+#: LeRobot v3 export 를 돌릴 파이썬(명령 접두) — 데이터셋 GUI(`rdfp_gui.jobs`)와 같은 변수다.
+LEROBOT_PYTHON_ENV = 'RDFP_LEROBOT_PYTHON'
+#: 다시 실행한 프로세스라는 표시 — 그쪽에서도 lerobot 이 없으면 또 exec 하지 않고 멈춘다.
+_REEXEC_ENV = 'RDFP_LEROBOT_REEXEC'
+
+
+def _rdfp_root() -> str:
+    """`rdfp` 패키지가 있는 경로 — 다른 파이썬이 같은 코드를 보게 한다(GUI 의 `rdfp_source_root`)."""
+    import rdfp
+
+    return os.path.dirname(os.path.dirname(os.path.abspath(rdfp.__file__)))
+
+
+def reexec_for_lerobot(argv: Sequence[str]) -> Optional[int]:
+    """lerobot 이 없으면 `RDFP_LEROBOT_PYTHON` 으로 자신을 exec 한다. 돌아오면 종료 코드(실패)다.
+
+    lerobot 이 있으면 `None` — 이 프로세스에서 그대로 진행한다.
+    """
+    if importlib.util.find_spec('lerobot') is not None:
+        return None
+    if os.environ.get(_REEXEC_ENV):
+        LOG.error('lerobot is not importable in %s either - check that it has lerobot==0.4.4 '
+                  '(+ psycopg, pydantic, pyyaml)', LEROBOT_PYTHON_ENV)
+        return 2
+    prefix = shlex.split(os.environ.get(LEROBOT_PYTHON_ENV, '').strip())
+    if not prefix:
+        LOG.error('LeRobot v3 export needs lerobot==0.4.4, which this Python (%s) does not have; '
+                  'set %s to a Python command that has it (+ psycopg, pydantic, pyyaml), e.g. '
+                  '$HOME/development/rdfp/rdfp-train/.venv/bin/python (after `uv sync --group export` there; '
+                  '.rdfprc sets it when that venv exists)',
+                  sys.executable, LEROBOT_PYTHON_ENV)
+        return 2
+    env = dict(os.environ, PYTHONPATH=_rdfp_root(), **{_REEXEC_ENV: '1'})
+    command = [*prefix, '-m', 'rdfp.dataset.export_cmd', *argv]
+    LOG.info('lerobot not found here - re-running with %s: %s', LEROBOT_PYTHON_ENV, prefix[0])
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execvpe(command[0], command, env)
+    except OSError as exc:
+        LOG.error('cannot run %s (%s): %s', LEROBOT_PYTHON_ENV, command[0], exc)
+        return 2
+    return 2   # exec 가 돌아오지 않는다 — 시험에서 바꿔 끼웠을 때만 여기 온다
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(argv)
     configure_logging(args.log_level)
+    if args.format == 'lerobot_v3':
+        rc = reexec_for_lerobot(argv)
+        if rc is not None:
+            return rc
     config_path = resolve_config_path(args)
     if config_path is None:
         LOG.error('no --config given and default config not found: %s',
@@ -107,6 +188,14 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
             if not ids:
                 LOG.error('no episodes with camera frames — nothing to export')
                 return 1
+            if args.result:
+                kept = filter_by_result(conn, ids, args.result)
+                # **조용히 빼지 않는다** — 몇 건이 판정 때문에 빠졌는지 보인다.
+                print(f'--result {args.result}: {len(kept)} of {len(ids)} episode(s) kept')
+                ids = kept
+                if not ids:
+                    LOG.error('no episode with result=%s — nothing to export', args.result)
+                    return 1
             LOG.info('exporting %d episode(s) as %s', len(ids), args.label)
             if args.format == 'lerobot_v3':
                 from .export.lerobot_v3 import export_lerobot_v3
@@ -153,7 +242,7 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
     return 0
 
 
-__all__ = ['build_parser', 'cmd_export', 'main']
+__all__ = ['LEROBOT_PYTHON_ENV', 'build_parser', 'cmd_export', 'filter_by_result', 'main', 'reexec_for_lerobot']
 
 
 if __name__ == '__main__':

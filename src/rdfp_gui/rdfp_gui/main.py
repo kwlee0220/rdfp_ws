@@ -1,4 +1,4 @@
-"""`ros2 run rdfp_gui dataset_gui [--config <yaml>]` 진입점.
+"""`ros2 run rdfp_gui dataset-gui [--config <yaml>]` 진입점 (옛 이름 `dataset_gui` 도 받는다).
 
 Qt import 는 `run()` 안에서 한다 — `--help` 만 보려는 셸이 PySide6 를 요구하지 않게.
 """
@@ -17,7 +17,7 @@ from rdfp.dataset.cli_common import (DEFAULT_CONFIG_FILE_PATH, LOG_LEVEL_CHOICES
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog='dataset_gui',
+        prog='dataset-gui',
         description='rdfp 데이터셋 관리 GUI — bag 토픽 · DB 테이블 · 매핑 · import · 에피소드 · export')
     p.add_argument('--config', help=f'dataset_config.yaml (기본: {DEFAULT_CONFIG_FILE_PATH})')
     p.add_argument('--log-level', choices=LOG_LEVEL_CHOICES, default='info')
@@ -34,6 +34,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       '(pip install --user PySide6-Essentials)', exc)
         return 2
     return run(args.config)
+
+
+def main_legacy_name(argv: Optional[Sequence[str]] = None) -> int:
+    """옛 이름 `dataset_gui` 의 진입점. 새 이름 `dataset-gui` 를 알리고 같은 일을 한다."""
+    print("note: 'ros2 run rdfp_gui dataset_gui' is renamed to 'dataset-gui'; the old name still works for now",
+          file=sys.stderr)
+    return main(argv)
 
 
 if __name__ == '__main__':

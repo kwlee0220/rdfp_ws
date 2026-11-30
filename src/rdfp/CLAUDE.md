@@ -20,7 +20,10 @@ hint sheet, not a spec.
   tables, the `session_control_node` state machine + topic QoS, the dataset
   CLI reference, and the replay GUI overview. (`MoveGroupClient` / `camera_node`
   are control-layer APIs documented under `docs/control/`.) Update this file
-  (not just CLAUDE.md) when public behavior changes.
+  (not just CLAUDE.md) when public behavior changes. **명령 표기가 두 가지다** —
+  §3 활용 절차는 `rdfpctl` 이름(머리의 **명령 표기** 표가 하위 명령과 짝짓는다),
+  §9 데이터셋 CLI 는 이 패키지의 console script 레퍼런스라 `ros2 run rdfp …` 이름이다.
+  console script 를 더하거나 바꾸면 두 곳을 함께 고친다.
 - [launch/README.md](launch/README.md) — per-launch / per-helper inventory and
   the Panda startup ordering rationale.
 - [rdfp/recorder/README.md](rdfp/recorder/README.md) — `FFMpegMp4Recorder`
@@ -45,7 +48,33 @@ there is no `entry_points.txt` or plugin registry. After editing the
 
 Reminder from the workspace CLAUDE: dataset CLIs are deliberately split into
 sibling `*_cmd.py` modules; do **not** re-introduce a `dataset <sub>` argparse
-dispatcher.
+dispatcher. The user-facing single entry point is `rdfpctl` (workspace package
+`src/rdfpctl/`), which only **forwards** to these scripts — it does not
+reimplement them, so new behavior still goes into a `*_cmd.py` here.
+
+### rdfpctl 과 맞물리는 곳
+
+`rdfpctl` 의 명령 표(`src/rdfpctl/rdfpctl/commands.py`)가 이 패키지의 console
+script 다수(`import` · `export` · `replay` · `init-db` · `stats` · `list` ·
+`episode-delete` · `mapping` · `replay-gui` · `rosbag`)와 launch
+(`rdfp_collect.launch.py` · `teleop_mirror.launch.py`)를 이름으로 가리킨다
+(상세: [docs/rdfpctl_사용자_가이드.md](../../docs/rdfpctl_사용자_가이드.md) 5장 · 10장).
+
+1. **이름을 지우거나 바꾸면 `rdfpctl` 시험이 깨진다** —
+   `test_every_forwarded_target_exists` 가 이 `setup.py` 의
+   `'name = module:func'` 줄과 `launch/` 파일을 직접 읽어 대조한다. 의도된 변경이면
+   `commands.py` 와 사용자 문서의 **명령 표기** 표를 함께 고친다.
+2. **사람이 직접 부르는 명령은 하이픈 이름이다**(`init-db` · `episode-delete` ·
+   `replay-gui`). 노드 실행 파일(`*_node` · `teleop_keyboard` · `session_teleop` ·
+   `teleop_retarget` · `clutch_pedal` · `rdfp_image_recorder`)은 launch 의
+   `executable=` 이 가리키므로 밑줄 그대로 둔다. 사용자 명령의 이름을 바꿀 때는 옛
+   이름을 **알림을 내는 별칭**으로 남긴다 — `replay_gui = …:main_legacy_name` 이
+   선례이고, `rdfpctl` 시험이 두 이름이 다 있는지 본다.
+3. **새 사용자 명령을 더하면 `rdfpctl` 명령 표에도 한 줄을 넣는다.** 노드는 넣지
+   않는다(launch 가 띄운다).
+4. **`rdfpctl` 은 `ros2 run rdfp …` 을 `exec` 로 넘긴다** — 이 패키지의 CLI 가
+   받는 신호 · 종료 코드 · 작업 디렉터리는 직접 불렀을 때와 같다. 상대 경로 인자
+   (`--config config/…`)는 사용자의 cwd 기준이다.
 
 ## setup.py data_files — what gets installed to share/
 
@@ -103,20 +132,22 @@ node when reviewing changes.
 `metadata.yaml` as "still recording or abnormally terminated" and excludes it
 from import. Consequence: if `rosbag2` was killed with SIGKILL (or crashed),
 `ros2 run rdfp import` finishes successfully with an **empty summary** and no
-error. To recover, run:
+error (`rdfpctl import` 도 같다 — 같은 명령으로 넘긴다). To recover, run:
 
 ```bash
 ros2 bag reindex -s mcap /data/rdfp/rosbag/<YYYY-MM-DD>/<session_dir>
 ```
 
 This rebuilds `metadata.yaml` from the `.mcap` file order; the bag is then
-importable. If `import` ever logs `found 0 finalized split(s)` despite the
+importable. 예방은 녹화를 SIGINT 로 끝내는 것이다 — `rdfpctl bag record` 와
+`scripts/rosbag.sh` 가 끝까지 `exec` 로 넘기는 이유가 이것이라(사슬 끝이
+`ros2 bag record` 와 같은 PID), 그 사이에 `exec` 없는 단계를 끼우면 안 된다. If `import` ever logs `found 0 finalized split(s)` despite the
 rosbag_dir containing `.mcap` files, this is almost always the cause.
 
 ## Replay subsystem coupling
 
-`rdfp/dataset/replay_gui_cmd.py` (Tk GUI, exposed as the `replay_gui`
-console_script) wires together two single-shot replayers from
+`rdfp/dataset/replay_gui_cmd.py` (Tk GUI, exposed as the `replay-gui`
+console_script — `replay_gui` 는 알림을 내는 옛 이름 별칭; `rdfpctl gui replay`) wires together two single-shot replayers from
 `rdfp/dataset/db/`:
 
 - `TopicMessageReplayer` — non-image topics, single worker over a heap merge.

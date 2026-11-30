@@ -1071,6 +1071,13 @@ def _resolve_default_config() -> Optional[str]:
     return str(candidate) if candidate.is_file() else None
 
 
+def main_legacy_name(args: Optional[list[str]] = None) -> None:
+    """옛 이름 `replay_gui` 의 진입점. 새 이름 `replay-gui` 를 알리고 같은 일을 한다."""
+    print("note: 'ros2 run rdfp replay_gui' is renamed to 'replay-gui'; the old name still works for now",
+          file=sys.stderr)
+    main(args)
+
+
 def main(args: Optional[list[str]] = None) -> None:
     rclpy.init(args=args)
 

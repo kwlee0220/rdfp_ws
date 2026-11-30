@@ -13,7 +13,7 @@ rosbag2 녹화물(bag) · PostgreSQL 적재 결과(DB) · 그 사이의 **매핑
 ```text
 src/rdfp_gui/                      (ament_python, exec_depend rdfp)
   rdfp_gui/
-    main.py          ros2 run rdfp_gui dataset_gui [--config <yaml>]
+    main.py          ros2 run rdfp_gui dataset-gui [--config <yaml>]
     app.py           MainWindow — 탭 ① 매핑 ② 에피소드 ③ 세션 ④ 설정 + 하단 작업 패널
     context.py       설정 파일 · 경로 · DSN 가리기 (Qt 없음)
     snapshot.py      bag · DB 를 화면 모양으로 묶는다 (Qt 없음)
@@ -44,7 +44,7 @@ cd ~/development/ros/rdfp_ws
 colcon build --packages-select rdfp rdfp_gui
 source install/setup.bash
 ros2 run rdfp init-db                            # 적재 메타 테이블(2026-11-23) — 한 번. 기존 행은 그대로다
-./scripts/run_dataset_gui.sh                     # = ros2 run rdfp_gui dataset_gui --config config/dataset_config.yaml
+./scripts/run_dataset_gui.sh                     # = ros2 run rdfp_gui dataset-gui --config config/dataset_config.yaml
 ```
 
 `--config` 를 생략하면 다른 dataset CLI 와 같이 `$RDFP_HOME/config/dataset_config.yaml` 을 찾는다. DSN 은
@@ -53,7 +53,7 @@ ros2 run rdfp init-db                            # 적재 메타 테이블(2026-
 | 환경 변수 | 뜻 |
 |---|---|
 | `RDFP_GUI_PYTHON` | GUI 를 띄울 파이썬(별도 venv). 주면 설치본 대신 소스 경로로 띄운다 |
-| `RDFP_LEROBOT_PYTHON` | **LeRobot v3 export** 를 돌릴 파이썬 명령. `lerobot==0.4.4` + `psycopg` + `pydantic` + `pyyaml` 이 있어야 한다 — ROS 파이썬에는 lerobot 이 없다. 예: `uv run --no-project --python ~/development/rdfp/rdfp-train/.venv/bin/python --with 'psycopg[binary]' --with pydantic --with pyyaml python` (그 venv 를 바꾸지 않는 임시 overlay) |
+| `RDFP_LEROBOT_PYTHON` | **LeRobot v3 export** 를 돌릴 파이썬 명령. `lerobot==0.4.4` + `psycopg` + `pydantic` + `pyyaml` 이 있어야 한다 — ROS 파이썬에는 lerobot 이 없다. `.rdfprc` 가 학습 venv 가 있으면 `$HOME/development/rdfp/rdfp-train/.venv/bin/python` 으로 설정한다 — 그 venv 에 export 그룹(`psycopg`)을 깐다(rdfp-train `pyproject.toml` 의 `[dependency-groups] export`). 학습 venv 를 쓰는 것은 데이터셋을 쓰는 lerobot 과 읽는 lerobot 이 같은 버전이어야 해서다. 명령줄의 `rdfpctl export --format lerobot_v3` 도 같은 변수를 쓴다 |
 | `XDG_STATE_HOME` | 작업 이력 SQLite 위치 (기본 `~/.local/state/rdfp-dataset-gui/jobs.sqlite3`) |
 
 ## 3. 화면

@@ -565,10 +565,10 @@ class ExportDialog(QDialog):
             self.spec = None
             self._command.setText('')
             self._lerobot_note.setText(f'<span style="color:{COLORS["error"]}">{esc(exc)}</span>'
-                                       f' — 예: <code>export {LEROBOT_PYTHON_ENV}="uv run '
-                                       f'--no-project --python $HOME/development/rdfp/rdfp-train/'
-                                       f'.venv/bin/python --with psycopg[binary] --with pydantic '
-                                       f'--with pyyaml python"</code> 로 GUI 를 띄운다')
+                                       f' — 예: <code>export {LEROBOT_PYTHON_ENV}="$HOME/development/'
+                                       f'rdfp/rdfp-train/.venv/bin/python"</code> 로 GUI 를 띄운다 '
+                                       f'(그 venv 에 <code>uv sync --group export</code>; '
+                                       f'<code>.rdfprc</code> 가 venv 가 있으면 설정한다)')
         else:
             self._command.setText(self.spec.command_line())
             self._lerobot_note.setText(

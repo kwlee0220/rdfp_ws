@@ -10,7 +10,7 @@ rosbag2 녹화물(bag) · PostgreSQL 적재 결과(DB) · 그 사이의 매핑�
 
 | 모듈 | 역할 |
 |---|---|
-| `main` | `ros2 run rdfp_gui dataset_gui` 진입점 |
+| `main` | `ros2 run rdfp_gui dataset-gui` 진입점 |
 | `context` | 설정 파일 · 경로 · DSN 가리기 (Qt 없음) |
 | `snapshot` | bag · DB 를 읽어 화면이 쓰는 모양으로 묶는다 (Qt 없음 — 테스트 가능) |
 | `jobs` | CLI 명령 조립 · 진행률 파싱 · `QProcess` 실행기 |

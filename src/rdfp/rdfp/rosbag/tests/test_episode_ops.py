@@ -181,3 +181,35 @@ def test_delete_nothing_is_a_noop(tmp_path) -> None:
 
     assert reports == [] and gone == []
     assert len(load_episodes(tmp_path)) == 3
+
+
+# --- 작업 판정으로 고르기 (`--result`, 2026-11-28) ---------------------------
+
+def _view(index: int, success, metadata=None):
+    from rdfp.dataset.ingest.episode.detector import Episode
+    from rdfp.dataset.ingest.episode.from_bag import BagEpisode
+    from rdfp.rosbag.episode_ops import EXPORT_UNKNOWN, EpisodeView
+
+    ep = Episode(start_ns=index, stop_ns=index + 10, task_label='t', success=success, metadata=metadata)
+    be = BagEpisode(episode=ep, log_start_ns=index, log_stop_ns=index + 10,
+                    session_name='session_x', session_path='/x', split_paths=())
+    return EpisodeView(index=index, bag=be, exported=EXPORT_UNKNOWN)
+
+
+def test_select_by_result() -> None:
+    from rdfp.rosbag.episode_ops import select
+
+    views = [_view(1, True), _view(2, False), _view(3, None)]
+    assert [v.index for v in select(views, result='success')] == [1]
+    assert [v.index for v in select(views, result='failure')] == [2]
+    assert [v.index for v in select(views, result='none')] == [3]   # 판정 없음은 실패가 아니다
+    assert len(select(views)) == 3
+
+
+def test_failure_reason_comes_from_metadata_error() -> None:
+    from rdfp.rosbag.episode_ops import failure_reason
+
+    assert failure_reason(_view(1, False, {'error': '집기: 하강 실패 (오차 7.6 mm)'}).bag) == \
+        '집기: 하강 실패 (오차 7.6 mm)'
+    assert failure_reason(_view(2, False, {'seed': 1}).bag) == ''
+    assert failure_reason(_view(3, True).bag) == ''

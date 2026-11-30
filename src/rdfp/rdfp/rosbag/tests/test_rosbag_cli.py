@@ -182,7 +182,7 @@ def test_list_topics_empty_bag(tmp_path, monkeypatch, capsys) -> None:
 # clear
 # ---------------------------------------------------------------------------
 
-def _make_session_tree(root, date: str, session: str, files=('data_0.mcap',)):
+def _make_session_tree(root, date: str, session: str, files=('data_0.mcap', 'metadata.yaml')):
     """테스트용 `<root>/<date>/<session>/` 세션 디렉터리와 파일들을 만든다."""
     d = root / date / session
     d.mkdir(parents=True, exist_ok=True)
@@ -196,6 +196,7 @@ def test_clear_parser_defaults() -> None:
     assert ns.command == 'clear'
     assert ns.rosbag_dir == '/tmp/x'
     assert ns.yes is False
+    assert ns.include_unfinished is False
     # --dry-run 은 더 이상 존재하지 않는다.
     assert not hasattr(ns, 'dry_run')
 
@@ -588,3 +589,70 @@ def test_export_loads_from_the_root_it_selected_from(tmp_path, monkeypatch) -> N
     assert rc == 0
     assert seen['keys'] == [base]
     assert seen['root'] == str(picked_root)
+
+
+def test_clear_skips_sessions_without_metadata(tmp_path, capsys) -> None:
+    """녹화 중(= `metadata.yaml` 없음)인 세션은 기본으로 건너뛴다 — 지우면 녹화가 통째로 사라진다."""
+    import rdfp.rosbag.cli as cli_mod
+
+    rosbag_root = tmp_path / 'rosbag'
+    done = _make_session_tree(rosbag_root, '2026-04-20', 'session_2026-04-20_10-00-00')
+    live = _make_session_tree(rosbag_root, '2026-04-21', 'session_2026-04-21_11-22-33',
+                              files=('session_2026-04-21_11-22-33_0.mcap',))
+
+    rc = cli_mod.main(['clear', '--rosbag-dir', str(rosbag_root), '--yes'])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert 'Skipping 1 session' in out
+    assert 'deleted 1/1' in out
+    assert not done.exists()
+    assert live.is_dir()
+    assert (rosbag_root / '2026-04-21').is_dir()
+
+
+def test_clear_only_unfinished_deletes_nothing(tmp_path, capsys) -> None:
+    import rdfp.rosbag.cli as cli_mod
+
+    rosbag_root = tmp_path / 'rosbag'
+    live = _make_session_tree(rosbag_root, '2026-04-21', 'session_2026-04-21_11-22-33',
+                              files=('session_2026-04-21_11-22-33_0.mcap',))
+
+    rc = cli_mod.main(['clear', '--rosbag-dir', str(rosbag_root), '--yes'])
+    assert rc == 0
+    assert 'nothing to delete' in capsys.readouterr().out
+    assert live.is_dir()
+
+
+def test_clear_include_unfinished_deletes_them_too(tmp_path, capsys, monkeypatch) -> None:
+    import rdfp.rosbag.cli as cli_mod
+
+    monkeypatch.setattr(cli_mod, '_recording_running', lambda: False)
+
+    rosbag_root = tmp_path / 'rosbag'
+    done = _make_session_tree(rosbag_root, '2026-04-20', 'session_2026-04-20_10-00-00')
+    live = _make_session_tree(rosbag_root, '2026-04-21', 'session_2026-04-21_11-22-33',
+                              files=('session_2026-04-21_11-22-33_0.mcap',))
+
+    rc = cli_mod.main(['clear', '--rosbag-dir', str(rosbag_root), '--yes', '--include-unfinished'])
+    assert rc == 0
+    assert 'deleted 2/2' in capsys.readouterr().out
+    assert not done.exists()
+    assert not live.exists()
+
+
+def test_clear_include_unfinished_refuses_while_recording(tmp_path, monkeypatch, caplog) -> None:
+    """녹화가 돌고 있으면 `--include-unfinished` 를 거부하고 아무것도 지우지 않는다."""
+    import rdfp.rosbag.cli as cli_mod
+
+    monkeypatch.setattr(cli_mod, '_recording_running', lambda: True)
+    rosbag_root = tmp_path / 'rosbag'
+    done = _make_session_tree(rosbag_root, '2026-04-20', 'session_2026-04-20_10-00-00')
+    live = _make_session_tree(rosbag_root, '2026-04-21', 'session_2026-04-21_11-22-33',
+                              files=('session_2026-04-21_11-22-33_0.mcap',))
+
+    with caplog.at_level('ERROR'):
+        rc = cli_mod.main(['clear', '--rosbag-dir', str(rosbag_root), '--yes', '--include-unfinished'])
+    assert rc == 1
+    assert 'ros2 bag record is running' in caplog.text
+    assert done.is_dir()
+    assert live.is_dir()

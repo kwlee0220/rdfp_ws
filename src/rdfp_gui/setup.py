@@ -19,7 +19,9 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'dataset_gui = rdfp_gui.main:main',
+            'dataset-gui = rdfp_gui.main:main',
+            # 옛 이름 — 새 이름을 알린 뒤 같은 일을 한다 (docs/rdfpctl_사용자_가이드.md 9.2절)
+            'dataset_gui = rdfp_gui.main:main_legacy_name',
         ],
     },
 )

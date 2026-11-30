@@ -13,6 +13,22 @@ MoveIt2 클라이언트 · 그리퍼 · 카메라 · scene 상태는 하위 패�
 > 워크스페이스 전체는 [../../README.md](../../README.md), 데이터를 만드는 흐름(생성 → 수집 → 적재 →
 > export → 학습)은 [학습_데이터_파이프라인_개요.md](../../docs/collect/학습_데이터_파이프라인_개요.md) 가 잇는다.
 
+> **명령 표기** — §3 활용 절차의 명령은 통합 명령 `rdfpctl`([가이드](../../docs/rdfpctl_사용자_가이드.md))로 적는다. `rdfp_env`(또는 `source .rdfprc`)를 켠 셸에서는 이름만으로, 켜기 전에는 `~/development/ros/rdfp_ws/scripts/rdfpctl` 로 부른다. 하위 명령의 환경(`.rdfprc`)은 `rdfpctl` 이 켜고, 실제로 무엇을 실행하는지는 `rdfpctl --dry-run <명령>` 이 보여 준다. `$RDFP_DATA_ROOT` 같은 인자 속 변수는 부르는 셸이 펼치므로 그 셸에도 `.rdfprc` 가 켜져 있어야 한다. 이 문서의 명령이 넘기는 하위 명령은 다음과 같다.
+>
+> | 이 문서의 명령 | 하위 명령 |
+> |---|---|
+> | `rdfpctl bag clear` | `scripts/rosbag.sh clear` |
+> | `rdfpctl db init` | `ros2 run rdfp init-db` |
+> | `rdfpctl stack up panda_isaac` | `scripts/run_panda_isaac.sh` |
+> | `rdfpctl collect layer panda_isaac` | `ros2 launch rdfp rdfp_collect.launch.py backend:=<backend>` |
+> | `rdfpctl bag record` | `scripts/rosbag.sh record` |
+> | `rdfpctl teleop keyboard <backend>` | `scripts/run_teleop_keyboard.sh` |
+> | `rdfpctl bag topics` | `scripts/rosbag.sh list-topics` |
+> | `rdfpctl bag episodes` | `scripts/rosbag.sh list-episodes` |
+> | `rdfpctl import` | `scripts/rosbag.sh import` |
+> | `rdfpctl export` | `ros2 run rdfp export` |
+> | `rdfpctl gui replay` | `ros2 run rdfp replay-gui` |
+
 ## 1. 패키지 구조
 
 ```
@@ -86,10 +102,10 @@ rdfp_env        # .rdfprc — install/setup.bash + RDFP_* 변수 (워크스페�
 
 #### 3.1.3 rosbag 저장소 초기화 (필요에 따라)
 
-설정된 rosbag 저장소에 저장된 모든 데이터를 삭제한다.
+설정된 rosbag 저장소에서 녹화가 끝난(`metadata.yaml` 이 있는) 세션을 모두 삭제한다. 녹화 중이거나 비정상 종료된 세션은 건너뛰며, 그것까지 지우려면 녹화를 멈춘 뒤 `--include-unfinished` 를 준다.
 
 ```bash
-ros2 run rdfp rosbag clear
+rdfpctl bag clear
 ```
 
 #### 3.1.4 PostgreSQL 데이터베이스 준비
@@ -98,8 +114,8 @@ DSN 은 환경변수 `RDFP_DB_DSN` 으로 준다 (`.rdfprc` 가 export 한다. �
 `postgresql://user:pass@localhost:5432/rdfp`). 데이터베이스가 준비되면 스키마를 만든다.
 
 ```bash
-ros2 run rdfp init-db                # 필요한 테이블이 없으면 만든다
-ros2 run rdfp init-db --drop --yes   # 주의: 기존 스키마와 모든 데이터를 지운다
+rdfpctl db init                      # 필요한 테이블이 없으면 만든다
+rdfpctl db init --drop --yes         # 주의: 기존 스키마와 모든 데이터를 지운다
 ```
 
 ### 3.2 학습 데이터 수집
@@ -115,14 +131,14 @@ watch ./scripts/list_rdfp_topics.sh    # 주요 토픽 (터미널 #2)
 #### 3.2.2 제어 스택과 수집 계층 실행 (별도 터미널)
 
 ```bash
-ros2 launch robot_control panda_isaac.launch.py          # 또는 panda_functionbay — 백엔드별 선행 조건은 런북
-ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac   # 다른 터미널, 같은 백엔드
+rdfpctl stack up panda_isaac                             # 또는 panda_functionbay — 백엔드별 선행 조건은 런북
+rdfpctl collect layer panda_isaac                              # 다른 터미널, 같은 백엔드
 ```
 
 #### 3.2.3 rosbag2 녹화 시작 (별도 터미널)
 
 ```bash
-./scripts/rosbag.sh record      # 워크스페이스 루트에서. 끝낼 때는 Ctrl+C
+rdfpctl bag record              # 워크스페이스 루트에서. 끝낼 때는 Ctrl+C
 ```
 
 녹화가 시작되면 `RDFP_ROSBAG_DIR/YYYY-MM-DD/session_YYYY-MM-DD_HH-MM-SS/` 디렉토리가
@@ -140,7 +156,7 @@ ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac   # 다른 터미�
   자동반복 속도도 맞춘다.
 
   ```bash
-  ./scripts/run_teleop_keyboard.sh                                 # backend:=panda_isaac
+  rdfpctl teleop keyboard panda_isaac                              # backend:=panda_isaac
   ros2 run rdfp teleop_keyboard --ros-args -p backend:=panda_functionbay
   ```
 
@@ -194,15 +210,15 @@ ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac   # 다른 터미�
 #### 3.2.6 rosbag 에 수집된 토픽 · 에피소드 확인
 
 ```bash
-ros2 run rdfp rosbag list-topics
-ros2 run rdfp rosbag list-episodes --config /data/rdfp/dataset.yaml   # DB 적재 여부(export 열)까지
+rdfpctl bag topics
+rdfpctl bag episodes --config /data/rdfp/dataset.yaml                 # DB 적재 여부(export 열)까지
 ```
 
 ### 3.3 적재 · export
 
 ```bash
-ros2 run rdfp import --config /data/rdfp/dataset.yaml
-ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2
+rdfpctl import --config /data/rdfp/dataset.yaml
+rdfpctl export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2
 ```
 
 `/data/rdfp/dataset.yaml` 은 수집 래퍼가 데이터 루트에 써 두는 설정이다 — 레코더 출력 · rosbag
@@ -224,7 +240,7 @@ arm 을 구동하는 경로는 `replay_arm_path` 로 고른다 — `ee_twist`(�
 #### 3.4.2 적재된 에피소드 재생 도구 실행 (Tk GUI)
 
 ```bash
-ros2 run rdfp replay_gui --config /data/rdfp/dataset.yaml --ros-args -p backend:=panda_mock
+rdfpctl gui replay --config /data/rdfp/dataset.yaml --ros-args -p backend:=panda_mock
 ```
 
 `backend` 는 **필수**다 (기본값 없음). 붙을 스택에 맞춰 `panda_mock`(JTC) / `panda_mock_jgpc`(JGPC) 등을 준다.
@@ -469,6 +485,8 @@ ros2 topic echo /session rdfp_msgs/msg/SessionCommand \
 
 ## 9. 데이터셋 CLI (`rosbag` / `import` / `export` / `stats` / `list` / `init-db` / `replay`)
 
+이 절은 패키지의 console script(`ros2 run rdfp …`) 레퍼런스라 그 이름으로 적는다. 사용자 절차(§3)는 같은 명령을 `rdfpctl` 로 부른다 — `rdfpctl db init` · `db stats` · `db episodes` · `import` · `export` · `replay` · `bag …` 가 이 명령들로 넘어간다(`rdfpctl --dry-run <명령>` 으로 확인).
+
 rosbag2 MCAP 아카이브를 에피소드 단위로 분할해 PostgreSQL 에 적재하고, 적재된 에피소드를
 학습 샘플로 export 하거나 라이브 토픽으로 재생한다. CLI 는 관심사별로 **여러 독립
 console_script** 로 나뉘어 있다.
@@ -520,6 +538,7 @@ rdfp_env      # install/setup.bash + RDFP_DB_DSN 등
 # 적재 · export
 ros2 run rdfp import --config /data/rdfp/dataset.yaml
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2
+ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_ok --result success   # 성공만 (그 밖의 예: rdfpctl 가이드 4.5절)
 
 # rosbag 조회 (DB 미사용)
 ros2 run rdfp rosbag list-topics --rosbag-dir /data/rdfp/rosbag
@@ -527,6 +546,9 @@ ros2 run rdfp rosbag list-topics --rosbag-dir /data/rdfp/rosbag
 # 적재된 DB 조회
 ros2 run rdfp stats --config /data/rdfp/dataset.yaml
 ros2 run rdfp list  --config /data/rdfp/dataset.yaml
+
+# DB 에도 bag 에도 짝이 없는 레코더 mp4 정리 (먼저 --dry-run)
+ros2 run rdfp recordings-prune --config /data/rdfp/dataset.yaml --dry-run
 
 # 적재된 에피소드를 라이브 토픽으로 재생 (별도 MoveIt 스택 필요).
 #   --topic 기본값(/servo_node/delta_twist_cmds)은 재생 스택의 어느 경로와도 맞지 않는다 —
@@ -568,7 +590,7 @@ ros2 run rdfp replay 42 --config /data/rdfp/dataset.yaml --topic /ee_pose
 | 변수 | 용도 |
 |---|---|
 | `RDFP_DB_DSN` | PostgreSQL DSN (필수). 설정 파일에 평문으로 두지 않는다. 변수명 자체는 설정의 `db.dsn_env` 로 바꿀 수 있다 |
-| `RDFP_ROSBAG_DIR` · `RDFP_VIDEOS_DIR` · `RDFP_RECORDINGS_DIR` | `config/dataset_config.yaml` 의 경로 필드가 `${VAR:-기본값}` 으로 읽는다. `rosbag` CLI 는 `--rosbag-dir` 가 없을 때 `RDFP_ROSBAG_DIR` 를 쓴다 |
+| `RDFP_ROSBAG_DIR` · `RDFP_VIDEOS_DIR` · `RDFP_RECORDINGS_DIR` | `config/dataset_config.yaml` 의 경로 필드가 `${VAR:-기본값}` 으로 읽는다. `rosbag` CLI 는 `--rosbag-dir` 가 없을 때 `RDFP_ROSBAG_DIR` 를 쓴다. `RDFP_RECORDINGS_DIR` 는 `.rdfprc` 가 `image_pipeline.yaml` 의 `image_recorder.output_dir` 에서 낸다(레코더와 같은 값) |
 | `RDFP_HOME` | `--config` 를 생략했을 때 `$RDFP_HOME/config/dataset_config.yaml` 을 찾는다 |
 
 > JSONL 로그 경로는 `<output_mp4_dir>/_logs/postproc_run.jsonl` 로 고정이며, DB 배치 INSERT
@@ -614,7 +636,7 @@ GUI 동작 특성:
 
 ```bash
 ros2 run rdfp init-db            # 적재 메타 테이블 (2026-11-23 — 한 번, 기존 행은 그대로다)
-./scripts/run_dataset_gui.sh     # = ros2 run rdfp_gui dataset_gui --config config/dataset_config.yaml
+./scripts/run_dataset_gui.sh     # = ros2 run rdfp_gui dataset-gui --config config/dataset_config.yaml
 ```
 
 설계 · 구현 현황: [docs/collect/데이터셋_관리_GUI_설계안.md](../../docs/collect/데이터셋_관리_GUI_설계안.md).

@@ -58,6 +58,21 @@ class EpisodeView(NamedTuple):
         return self.bag.start_ns
 
 
+RESULTS = ('success', 'failure', 'none')
+
+
+def result_of(be: BagEpisode) -> str:
+    """작업 판정을 `RESULTS` 의 값으로 낸다."""
+    success = be.episode.success
+    return 'success' if success is True else ('failure' if success is False else 'none')
+
+
+def failure_reason(be: BagEpisode) -> str:
+    """에피소드 metadata 의 `error` — 수집 클라이언트가 멈춘 단계와 이유를 적는다. 없으면 ''."""
+    meta = be.episode.metadata
+    return str(meta.get('error') or '') if isinstance(meta, dict) else ''
+
+
 def build_views(episodes: Sequence[BagEpisode],
                 exported_keys: Optional[set[int]]) -> list[EpisodeView]:
     """에피소드 목록에 적재 여부를 붙인다.
@@ -111,8 +126,12 @@ def select(views: Sequence[EpisodeView], *,
            until_ns: Optional[int] = None,
            task: Optional[str] = None,
            only_exported: bool = False,
-           only_new: bool = False) -> list[EpisodeView]:
+           only_new: bool = False,
+           result: Optional[str] = None) -> list[EpisodeView]:
     """조건을 만족하는 에피소드만 고른다.
+
+    `result` 는 작업 판정(`/session` 종료 전이의 `outcome`)이다 — `success` · `failure` ·
+    `none`(판정 없음). **`none` 은 실패가 아니다** — 판정을 안 보낸 클라이언트(텔레오퍼레이션 등)다.
 
     시간 범위는 **log time** 기준이고 `[since_ns, until_ns]` 양끝 포함이다. 에피소드가
     구간에 **걸치기만 해도** 포함된다 — 경계에 걸린 에피소드를 반쪽만 다루면 데이터가
@@ -134,6 +153,8 @@ def select(views: Sequence[EpisodeView], *,
         if until_ns is not None and be.log_start_ns > until_ns:
             continue
         if task is not None and be.task_label != task:
+            continue
+        if result is not None and result_of(be) != result:
             continue
         if only_exported or only_new:
             if v.exported == EXPORT_UNKNOWN:

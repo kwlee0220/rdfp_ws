@@ -18,7 +18,8 @@
 #   `${VAR}` / `${VAR:-default}` 환경변수 치환과 `~` 홈 확장을 지원한다 (경로 필드 한정).
 rosbag_dir:     ${RDFP_ROSBAG_DIR:-$HOME/rosbag}  # rosbag2 MCAP 루트 (운영 방안 4장 구조)
 output_mp4_dir: ${RDFP_VIDEOS_DIR:-/data/rdfp/videos}  # bag 이미지를 인코딩한 mp4(episode_<id>/) · 실행 로그(_logs/) 자리 (import 필수)
-# **레코더가 남긴 mp4 의 루트** (`image_pipeline.yaml` 의 `output_dir` 과 같은 값).
+# **레코더가 남긴 mp4 의 루트** (`image_pipeline.yaml` 의 `output_dir` 과 같은 값 — rdfp_env 가
+# 그 값을 `RDFP_RECORDINGS_DIR` 로 낸다).
 # 주면 적재가 그 출력을 읽어 `image_streams`·`image_frames` 에 등록한다 —
 # `episode_key`(레코더 metadata) 로 에피소드를 찾으며 **파일 이름으로 맞추지 않는다**.
 # ⚠️ 위 `output_mp4_dir` 과 **다른 것이다**: 그쪽은 적재가 rosbag 이미지를 직접

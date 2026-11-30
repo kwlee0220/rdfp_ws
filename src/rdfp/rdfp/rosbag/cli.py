@@ -6,7 +6,9 @@ rosbag 데이터를 일괄 삭제하는 관리용 서브커맨드를 모은다. 
 
 서브커맨드:
     list-topics   — rosbag 에 기록된 모든 토픽 요약 출력 (ls -l 유사).
-    clear         — rosbag 루트 아래 모든 세션 데이터 삭제 (destructive).
+    clear         — rosbag 루트 아래 녹화가 끝난 세션 데이터 삭제 (destructive).
+                    `metadata.yaml` 이 없는 세션(녹화 중 · 비정상 종료)은
+                    `--include-unfinished` 를 줄 때만 지운다.
 
 `--rosbag-dir` 인자가 미지정일 경우 ``RDFP_ROSBAG_DIR`` 환경변수가 fallback
 으로 사용된다. 둘 다 없으면 exit 2.
@@ -29,6 +31,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -90,10 +93,12 @@ def _build_parser() -> argparse.ArgumentParser:
     lt.add_argument('--sort', choices=['name', 'count', 'rate', 'type'], default='name',
                     help='sort order for text output (default: name)')
 
-    cl = sub.add_parser('clear', help='delete all session data under rosbag_dir (destructive)')
+    cl = sub.add_parser('clear', help='delete finished session data under rosbag_dir (destructive)')
     _add_rosbag_dir_arg(cl)
     cl.add_argument('--yes', action='store_true',
                     help='non-interactive confirmation (required in non-TTY)')
+    cl.add_argument('--include-unfinished', action='store_true',
+                    help='also delete sessions without metadata.yaml (still recording or crashed)')
 
     le = sub.add_parser('list-episodes',
                         help='list episodes detected in the bags, oldest first')
@@ -131,6 +136,8 @@ def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--dates', nargs='*', metavar='YYYY-MM-DD',
                         help='날짜 폴더 선행 필터')
     parser.add_argument('--task', help='이 task_label 만')
+    parser.add_argument('--result', choices=('success', 'failure', 'none'),
+                        help='작업 판정으로 고른다 (none = 판정 없음 — 실패가 아니다)')
     parser.add_argument('--since', metavar='TIME',
                         help="시작 시각 (로컬, 'YYYY-MM-DD HH:MM[:SS]')")
     parser.add_argument('--until', metavar='TIME', help='종료 시각 (같은 형식)')
@@ -336,12 +343,17 @@ def _print_list_topics_text(result: dict, *, sort_by: str = 'name') -> None:
 def _cmd_clear(args: argparse.Namespace) -> int:
     """`clear` 서브커맨드: rosbag 루트 아래의 세션 데이터를 일괄 삭제한다.
 
-    `<rosbag_dir>/YYYY-MM-DD/session_*/` 에 해당하는 디렉터리 전체가 대상이다
-    (metadata.yaml 유무 무관 — 비정상 종료 세션도 포함). 삭제 후 비어진 날짜
-    디렉터리는 함께 제거한다.
+    `<rosbag_dir>/YYYY-MM-DD/session_*/` 중 `metadata.yaml` 이 있는 세션이 대상이다.
+    삭제 후 비어진 날짜 디렉터리는 함께 제거한다.
+
+    **`metadata.yaml` 이 없는 세션은 기본으로 건너뛴다.** 녹화 중인 세션이 그렇다 —
+    rosbag2 는 지워진 파일에도 열린 핸들로 계속 쓰다가 다음 split 을 만들 때 디렉터리가
+    없어 죽고, 그때까지 녹화한 것이 통째로 사라진다(오류는 그 순간에야 난다). 비정상
+    종료 세션도 같은 꼴이지만 `ros2 bag reindex` 로 살릴 수 있으므로 함께 남긴다.
+    둘 다 지우려면 `--include-unfinished` 를 준다.
 
     안전장치:
-        - 항상 대상 목록을 먼저 출력한다.
+        - 항상 대상 목록과 건너뛴 목록을 먼저 출력한다.
         - 대화형: ``'y'`` (대소문자 무관) 를 타이핑해야 진행.
         - 비대화형 (non-TTY 또는 CI): ``--yes`` 가 없으면 거부.
     """
@@ -352,11 +364,30 @@ def _cmd_clear(args: argparse.Namespace) -> int:
         logging.error('rosbag_dir not found: %s', rosbag_dir)
         return 1
 
-    targets = _enumerate_session_dirs(rosbag_dir)
+    sessions = _enumerate_session_dirs(rosbag_dir)
 
-    if not targets:
+    if not sessions:
         print(f'(no session directories found under {rosbag_dir})')
         return 0
+
+    unfinished = [s for s in sessions if not (s / 'metadata.yaml').is_file()]
+    if args.include_unfinished:
+        if unfinished and _recording_running():
+            logging.error('ros2 bag record is running - refusing --include-unfinished '
+                          '(it would delete the session being recorded); stop the recorder first')
+            return 1
+        targets = sessions
+    else:
+        targets = [s for s in sessions if s not in unfinished]
+        if unfinished:
+            print(f'Skipping {len(unfinished)} session(s) without metadata.yaml '
+                  '(still recording, or crashed — recover with `ros2 bag reindex -s mcap <dir>`):')
+            for s in unfinished:
+                print(f'  {s.relative_to(rosbag_dir)}')
+            print('  (pass --include-unfinished to delete them too — never while recording)')
+        if not targets:
+            print('(nothing to delete)')
+            return 0
 
     total_bytes = 0
     for t in targets:
@@ -477,6 +508,7 @@ def _gather(args: argparse.Namespace) -> tuple[list, list] | None:
         until = _parse_time(args.until) if getattr(args, 'until', None) else None
         picked = select(views, since_ns=since, until_ns=until,
                         task=getattr(args, 'task', None),
+                        result=getattr(args, 'result', None),
                         only_exported=bool(getattr(args, 'exported', False)),
                         only_new=bool(getattr(args, 'only_new', False)))
         if getattr(args, 'episodes', None):
@@ -492,7 +524,15 @@ def _gather(args: argparse.Namespace) -> tuple[list, list] | None:
 
 
 def _print_episodes(views: list, *, fmt: str = 'text') -> None:
-    from .episode_ops import EXPORT_UNKNOWN, EXPORT_YES
+    """에피소드 목록을 낸다. 끝에서 stdout 을 비운다 — 뒤따르는 로그(stderr)가 표보다 먼저 찍히지 않게."""
+    try:
+        _write_episodes(views, fmt=fmt)
+    finally:
+        sys.stdout.flush()
+
+
+def _write_episodes(views: list, *, fmt: str = 'text') -> None:
+    from .episode_ops import EXPORT_UNKNOWN, EXPORT_YES, failure_reason, result_of
 
     if fmt == 'json':
         import json
@@ -505,6 +545,7 @@ def _print_episodes(views: list, *, fmt: str = 'text') -> None:
             'duration_sec': round(v.bag.duration_ns / 1e9, 3),
             'task_label': v.bag.task_label,
             'success': v.bag.episode.success,
+            'error': failure_reason(v.bag) or None,
             'exported': v.exported,
             'session': v.bag.session_name,
         } for v in views], ensure_ascii=False, indent=2))
@@ -517,14 +558,13 @@ def _print_episodes(views: list, *, fmt: str = 'text') -> None:
     w_task = max([len(v.bag.task_label) for v in views] + [4])
     w_sess = max([len(v.bag.session_name) for v in views] + [7])
     print(f"{'#':>4}  {'recorded (log time)':<19}  {'dur':>7}  {'task':<{w_task}}  "
-          f"{'result':<7}  {'export':<6}  {'session':<{w_sess}}  start_ns")
+          f"{'result':<7}  {'export':<6}  {'session':<{w_sess}}  {'start_ns':<14}  reason")
     for v in views:
-        success = v.bag.episode.success
-        result = 'success' if success is True else ('failure' if success is False else '-')
+        result = result_of(v.bag)
         print(f'{v.index:>4}  {_fmt_time(v.bag.log_start_ns):<19}  '
               f'{v.bag.duration_ns / 1e9:>6.1f}s  {v.bag.task_label:<{w_task}}  '
-              f'{result:<7}  {mark.get(v.exported, "-"):<6}  '
-              f'{v.bag.session_name:<{w_sess}}  {v.start_ns}')
+              f'{"-" if result == "none" else result:<7}  {mark.get(v.exported, "-"):<6}  '
+              f'{v.bag.session_name:<{w_sess}}  {v.start_ns:<14}  {failure_reason(v.bag)}'.rstrip())
     print(f'\n{len(views)} episode(s)')
 
 
@@ -640,6 +680,15 @@ def _enumerate_session_dirs(rosbag_dir: Path) -> list[Path]:
     return results
 
 
+def _recording_running() -> bool:
+    """`ros2 bag record` 프로세스가 떠 있는지 본다 (`reset_dataset.sh` 와 같은 판정)."""
+    try:
+        return subprocess.run(['pgrep', '-f', 'ros2 bag record'], capture_output=True).returncode == 0
+    except OSError:
+        # pgrep 이 없으면 판정할 수 없다 — 지우는 쪽으로 기울지 않도록 '돌고 있다'로 본다.
+        return True
+
+
 def _dir_size(path: Path) -> int:
     """디렉터리 하위 모든 일반 파일의 총 byte 크기."""
     total = 0
@@ -671,7 +720,7 @@ def _confirm_clear(rosbag_dir: Path) -> bool:
         # non-interactive 환경에서는 --yes 없으면 거부한다.
         return False
     prompt = (
-        f"This will permanently DELETE all session data under {rosbag_dir}. "
+        f"This will permanently DELETE the session directories listed above under {rosbag_dir}. "
         f"Type 'y' to proceed: "
     )
     try:

@@ -50,8 +50,11 @@ setup(
             'export = rdfp.dataset.export_cmd:main',
             'list = rdfp.dataset.list_cmd:main',
             'init-db = rdfp.dataset.init_db_cmd:main',
-            'replay_gui = rdfp.dataset.replay_gui_cmd:main',
+            'replay-gui = rdfp.dataset.replay_gui_cmd:main',
+            # 옛 이름 — 새 이름을 알린 뒤 같은 일을 한다 (docs/rdfpctl_사용자_가이드.md 9.2절)
+            'replay_gui = rdfp.dataset.replay_gui_cmd:main_legacy_name',
             'episode-delete = rdfp.dataset.episode_delete_cmd:main',
+            'recordings-prune = rdfp.dataset.recordings_prune_cmd:main',
             'mapping = rdfp.dataset.mapping_cmd:main',
         ],
         # robot twin 의 세션/에피소드 백엔드를 등록한다. robot_twin 은 세션 제어가

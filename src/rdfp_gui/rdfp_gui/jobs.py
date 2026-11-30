@@ -31,11 +31,12 @@ RDFP_SCRIPT_MODULES = {
 }
 
 #: LeRobot v3 export 를 돌릴 파이썬(명령 접두). `lerobot==0.4.4` 와 `psycopg` · `pydantic` ·
-#: `pyyaml` 이 있어야 한다 — ROS 파이썬에는 lerobot 이 없다. 예:
-#:   export RDFP_LEROBOT_PYTHON="uv run --no-project \
-#:       --python $HOME/development/rdfp/rdfp-train/.venv/bin/python \
-#:       --with psycopg[binary] --with pydantic --with pyyaml python"
-#: 큰따옴표에 `$HOME` 을 쓴다 — 작은따옴표 안의 `~` 는 확장되지 않아 uv 가 `No interpreter found` 로 멈춘다.
+#: `pyyaml` 이 있어야 한다 — ROS 파이썬에는 lerobot 이 없다. `.rdfprc` 가 학습 venv 를 가리키게 둔다:
+#:   export RDFP_LEROBOT_PYTHON="$HOME/development/rdfp/rdfp-train/.venv/bin/python"
+#: 그 venv 에 export 그룹(psycopg)을 깐다 — rdfp-train 의 `pyproject.toml` 의 `[dependency-groups] export`.
+#: 학습 venv 를 쓰는 것은 데이터셋을 쓰는 lerobot 과 읽는 lerobot 이 같은 버전이어야 해서다.
+#: 명령 접두라 `uv run … python` 같은 여러 단어도 받는다 — 그때는 `~` 대신 큰따옴표 안에 `$HOME` 을 쓴다
+#: (값이 셸을 거치지 않아 `~` 가 확장되지 않는다).
 LEROBOT_PYTHON_ENV = 'RDFP_LEROBOT_PYTHON'
 
 KIND_IMPORT = 'import'
