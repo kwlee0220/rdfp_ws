@@ -169,3 +169,42 @@ def test_yaw_accepts_a_fixed_number() -> None:
     recipe = {'objects': [dict(CUBE_WITH_YAW['objects'][0], yaw=30.0)]}
 
     assert _sample_scene(recipe, 0)[0]['yaw_deg'] == 30.0
+
+
+# ----- min_separation — 영역을 공유하는 두 물체 ------------------------------
+
+SHARED = {'min_separation': 0.10,
+          'objects': [{'name': 'block_a', 'type': 'box', 'size': [0.05, 0.05, 0.05],
+                       'x': [0.35, 0.52], 'y': [-0.14, 0.14], 'z': 0.325},
+                      {'name': 'cylinder_a', 'type': 'cylinder', 'size': [0.06, 0.03],
+                       'x': [0.35, 0.52], 'y': [-0.14, 0.14], 'z': 0.33}]}
+
+
+def _xy_gap(objects) -> float:
+    a, b = (o['position'] for o in objects)
+    return math.hypot(a['x'] - b['x'], a['y'] - b['y'])
+
+
+def test_min_separation_is_kept() -> None:
+    for seed in range(200):
+        assert _xy_gap(_sample_scene(SHARED, seed)) >= 0.10
+
+
+def test_shared_region_lets_the_objects_swap_sides() -> None:
+    """같은 영역을 쓰면 블록이 실린더의 +y 쪽에 놓이는 배치도 나와야 한다."""
+    sides = set()
+    for seed in range(200):
+        block, cylinder = (o['position'] for o in _sample_scene(SHARED, seed))
+        sides.add(block['y'] > cylinder['y'])
+    assert sides == {True, False}
+
+
+def test_min_separation_keeps_the_seed_reproducible() -> None:
+    assert _sample_scene(SHARED, 7) == _sample_scene(SHARED, 7)
+
+
+def test_unsatisfiable_min_separation_fails() -> None:
+    """영역보다 큰 간격은 영영 못 지키므로 무한히 돌지 않고 거부한다."""
+    recipe = dict(SHARED, min_separation=1.0)
+    with pytest.raises(ValueError, match='min_separation'):
+        _sample_scene(recipe, 0)

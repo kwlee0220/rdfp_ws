@@ -83,10 +83,12 @@ class Session:
     error_details: Optional[dict[str, Any]] = None
     ended_at: Optional[float] = None
     created_by: Optional[str] = None
-    # 예상 총 소요 시간(ms). 409 응답의 `estimated_remaining_ms` 산출에 쓰인다. **지금은
-    # 채우는 곳이 없어** 409 에 그 필드와 `Retry-After` 가 실리지 않는다 — 백엔드가 계획된
-    # 궤적의 duration 을 돌려주지 않기 때문이다.
+    # 계획된 궤적의 실행 시간(ms)과 실행을 시작한 벽시계 시각(초). 이동 연산이 계획을 끝내고 실행을
+    # 시작하는 순간 MoveGroup 클라이언트의 알림(`on_execution_start`)으로 채운다 (설계서 6.3 · 6.6 · 6.7).
+    # 그 전(계획 중)과 이동이 아닌 연산은 None 이다. 진행률 · 409 의 예상 잔여 시간 · 결과의 실제
+    # 소요 시간이 이 둘에서 나온다.
     planned_duration_ms: Optional[int] = None
+    execution_started_at: Optional[float] = None
     # 사용자 취소 요청이 백엔드에 전달되었는지. 워치독·E-stop 실패와 구분한다.
     cancel_requested: bool = False
 
@@ -95,13 +97,45 @@ class Session:
         """종료 상태에 도달했는지."""
         return self.status in _TERMINAL
 
-    def remaining_ms(self, *, now: Optional[float] = None) -> Optional[int]:
-        """예상 잔여 시간(ms). 산출 근거가 없으면 ``None``."""
-        if self.planned_duration_ms is None or self.is_terminal:
+    def execution_elapsed_sec(self, *, now: Optional[float] = None) -> Optional[float]:
+        """실행을 시작한 뒤 지난 시간(초). 아직 실행 전이면 ``None``."""
+        if self.execution_started_at is None:
             return None
         now = time.time() if now is None else now
-        elapsed_ms = (now - self.started_at) * 1000.0
-        return max(0, int(self.planned_duration_ms - elapsed_ms))
+        return max(0.0, now - self.execution_started_at)
+
+    def remaining_ms(self, *, now: Optional[float] = None) -> Optional[int]:
+        """**궤적 실행이 끝날 때까지**의 예상 잔여 시간(ms). 산출 근거가 없으면 ``None``.
+
+        계획 중(실행 시작 전)에는 근거가 없다. 실행 뒤의 정착 대기는 들어 있지 않다 — 계획한 궤적
+        길이에서 실행 경과를 뺀 값이라, 추종이 늦거나 시뮬레이터가 멈추면 실제보다 짧게 나온다.
+        """
+        if self.planned_duration_ms is None or self.is_terminal:
+            return None
+        elapsed = self.execution_elapsed_sec(now=now)
+        if elapsed is None:
+            return None
+        return max(0, int(self.planned_duration_ms - elapsed * 1000.0))
+
+    def execution_progress(self, *, now: Optional[float] = None) -> tuple[Optional[int], Optional[str]]:
+        """진행률(%)과 설명 문장 (설계서 6.6). 근거가 없으면 ``(None, None)``.
+
+        실행 중에는 계획한 궤적 길이 대비 경과로 계산하고 **99 를 넘기지 않는다** — 경과가 계획을
+        넘어도 컨트롤러가 끝을 보고하기 전에는 끝난 것이 아니다. 정착 대기 중에는 실행이 끝났으므로
+        100 이다.
+        """
+        if self.is_terminal or self.planned_duration_ms is None:
+            return None, None
+        elapsed = self.execution_elapsed_sec(now=now)
+        if elapsed is None:
+            return None, None
+        total = self.planned_duration_ms / 1000.0
+        if self.phase is Phase.SETTLING:
+            return 100, 'trajectory executed; waiting for the arm to settle'
+        if total <= 0.0:
+            return None, f'executing trajectory ({elapsed:.1f}s)'
+        percent = min(99, int(elapsed / total * 100.0))
+        return percent, f'executing trajectory ({elapsed:.1f}s / {total:.1f}s)'
 
 
 class SessionStore:

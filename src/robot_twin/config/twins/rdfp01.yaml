@@ -481,31 +481,3 @@ operations:
         metadata: { type: object }
       additionalProperties: false
     sync_timeout_sec: 5.0
-
-  # --- 아래 둘은 rdfp 쪽 공개 API 가 없어 아직 미구현이다 (설계서 9장) ---
-  # 호출하면 EXECUTION_ABORTED 로 실패하며 사유가 메시지에 담긴다.
-  - name: move_to_pose
-    description: >-
-      **미구현이다. 호출하지 말 것** — EXECUTION_ABORTED 로 실패한다.
-      목표 pose 로의 이동은 move_linear 를 쓴다.
-    kind: async
-    resource: arm
-    idempotent: true
-    backend: { method: __not_implemented__ }
-    default_timeout_sec: 60
-
-  # 임의 폭 지정. 명령 경로 자체는 move_gripper_to_target 로 배선되었지만, 폭을
-  # 요청 인자로 받는 형태는 열지 않았다 — 쓸 수 있는 폭을 설정이 정하게 두려는
-  # 의도적 제약이다. 기존 목표 수치는 그리퍼 노드의 targets 에서 조정한다.
-  # 새 목표 이름은 노드 코드와 backend.labels 를 함께 수정해야 한다.
-  - name: move_gripper
-    description: >-
-      **미구현이다. 호출하지 말 것** — EXECUTION_ABORTED 로 실패한다.
-      그리퍼 구동은 move_gripper_to_target 을 사용한다. 기존 목표 수치는 그리퍼
-      노드의 targets 설정에서 조정한다. 새 이름을 추가하려면 그리퍼 노드의 목표
-      등록과 완료 판정을 구현하고 트윈의 backend.labels 에도 등록해야 한다.
-    kind: async
-    resource: gripper
-    idempotent: true
-    backend: { action: /panda_hand_controller/gripper_cmd }
-    default_timeout_sec: 15

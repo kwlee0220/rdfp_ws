@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 from robot_twin.config import QosConfig, VariableConfig
 from robot_twin.serialize import (
-    SerializationError, apply_enums, extract_stamp, project_joint_state_map,
+    SerializationError, apply_enums, extract_frames, extract_stamp, project_joint_state_map,
     project_scene_object_map, to_jsonable
 )
 from robot_twin.snapshot import (
@@ -265,13 +265,6 @@ class VariableCache:
                 )
                 continue
 
-            if src.type != 'topic':
-                self._logger.info(
-                    f"variable '{entry.config.name}': source type '{src.type}' "
-                    'is not wired yet; it will report NO_DATA'
-                )
-                continue
-
             try:
                 msg_type = import_message_type(src.msg)
             except ValueError as exc:
@@ -503,6 +496,12 @@ class VariableCache:
 
         if snap is not None:
             body['stamp'] = entry.stamp(snap)
+            # 값이 어느 좌표계 기준인지 — `value` 안쪽 구조를 몰라도 읽히게 바깥에 둔다 (설계서 5.5).
+            # 헤더가 없는 값은 null 이다. `child_frame_id` 는 메시지가 그 필드를 가질 때만 싣는다.
+            frame_id, child_frame_id, has_child = extract_frames(snap.msg)
+            body['frame_id'] = frame_id
+            if has_child:
+                body['child_frame_id'] = child_frame_id
             body['received_at'] = _iso_utc(snap.received_at)
 
         if status.quality in (Quality.NO_DATA, Quality.SOURCE_UNAVAILABLE):

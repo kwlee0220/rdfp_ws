@@ -798,9 +798,7 @@ class RobotTwinRuntime:
                   timeout: float) -> dict[str, Any]:
         """연산 백엔드를 호출한다.
 
-        현재는 rdfp 에 이미 존재하는 백엔드만 연결한다. ``move_to_pose``(자유 계획)
-        와 ``move_gripper``(위치 지정) 는 rdfp 쪽 공개 API 가 아직 없어 미구현이며,
-        호출하면 ``BackendUnavailable`` 이 난다 (설계서 9장).
+        핸들러가 없는 연산 이름이면 ``BackendUnavailable`` 이 난다 (설계서 9장).
         """
         from robot_twin.backends import dispatch
         with self._mg_lock:

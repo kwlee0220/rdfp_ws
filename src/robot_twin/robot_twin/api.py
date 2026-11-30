@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import json
+import math
 
 from fastapi import FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -92,10 +93,14 @@ def session_body(session: Session, *, endpoint: Optional[str] = None) -> dict[st
     body: dict[str, Any] = {'status': session.status.value}
     if session.phase is not None:
         body['phase'] = session.phase.value
-    if session.progress is not None:
-        body['progress'] = session.progress
-    if session.message is not None:
-        body['message'] = session.message
+    # 진행률 · 설명은 저장된 값이 있으면 그것을, 없으면 실행 경과로 계산한다 (설계서 6.6).
+    progress, message = session.execution_progress()
+    progress = session.progress if session.progress is not None else progress
+    message = session.message if session.message is not None else message
+    if progress is not None:
+        body['progress'] = progress
+    if message is not None:
+        body['message'] = message
     if session.outputs:
         # Robotiq의 미측정 width 등 비유한 값도 변수 응답과 동일하게 null로 보낸다.
         body['outputs'] = to_jsonable(session.outputs)
@@ -107,6 +112,11 @@ def session_body(session: Session, *, endpoint: Optional[str] = None) -> dict[st
     if endpoint is not None:
         body['session_endpoint'] = endpoint
     return body
+
+
+def retry_after_header(seconds: float) -> str:
+    """`Retry-After` 헤더 값(정수 초). **올림한다** — 잘라 내면 예상보다 일찍 재시도해 409 를 또 받는다."""
+    return str(max(1, math.ceil(seconds)))
 
 
 def variable_catalog(cfg: TwinConfig) -> list[dict[str, Any]]:
@@ -140,7 +150,7 @@ def create_app(runtime: TwinRuntime) -> FastAPI:
     async def _twin_error_handler(request: Request, exc: TwinError) -> JSONResponse:
         headers = {}
         if exc.retry_after_sec is not None:
-            headers['Retry-After'] = str(int(exc.retry_after_sec))
+            headers['Retry-After'] = retry_after_header(exc.retry_after_sec)
         return JSONResponse(exc.to_body(), status_code=exc.http_status, headers=headers)
 
     @app.exception_handler(RequestValidationError)

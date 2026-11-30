@@ -159,10 +159,9 @@ JGPC 기반 mock 스택(`panda_mock_jgpc`)을 사용하는 경우에는 `twin.ba
 mock과 Isaac의 연산 이름 목록은 같지만 장면 레시피와 동작 조건은 다르다.
 클라이언트는 접속한 트윈의 변수·연산 목록과 입력 스키마를 조회해 사용해야 한다.
 
-**세 설정 모두 `move_to_pose`와 `move_gripper`를 선언하지만 실행 핸들러는 미구현이다.**
-사전 검사를 통과해 접수되더라도 `FAILED`와 `EXECUTION_ABORTED`로 종료된다.
-현재 구현된 `move_linear`와 `move_gripper_to_target`을 사용하되, 직선 이동과 자유 경로
-계획은 동작 범위가 다르다는 점에 유의한다.
+**자유 경로 계획(`move_to_pose`)과 임의 폭 그리퍼(`move_gripper`) 연산은 두지 않는다.**
+pose 이동은 `move_linear`(직선), 그리퍼는 `move_gripper_to_target`(심볼)을 쓴다. 이유는
+[로봇_트윈_설계서.md](../../docs/twin/로봇_트윈_설계서.md) 6.14 에 있다.
 
 ### 팔 실행 모드와 명령 채널
 

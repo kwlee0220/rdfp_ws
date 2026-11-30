@@ -24,8 +24,9 @@ MoveGroupMode = Literal['jtc', 'jgpc']
 # `joint_state` 는 토픽 연동형 시뮬레이터(Isaac Sim · 펑션베이)다.
 ArmCommandFormat = Literal['float64_multi_array', 'joint_state']
 
-# 상태 변수 소스 종류 (설계서 4.3).
-SourceType = Literal['topic', 'tf', 'service', 'static', 'derived']
+# 상태 변수 소스 종류 (설계서 4.3). 처리 코드가 있는 둘만 받는다 — 받아 두고 조용히 NO_DATA 를 내던
+# `tf` · `service` · `derived` 는 쓰는 변수가 없어 지웠다. 그런 변수가 필요하면 처리와 함께 다시 연다.
+SourceType = Literal['topic', 'static']
 
 # 연산의 동기/비동기 구분. 연산별로 고정되며 런타임에 바뀌지 않는다 (설계서 6.2).
 OperationKind = Literal['sync', 'async']
@@ -344,28 +345,16 @@ class SourceConfig(_Base):
     msg: Optional[str] = None
     qos: QosConfig = Field(default_factory=QosConfig)
 
-    # type == 'tf'
-    base_frame: Optional[str] = None
-    tip_frame: Optional[str] = None
-    rate_hz: float = Field(default=10.0, gt=0.0)
-
-    # type == 'service' / 'static'
+    # type == 'static'
     backend: Optional[dict[str, Any]] = None
     timeout_sec: float = Field(default=2.0, gt=0.0)
-
-    # type == 'derived'
-    source_variable: Optional[str] = None
-    extract: Optional[str] = None
 
     @model_validator(mode='after')
     def _check_required_by_type(self) -> 'SourceConfig':
         # 타입별 필수 필드를 확인한다. 누락을 런타임까지 미루지 않는다.
         required: dict[str, list[str]] = {
             'topic': ['topic', 'msg'],
-            'tf': ['base_frame', 'tip_frame'],
-            'service': ['backend'],
-            'static': ['backend'],
-            'derived': ['source_variable', 'extract']
+            'static': ['backend']
         }
         missing = [f for f in required[self.type] if getattr(self, f) is None]
         if missing:
@@ -586,15 +575,6 @@ class TwinConfig(_Base):
             dupes = sorted({n for n in names if names.count(n) > 1})
             if dupes:
                 raise ValueError(f"duplicate {label} name(s): {', '.join(dupes)}")
-
-        # derived 변수가 가리키는 원본이 실재하는지 확인한다.
-        known = {v.name for v in self.variables}
-        for var in self.variables:
-            ref = var.source.source_variable
-            if ref is not None and ref not in known:
-                raise ValueError(
-                    f"variable {var.name!r} derives from unknown variable {ref!r}"
-                )
         return self
 
     @model_validator(mode='after')

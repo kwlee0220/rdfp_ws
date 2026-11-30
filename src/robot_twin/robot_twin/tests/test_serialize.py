@@ -13,7 +13,7 @@ import math
 import pytest
 
 from robot_twin.serialize import (
-    SerializationError, apply_enums, extract_stamp, is_ros_message,
+    SerializationError, apply_enums, extract_frames, extract_stamp, is_ros_message,
     project_joint_state_map, project_scene_object_map, to_jsonable
 )
 
@@ -70,6 +70,44 @@ def test_bytes_are_reduced_to_length() -> None:
     assert to_jsonable(FakeMsg(data=b'abcd')) == {'data': {'__bytes__': 4}}
 
 
+def test_uint8_sequences_are_not_expanded() -> None:
+    """rclpy 는 `uint8[]` 을 `array.array('B')` 로 준다 — 정수 배열로 펼치면 이미지 하나가 수 MB 다."""
+    import array
+
+    msg = FakeMsg(height=480, data=array.array('B', bytes(640 * 480 * 3)))
+
+    assert to_jsonable(msg) == {'height': 480, 'data': {'__bytes__': 921600}}
+
+
+def test_other_typed_arrays_are_still_lists() -> None:
+    """바이트 버퍼만 줄인다 — `float64[]` 같은 수치 배열과 부호 있는 `int8[]` 은 값 그대로다."""
+    import array
+
+    assert to_jsonable(array.array('d', [0.5, 1.5])) == [0.5, 1.5]
+    assert to_jsonable(array.array('b', [-1, 2])) == [-1, 2]
+
+
+def test_fixed_size_uint8_numpy_array_is_a_byte_buffer() -> None:
+    np = pytest.importorskip('numpy')
+
+    assert to_jsonable(np.zeros(16, dtype=np.uint8)) == {'__bytes__': 16}
+    assert to_jsonable(np.array([1.0, 2.0])) == [1.0, 2.0]
+
+
+def test_real_image_message_stays_small() -> None:
+    pytest.importorskip('sensor_msgs')
+    import json
+
+    from sensor_msgs.msg import Image
+
+    img = Image(height=480, width=640, encoding='rgb8', step=640 * 3)
+    img.data = bytes(640 * 480 * 3)
+
+    value = to_jsonable(img)
+    assert value['data'] == {'__bytes__': 921600}
+    assert len(json.dumps(value)) < 1000
+
+
 def test_sequences_and_tolist() -> None:
     class FakeArray:
         def tolist(self) -> list[float]:
@@ -88,6 +126,31 @@ def test_extract_stamp_keeps_sec_nanosec() -> None:
 
 def test_extract_stamp_returns_none_without_header() -> None:
     assert extract_stamp(FakeMsg(value=1)) is None
+
+
+def test_extract_frames_reads_header_frame() -> None:
+    msg = FakeMsg(header=FakeMsg(frame_id='panda_link0'), pose=FakeMsg())
+
+    assert extract_frames(msg) == ('panda_link0', None, False)
+
+
+def test_extract_frames_reads_child_frame_when_the_type_has_one() -> None:
+    """`TransformStamped` 처럼 "무엇의 자세인가"를 메시지가 직접 싣는 경우다."""
+    msg = FakeMsg(header=FakeMsg(frame_id='panda_link0'), child_frame_id='grasp_center')
+
+    assert extract_frames(msg) == ('panda_link0', 'grasp_center', True)
+
+
+def test_extract_frames_treats_empty_names_as_absent() -> None:
+    """빈 문자열은 좌표계가 아니다 — 클라이언트가 그것을 좌표계 이름으로 쓰지 않게 null 로 둔다."""
+    msg = FakeMsg(header=FakeMsg(frame_id=''), child_frame_id='')
+
+    assert extract_frames(msg) == (None, None, True)
+
+
+def test_extract_frames_without_header() -> None:
+    assert extract_frames(FakeMsg(value=1)) == (None, None, False)
+    assert extract_frames({'not': 'a message'}) == (None, None, False)
 
 
 def test_project_joint_state_map() -> None:

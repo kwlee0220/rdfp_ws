@@ -138,7 +138,9 @@ def test_estop_locks_without_marking_user_cancellation() -> None:
 def test_remaining_ms_and_retry_after() -> None:
     store, clock = _store()
     first = store.create(operation='move_to_pose', resources=('arm',), inputs={})
-    store.update(first.id, planned_duration_ms=20000)
+    # 잔여 시간은 **실행 시작**부터 센다 — 계획에 걸린 시간을 빼지 않는다.
+    clock.advance(3.0)
+    store.update(first.id, planned_duration_ms=20000, execution_started_at=clock())
     clock.advance(5.0)
 
     with pytest.raises(TwinError) as exc:

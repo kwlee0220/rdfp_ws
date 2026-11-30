@@ -162,10 +162,9 @@ def validate_inputs(op_name: str, inputs: dict[str, Any],
         _require_outcome(inputs.get('outcome'))
         _require_metadata(inputs.get('metadata'))
 
-    for key in ('velocity_scaling', 'acceleration_scaling'):
-        raw = inputs.get(key)
-        if raw is not None and not isinstance(raw, (int, float)):
-            raise ValueError(f'{key} must be a number')
+    raw = inputs.get('velocity_scaling')
+    if raw is not None and not isinstance(raw, (int, float)):
+        raise ValueError('velocity_scaling must be a number')
 
     duration = inputs.get('max_duration_sec')
     if duration is not None and (not isinstance(duration, (int, float)) or duration <= 0):
@@ -223,11 +222,13 @@ def _move_to_named_target(runtime: 'RobotTwinRuntime', client: Optional[Any],
     # 알려야 스트리밍 구현이 자체 spin 을 시도하지 않는다 (설계서 2.3).
     future = client.move_to_named_target_async(
         target, velocity_scaling=_scaling(session, 'velocity_scaling'),
-        externally_spun=True
+        externally_spun=True, on_execution_start=_execution_recorder(runtime, session)
     )
     _await(future, timeout=timeout, what=f"move_to_named_target('{target}')")
+    executed_until = time.time()
     settle = _settle(runtime, session, timeout=timeout)
     outputs = _motion_outputs(runtime, closed_loop=_is_closed_loop(runtime), settle=settle)
+    _attach_durations(outputs, session, executed_until)
     # 목표 관절값은 방금 이동이 읽어 둔 SRDF 캐시에서 꺼낸다 — 새 조회를 하지 않는다.
     lookup = getattr(client, 'cached_named_target_values', None)
     goal = lookup(target) if callable(lookup) else None
@@ -244,11 +245,14 @@ def _move_to_joints(runtime: 'RobotTwinRuntime', client: Optional[Any],
 
     joints = _require_joint_values(session.inputs.get('joints'))
     future = client.move_to_joints_async(
-        joints, velocity_scaling=_scaling(session, 'velocity_scaling'), externally_spun=True
+        joints, velocity_scaling=_scaling(session, 'velocity_scaling'), externally_spun=True,
+        on_execution_start=_execution_recorder(runtime, session)
     )
     _await(future, timeout=timeout, what=f'move_to_joints({len(joints)} joints)')
+    executed_until = time.time()
     settle = _settle(runtime, session, timeout=timeout)
     outputs = _motion_outputs(runtime, closed_loop=_is_closed_loop(runtime), settle=settle)
+    _attach_durations(outputs, session, executed_until)
     _attach_goal_error(outputs, joint_error=_joint_goal_error(outputs, joints))
     return outputs
 
@@ -305,16 +309,19 @@ def _move_linear(runtime: 'RobotTwinRuntime', client: Optional[Any],
 
     kwargs: dict[str, Any] = {'externally_spun': True,
                               'velocity_scaling': _scaling(session, 'velocity_scaling'),
-                              'fraction_threshold': _min_fraction(session.inputs)}
+                              'fraction_threshold': _min_fraction(session.inputs),
+                              'on_execution_start': _execution_recorder(runtime, session)}
     for key in ('max_step', 'jump_threshold'):
         if session.inputs.get(key) is not None:
             kwargs[key] = float(session.inputs[key])
 
     future = client.follow_trajectory_async(waypoints, **kwargs)
     result = _await(future, timeout=timeout, what='move_linear')
+    executed_until = time.time()
 
     settle = _settle(runtime, session, timeout=timeout)
     outputs = _motion_outputs(runtime, closed_loop=_is_closed_loop(runtime), settle=settle)
+    _attach_durations(outputs, session, executed_until)
     fraction = getattr(result, 'fraction', None)
     if fraction is not None:
         outputs['fraction'] = float(fraction)
@@ -477,10 +484,35 @@ def _sample_scene(recipe: dict[str, Any], seed: int) -> list[dict[str, Any]]:
     각 축은 숫자(고정) 또는 ``[최소, 최대]`` (균등 추출)다. `random.Random(seed)` 를
     쓰므로 같은 seed 는 같은 배치를 준다 — 다만 **재현의 근거는 seed 가 아니라 반환된
     배치 자체**다. 추출 방식이 바뀌면 같은 seed 가 다른 결과를 낸다.
+
+    레시피에 ``min_separation``(m)이 있으면 모든 물체 쌍의 x·y 중심 거리가 그 이상이 될
+    때까지 다시 뽑는다. 두 물체에 **같은 범위**를 주어 자리가 서로 바뀔 수 있게 할 때
+    필요하다 — 범위가 겹치면 물체끼리 파고들 수 있기 때문이다.
     """
     rng = random.Random(seed)
+    specs = recipe.get('objects') or []
+    min_separation = recipe.get('min_separation')
+    if min_separation is None:
+        return _sample_objects(rng, specs)
+    gap = _require_finite_number(min_separation, 'min_separation')
+    # 겹치는 배치는 통째로 다시 뽑는다(rejection sampling). 같은 rng 를 이어 쓰므로 같은
+    # seed 는 여전히 같은 배치를 준다. 한도를 넘으면 레시피가 성립하지 않는 것이다.
+    for _ in range(_MAX_PLACEMENT_ATTEMPTS):
+        out = _sample_objects(rng, specs)
+        if _separated(out, gap):
+            return out
+    raise ValueError(f'could not place objects {_MAX_PLACEMENT_ATTEMPTS} times with '
+                     f'min_separation {gap} m; widen the ranges or lower min_separation')
+
+
+# `min_separation` 을 지키는 배치를 찾을 때까지 다시 뽑는 최대 횟수.
+_MAX_PLACEMENT_ATTEMPTS = 1000
+
+
+def _sample_objects(rng: 'random.Random', specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """레시피의 물체마다 축과 yaw 를 한 번씩 뽑는다."""
     out: list[dict[str, Any]] = []
-    for index, spec in enumerate(recipe.get('objects') or []):
+    for index, spec in enumerate(specs):
         name = spec.get('name') or f"{spec.get('type', 'object')}_{index}"
         out.append({
             'name': str(name),
@@ -491,6 +523,16 @@ def _sample_scene(recipe: dict[str, Any], seed: int) -> list[dict[str, Any]]:
             **_sample_yaw(rng, spec, name),
         })
     return out
+
+
+def _separated(objects: list[dict[str, Any]], gap: float) -> bool:
+    """모든 물체 쌍의 x·y 중심 거리가 `gap` 이상인가."""
+    for i, a in enumerate(objects):
+        for b in objects[i + 1:]:
+            pa, pb = a['position'], b['position']
+            if math.hypot(pa['x'] - pb['x'], pa['y'] - pb['y']) < gap:
+                return False
+    return True
 
 
 def _sample_yaw(rng: 'random.Random', spec: dict[str, Any], name: str) -> dict[str, Any]:
@@ -755,16 +797,6 @@ def _stop_episode(runtime: 'RobotTwinRuntime', client: Optional[Any],
     return {'outcome': '' if outcome is None else str(outcome)}
 
 
-def _not_wired(reason: str) -> Callable[..., dict[str, Any]]:
-    """rdfp 쪽 공개 API 가 없어 아직 연결하지 못한 연산."""
-
-    def _handler(runtime: 'RobotTwinRuntime', client: Optional[Any], op: OperationConfig,
-                 session: Session, timeout: float) -> dict[str, Any]:
-        raise BackendUnavailable(f"operation '{op.name}' is not implemented yet: {reason}")
-
-    return _handler
-
-
 _HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     'move_to_named_target': _move_to_named_target,
     'move_to_joints': _move_to_joints,
@@ -774,15 +806,7 @@ _HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     'start_session': _start_session,
     'stop_session': _stop_session,
     'start_episode': _start_episode,
-    'stop_episode': _stop_episode,
-    'move_to_pose': _not_wired(
-        'free-space planning to a pose goal requires PositionConstraint/'
-        'OrientationConstraint or an IK call; MoveGroupClient exposes neither'
-    ),
-    'move_gripper': _not_wired(
-        'arbitrary width is not exposed; declare the width as a named target on '
-        'move_gripper_to_target instead'
-    )
+    'stop_episode': _stop_episode
 }
 
 
@@ -945,6 +969,33 @@ def _to_ros_pose(raw: dict[str, Any]) -> Any:
 def _is_closed_loop(runtime: 'RobotTwinRuntime') -> bool:
     """JGPC 스트리밍은 open loop 다 — 정상 종료가 도달을 보장하지 않는다."""
     return runtime.config.moveit.move_group_mode == 'jtc'
+
+
+def _execution_recorder(runtime: 'RobotTwinRuntime', session: Session) -> Callable[[Any], None]:
+    """이동이 실행을 시작하는 순간 세션에 궤적 길이와 시작 시각을 적는 콜백 (설계서 6.3 · 6.6 · 6.7).
+
+    MoveGroup 클라이언트가 계획을 끝내고 궤적을 넘기기 직전에 executor · 스트리밍 스레드에서 부른다.
+    진행률 · 409 의 예상 잔여 시간 · 결과의 실제 소요 시간이 이 값에서 나온다.
+    """
+    def _on_start(info: Any) -> None:
+        duration = getattr(info, 'duration_sec', None)
+        if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+            return
+        runtime.sessions.update(session.id, planned_duration_ms=round(duration * 1000.0),
+                                execution_started_at=time.time())
+    return _on_start
+
+
+def _attach_durations(outputs: dict[str, Any], session: Session, executed_until: float) -> None:
+    """``planned_duration_ms`` · ``actual_duration_ms`` 를 싣는다 (설계서 6.7).
+
+    실제 소요 시간은 실행 시작부터 실행 완료(백엔드가 끝을 보고한 시각)까지다 — 계획 시간과 정착
+    대기는 들어 있지 않다. 실행을 시작하지 않았으면(알림이 없었으면) 둘 다 싣지 않는다.
+    """
+    if session.planned_duration_ms is None or session.execution_started_at is None:
+        return
+    outputs['planned_duration_ms'] = session.planned_duration_ms
+    outputs['actual_duration_ms'] = max(0, round((executed_until - session.execution_started_at) * 1000.0))
 
 
 # 정착 대기를 워치독 시한보다 이만큼 먼저 끝낸다(초). 결과를 만들 시간을 남겨, 대기가

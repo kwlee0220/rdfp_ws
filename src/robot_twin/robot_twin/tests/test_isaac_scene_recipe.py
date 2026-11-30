@@ -160,17 +160,36 @@ def test_recipe_z_keeps_objects_on_the_table():
                 f'({table_top}) would be {want}')
 
 
+def _footprint_radius(spec) -> float:
+    """탁자 위 발자국을 덮는 원의 반지름 — 상자는 반대각선, 실린더는 반지름이다."""
+    import math
+
+    half_x, half_y = _footprint_half(spec)
+    return math.hypot(half_x, half_y) if spec.get('type', 'box') == 'box' else half_x
+
+
 def test_sampled_blocks_do_not_overlap():
     """5 cm 블록끼리 파고들면 물리가 밀어내 배치가 레시피와 달라진다.
 
     각 물체의 x·y 범위를 **최악으로** 잡아(서로 마주보는 끝) 겹치는지 본다. 한 번
     뽑아 보는 것으로는 운 좋게 통과할 수 있다.
+
+    레시피가 ``min_separation`` 을 두면(두 물체가 영역을 공유해 자리가 바뀔 수 있는 경우)
+    범위로는 떨어뜨릴 수 없으므로, 그 거리가 **어느 방향에서도** 맞닿지 않을 만큼인지 본다 —
+    상자는 yaw 로 돌아가므로 반폭이 아니라 반대각선으로 센다.
     """
     config, _ = _load()
     for scene_name, recipe in _recipes(config).items():
         specs = recipe['objects']
+        gap = recipe.get('min_separation')
         for i, a in enumerate(specs):
             for b in specs[i + 1:]:
+                if gap is not None:
+                    need = _footprint_radius(a) + _footprint_radius(b)
+                    assert float(gap) >= need, (
+                        f'{scene_name}: min_separation {gap} < {need:.3f} — '
+                        f'{a["name"]} and {b["name"]} can touch')
+                    continue
                 a_half = _footprint_half(a)
                 b_half = _footprint_half(b)
                 for axis, k in (('x', 0), ('y', 1)):

@@ -97,8 +97,10 @@ def test_first_read_fetches_lazily() -> None:
 
     assert body['quality'] == Quality.OK.value
     assert body['value'] == NAMED_TARGETS
-    # 정적 소스는 헤더가 없으므로 stamp 를 싣지 않는다.
+    # 정적 소스는 헤더가 없으므로 stamp 를 싣지 않는다. 좌표계도 null 이고 child 키는 없다.
     assert body['stamp'] is None
+    assert body['frame_id'] is None
+    assert 'child_frame_id' not in body
 
 
 def test_resolver_receives_configured_method_and_timeout() -> None:
@@ -366,3 +368,56 @@ def test_batch_read_builds_each_variable_from_one_snapshot(monkeypatch) -> None:
 
     assert out['named_targets']['value'] == NAMED_TARGETS
     assert out['no_such_variable'] is None
+
+
+# ----- 좌표계 — `frame_id` 를 envelope 에 싣는다 (설계서 5.5) -----------------
+
+def _topic_cache(msg_type: str) -> VariableCache:
+    config = VariableConfig.model_validate({
+        'name': 'v', 'source': {'type': 'topic', 'topic': '/v', 'msg': msg_type}})
+    return VariableCache(FakeNode(), [config], clock=FakeClock())
+
+
+def _put(cache: VariableCache, msg: Any) -> None:
+    from robot_twin.snapshot import Snapshot
+
+    cache.entry('v').snapshot = Snapshot(msg=msg, received_at=1000.0, gen=1)
+
+
+def test_envelope_lifts_frame_id_out_of_the_value() -> None:
+    """`value` 안쪽 구조를 몰라도 어느 좌표계 값인지 읽힌다."""
+    from geometry_msgs.msg import PoseStamped
+
+    cache = _topic_cache('geometry_msgs/msg/PoseStamped')
+    msg = PoseStamped()
+    msg.header.frame_id = 'panda_link0'
+    _put(cache, msg)
+
+    body = cache.read('v')
+
+    assert body['frame_id'] == 'panda_link0'
+    assert body['value']['header']['frame_id'] == 'panda_link0'   # 원본은 그대로다
+    assert 'child_frame_id' not in body                           # PoseStamped 에는 없다
+
+
+def test_envelope_carries_child_frame_when_the_message_has_one() -> None:
+    from geometry_msgs.msg import TransformStamped
+
+    cache = _topic_cache('geometry_msgs/msg/TransformStamped')
+    msg = TransformStamped()
+    msg.header.frame_id = 'panda_link0'
+    msg.child_frame_id = 'grasp_center'
+    _put(cache, msg)
+
+    body = cache.read('v')
+
+    assert (body['frame_id'], body['child_frame_id']) == ('panda_link0', 'grasp_center')
+
+
+def test_empty_frame_id_is_null() -> None:
+    from sensor_msgs.msg import JointState
+
+    cache = _topic_cache('sensor_msgs/msg/JointState')
+    _put(cache, JointState())
+
+    assert cache.read('v')['frame_id'] is None

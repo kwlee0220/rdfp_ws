@@ -53,9 +53,20 @@ def test_implemented_operations_have_real_handlers() -> None:
         assert handler.__name__ != '_handler', f"'{name}' is still wired to _not_wired()"
 
 
-def test_unimplemented_operations_stay_unwired() -> None:
-    for name in ('move_to_pose', 'move_gripper'):
-        assert _HANDLERS[name].__name__ == '_handler'
+@pytest.mark.parametrize('twin', ['panda01', 'rdfp01', 'mock01'])
+def test_shipped_twins_declare_only_operations_with_a_handler(twin: str) -> None:
+    """선언만 하고 핸들러가 없는 연산은 카탈로그에 보이지만 부르면 실패한다 — 출하 설정에 두지 않는다.
+
+    `move_to_pose` · `move_gripper` 가 그렇게 남아 있다가 지워졌다 (설계서 부록 C).
+    """
+    from pathlib import Path
+
+    pytest.importorskip('robot_control.backend_profiles')
+    from robot_twin.config import load_config
+
+    cfg = load_config(Path(__file__).resolve().parents[2] / 'config' / 'twins' / f'{twin}.yaml')
+    missing = [op.name for op in cfg.operations if op.name not in _HANDLERS]
+    assert missing == []
 
 
 def test_gripper_operations_are_not_split_per_target() -> None:

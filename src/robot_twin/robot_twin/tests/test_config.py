@@ -85,8 +85,14 @@ def test_topic_source_requires_topic_and_msg() -> None:
     assert 'topic' in str(exc.value)
 
 
-def test_tf_source_requires_frames() -> None:
-    raw = {**MINIMAL, 'variables': [{'name': 'ee', 'source': {'type': 'tf'}}]}
+@pytest.mark.parametrize('source', [
+    {'type': 'tf', 'base_frame': 'panda_link0', 'tip_frame': 'panda_hand'},
+    {'type': 'service', 'backend': {'method': 'x'}},
+    {'type': 'derived', 'source_variable': 'joint_states', 'extract': 'panda_finger_joint1'},
+])
+def test_unhandled_source_types_are_rejected(source) -> None:
+    """처리 코드가 없는 소스는 기동 때 거부한다 — 받아 두고 조용히 NO_DATA 를 내지 않는다."""
+    raw = {**MINIMAL, 'variables': [{'name': 'v', 'source': source}]}
 
     with pytest.raises(ValidationError):
         TwinConfig.model_validate(raw)
@@ -100,17 +106,6 @@ def test_duplicate_variable_names_are_rejected() -> None:
     with pytest.raises(ValidationError) as exc:
         TwinConfig.model_validate(raw)
     assert 'duplicate' in str(exc.value)
-
-
-def test_derived_source_must_reference_known_variable() -> None:
-    raw = {**MINIMAL, 'variables': [
-        {'name': 'grip', 'source': {'type': 'derived', 'source_variable': 'nope',
-                                    'extract': 'panda_finger_joint1'}}
-    ]}
-
-    with pytest.raises(ValidationError) as exc:
-        TwinConfig.model_validate(raw)
-    assert 'unknown variable' in str(exc.value)
 
 
 def test_variable_name_must_be_url_safe() -> None:

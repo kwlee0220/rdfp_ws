@@ -6,6 +6,8 @@
 - ``int64`` / ``uint64`` — JS ``Number`` 정밀도 손실 → 문자열
 - 병렬 배열(``name[]`` + ``position[]``) — 인덱스 순서 의존은 컨트롤러 설정이
   바뀌면 **조용히** 틀린다 → ``{name: value}`` map
+- 바이트 버퍼(``uint8[]`` — 이미지 · 포인트 클라우드의 ``data``) — 정수 배열로 펼치면 응답이
+  수 MB 가 된다 → ``{"__bytes__": 길이}``
 
 단위 변환은 하지 않는다. ROS 원본 단위를 그대로 노출하고 변수 메타로 명시만 한다.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+import array
 import math
 
 # JS Number 로 안전하게 표현 가능한 정수 범위. 이를 넘는 정수는 문자열로 낸다.
@@ -46,10 +49,25 @@ def _scalar(value: Any) -> Any:
         # NaN / Inf 는 JSON 에 리터럴이 없다.
         return None if math.isnan(value) or math.isinf(value) else value
     if isinstance(value, (bytes, bytearray)):
-        # 바이트 배열은 상태 변수로 노출하지 않는다는 방침이지만, 중첩 필드로
-        # 딸려오는 경우를 대비해 길이만 남긴다.
         return {'__bytes__': len(value)}
     return value
+
+
+def _is_byte_buffer(obj: Any) -> bool:
+    """바이트 버퍼인가 — 값을 펼치지 않고 길이만 남길 대상 (설계서 5.5 · 8.3).
+
+    바이트 배열은 상태 변수로 노출하지 않는다는 방침이지만, 중첩 필드로 딸려 오거나 실수로 그런
+    토픽을 변수로 등록할 수 있다. **rclpy 는 ``uint8[]`` 을 ``bytes`` 가 아니라 ``array.array('B')``
+    로 준다**(가변 길이 · 상한 있는 시퀀스) — ``bytes`` 만 보면 이 경로를 놓치고 ``tolist()`` 로 바이트
+    하나하나를 정수로 펼쳐, 640×480 RGB 이미지 하나가 수 MB 짜리 JSON 이 된다. 고정 길이
+    ``uint8[N]`` 은 numpy 배열(``dtype=uint8``)이다.
+    """
+    if isinstance(obj, (bytes, bytearray)):
+        return True
+    if isinstance(obj, array.array):
+        return obj.typecode == 'B'
+    dtype = getattr(obj, 'dtype', None)
+    return dtype is not None and getattr(dtype, 'name', None) == 'uint8'
 
 
 def to_jsonable(obj: Any) -> Any:
@@ -70,6 +88,9 @@ def to_jsonable(obj: Any) -> Any:
 
     if isinstance(obj, dict):
         return {str(k): to_jsonable(v) for k, v in obj.items()}
+
+    if _is_byte_buffer(obj):
+        return {'__bytes__': len(obj)}
 
     # numpy array 등 sequence 프로토콜만 갖춘 타입 (rosidl 이 float[] 에 사용).
     if hasattr(obj, 'tolist'):
@@ -95,6 +116,24 @@ def extract_stamp(msg: Any) -> Optional[dict[str, int]]:
     if stamp is None:
         return None
     return {'sec': int(stamp.sec), 'nanosec': int(stamp.nanosec)}
+
+
+def extract_frames(msg: Any) -> tuple[Optional[str], Optional[str], bool]:
+    """메시지의 좌표계 이름을 뽑는다 (설계서 5.5).
+
+    Returns:
+        ``(frame_id, child_frame_id, has_child)``. ``frame_id`` 는 ``header.frame_id`` —
+        값이 기준으로 삼는 좌표계다. ``child_frame_id`` 는 ``TransformStamped`` · ``Odometry`` 처럼
+        메시지가 직접 싣는 "무엇의 자세인가"다. 빈 문자열은 좌표계가 아니므로 ``None`` 으로 둔다.
+        ``has_child`` 는 메시지 타입에 그 필드가 있는지다 — 없으면 응답에 키를 두지 않는다.
+    """
+    header = getattr(msg, 'header', None)
+    frame = getattr(header, 'frame_id', None)
+    frame_id = frame if isinstance(frame, str) and frame else None
+    has_child = hasattr(msg, 'child_frame_id')
+    child = getattr(msg, 'child_frame_id', None) if has_child else None
+    child_frame_id = child if isinstance(child, str) and child else None
+    return frame_id, child_frame_id, has_child
 
 
 # JointState 의 병렬 배열 필드. 이 셋만 map 으로 변환된다.
