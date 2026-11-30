@@ -1,3 +1,3 @@
 #!/usr/bin/env bash
 
-ros2 run rdfp replay_gui
+exec ros2 run rdfp replay-gui "$@"

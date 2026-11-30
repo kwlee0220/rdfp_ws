@@ -10,6 +10,18 @@
 ([rdfp_image_recorder_node_guide.md](rdfp_image_recorder_node_guide.md)). 기본 토픽 목록(mock)에는 이미지 토픽도 포함되어
 있으므로, 선택한 목록에 따라 bag 에 이미지가 기록될 수 있다(§3.5).
 
+> **명령 표기** — 이 문서의 명령은 통합 명령 `rdfpctl`([가이드](../rdfpctl_사용자_가이드.md))로 적는다. `rdfp_env`(또는 `source .rdfprc`)를 켠 셸에서는 이름만으로, 켜기 전에는 `~/development/ros/rdfp_ws/scripts/rdfpctl` 로 부른다. 하위 명령의 환경(`.rdfprc`)은 `rdfpctl` 이 켜고, 실제로 무엇을 실행하는지는 `rdfpctl --dry-run <명령>` 이 보여 준다. `$RDFP_DATA_ROOT` 같은 인자 속 변수는 부르는 셸이 펼치므로 그 셸에도 `.rdfprc` 가 켜져 있어야 한다. 이 문서는 `rosbag.sh` 의 설명서라 절 제목 · 옵션 설명 · 오류 메시지는 하위 명령의 이름(`record` · `list-episodes` · `export` …)을 쓴다 — `rdfpctl` 의 이름이 다른 것은 `bag import`(= `export`) · `bag topics` · `bag episodes` 다. 이 문서의 명령이 넘기는 하위 명령은 다음과 같다.
+>
+> | 이 문서의 명령 | 하위 명령 |
+> |---|---|
+> | `rdfpctl bag record` | `scripts/rosbag.sh record` |
+> | `rdfpctl bag topics` | `scripts/rosbag.sh list-topics` |
+> | `rdfpctl bag episodes` | `scripts/rosbag.sh list-episodes` |
+> | `rdfpctl import` | `scripts/rosbag.sh import` |
+> | `rdfpctl bag import` | `scripts/rosbag.sh export` |
+> | `rdfpctl bag delete` | `scripts/rosbag.sh delete` |
+> | `rdfpctl bag clear` | `scripts/rosbag.sh clear` |
+
 ## 목차
 
 1. [한눈에](#1-한눈에)
@@ -30,20 +42,21 @@
 ## 1. 한눈에
 
 ```bash
-./scripts/rosbag.sh help              # 명령 목록
-./scripts/rosbag.sh help record       # 명령별 옵션 — `record --help` 와 같다
-./scripts/rosbag.sh <명령> [옵션]
+rdfpctl bag --help                    # 명령 목록 — rdfpctl 이 답한다
+rdfpctl bag record --help             # 명령별 옵션 — 하위 명령(rosbag.sh record --help)이 답한다
+rdfpctl bag <동작> [옵션]              # 적재(전체)는 rdfpctl import
+./scripts/rosbag.sh <명령> [옵션]      # 하위 명령을 직접 불러도 같다 (`help` · `help record` 도 있다)
 ```
 
-| 명령 | 하는 일 | 넘겨받는 구현 |
-|---|---|---|
-| `record` | 목록 파일에 적힌 토픽을 MCAP 으로 녹화한다. Ctrl+C 로 끝낸다 | `scripts/record_rosbag.sh` |
-| `list-topics` | 루트 아래 녹화된 토픽을 요약한다 (읽기 전용) | `ros2 run rdfp rosbag list-topics` |
-| `list-episodes` | bag 에 담긴 에피소드를 나열한다 (DB 적재 여부 포함) | `ros2 run rdfp rosbag list-episodes` |
-| `import` | 적재 설정의 **범위 전체**를 DB 에 넣는다 | `ros2 run rdfp import` |
-| `export` | **고른 에피소드만** DB 에 넣는다 | `ros2 run rdfp rosbag export` |
-| `delete` | 고른 에피소드를 bag 에서 지운다 (파괴적 — 확인을 받는다) | `ros2 run rdfp rosbag delete` |
-| `clear` | 루트 아래 세션을 **전부** 지운다 (파괴적 — 확인을 받는다) | `ros2 run rdfp rosbag clear` |
+| 명령 | `rdfpctl` | 하는 일 | 넘겨받는 구현 |
+|---|---|---|---|
+| `record` | `rdfpctl bag record` | 목록 파일에 적힌 토픽을 MCAP 으로 녹화한다. Ctrl+C 로 끝낸다 | `scripts/record_rosbag.sh` |
+| `list-topics` | `rdfpctl bag topics` | 루트 아래 녹화된 토픽을 요약한다 (읽기 전용) | `ros2 run rdfp rosbag list-topics` |
+| `list-episodes` | `rdfpctl bag episodes` | bag 에 담긴 에피소드를 나열한다 (DB 적재 여부 포함) | `ros2 run rdfp rosbag list-episodes` |
+| `import` | `rdfpctl import` | 적재 설정의 **범위 전체**를 DB 에 넣는다 | `ros2 run rdfp import` |
+| `export` | `rdfpctl bag import` | **고른 에피소드만** DB 에 넣는다 | `ros2 run rdfp rosbag export` |
+| `delete` | `rdfpctl bag delete` | 고른 에피소드를 bag 에서 지운다 (파괴적 — 확인을 받는다) | `ros2 run rdfp rosbag delete` |
+| `clear` | `rdfpctl bag clear` | 루트 아래 **녹화가 끝난** 세션을 전부 지운다 (파괴적 — 확인을 받는다) | `ros2 run rdfp rosbag clear` |
 
 **공통 규칙**
 
@@ -93,7 +106,7 @@ export RDFP_HOME="$PWD"                           # 기본 적재 설정(config/
 ### 3.1 빠른 시작
 
 ```bash
-./scripts/rosbag.sh record      # 기본 목록 config/recording_topics.list — 모든 백엔드 공용
+rdfpctl bag record              # 기본 목록 config/recording_topics.list — 모든 백엔드 공용
 
 # 끝낼 때는 실행한 터미널에서 Ctrl+C 를 누르고 종료를 기다린다 (§3.7)
 ```
@@ -120,7 +133,7 @@ Isaac · 펑션베이 수집은 [scripts/run_collect_isaac.sh](../../scripts/run
 
 ```bash
 # 저장 위치를 바꾸고 사용자 목록(§3.5)을 10분 단위로 나눈다 (워크스페이스 루트에서)
-./scripts/rosbag.sh record \
+rdfpctl bag record \
   --topics-file config/recording_topics_custom.list \
   --rosbag-dir /data/rdfp/rosbag \
   --split-duration 600
@@ -201,7 +214,7 @@ cat > config/recording_topics_custom.list <<'EOF'
 /joint_states
 EOF
 
-./scripts/rosbag.sh record --topics-file config/recording_topics_custom.list
+rdfpctl bag record --topics-file config/recording_topics_custom.list
 ```
 
 **적재 설정과 같은 목록이어야 한다.** [config/dataset_config.yaml](../../config/dataset_config.yaml) 의 `topics_file:` 이 목록을
@@ -265,7 +278,7 @@ $RDFP_ROSBAG_DIR/
 이어받는다. 백그라운드로 띄웠다면 그 PID 에 SIGINT 를 보낸다(`run_collect_isaac.sh` 가 이렇게 한다).
 
 ```bash
-./scripts/rosbag.sh record > rosbag.log 2>&1 &
+rdfpctl bag record > rosbag.log 2>&1 &
 RB=$!
 # … 수집 …
 kill -INT "$RB"; wait "$RB"
@@ -291,9 +304,9 @@ ros2 bag info "$RDFP_ROSBAG_DIR/2026-10-17/session_2026-10-17_09-00-03"    # 담
 
 ### 3.8 수집 절차 안에서의 순서
 
-1. 로봇 스택을 띄운다 — 예: `ros2 launch robot_control panda_isaac.launch.py`
-2. 수집 계층을 띄우고 `session_control` 서비스가 설 때까지 기다린다 — `ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac`
-3. **`./scripts/rosbag.sh record` 를 띄운다.**
+1. 로봇 스택을 띄운다 — 예: `rdfpctl stack up panda_isaac`
+2. 수집 계층을 띄우고 `session_control` 서비스가 설 때까지 기다린다 — `rdfpctl collect layer panda_isaac`
+3. **`rdfpctl bag record` 를 띄운다.**
 4. 세션 · 에피소드를 진행한다 (텔레오퍼레이션, 트윈 연산, `robot-twin-collect` 등).
 5. 마지막 에피소드와 세션을 닫는다.
 6. **녹화를 Ctrl+C 로 끝낸다.**
@@ -323,6 +336,7 @@ ros2 bag info "$RDFP_ROSBAG_DIR/2026-10-17/session_2026-10-17_09-00-03"    # 담
 | `--rosbag-dir PATH` | bag 루트. 미지정 시 `--config` 의 `rosbag_dir` → `RDFP_ROSBAG_DIR`. `export` 는 이 루트에서 고르고 이 루트에서 적재한다 |
 | `--dates YYYY-MM-DD …` | 날짜 폴더 선행 필터. 파일을 열기 전에 걸러 빠르다 |
 | `--task LABEL` | 그 `task_label` 만 |
+| `--result success\|failure\|none` | 작업 판정(`SessionCommand.outcome`)으로 고른다. `none` 은 판정 없음이다 — 실패가 아니다 |
 | `--since TIME` / `--until TIME` | log time 범위. `'YYYY-MM-DD HH:MM[:SS]'` 또는 `'YYYY-MM-DD'` (로컬 시간대) |
 | `--episodes SPEC` | 목록 순번. `3` · `3-7` · `3-7,9` |
 | `--start-ns NS` | 에피소드 자연키(§9.2). 여러 번 지정할 수 있다 |
@@ -341,8 +355,8 @@ ros2 bag info "$RDFP_ROSBAG_DIR/2026-10-17/session_2026-10-17_09-00-03"    # 담
 ### 5.1 `list-topics` — 토픽 요약
 
 ```bash
-./scripts/rosbag.sh list-topics
-./scripts/rosbag.sh list-topics --format json --sort count       # --sort name|count|rate|type
+rdfpctl bag topics
+rdfpctl bag topics --format json --sort count                    # --sort name|count|rate|type
 ```
 
 split 마다 MCAP `Summary` 를 열어 **토픽별 메시지 수 · 주기 · 타입 · 첫/마지막 시각**을 모아 `ls -l` 스타일로 낸다.
@@ -351,16 +365,17 @@ split 마다 MCAP `Summary` 를 열어 **토픽별 메시지 수 · 주기 · �
 ### 5.2 `list-episodes` — 무엇이 담겼나
 
 ```bash
-./scripts/rosbag.sh list-episodes
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml --task peg_in_hole
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml --format json
+rdfpctl bag episodes
+rdfpctl bag episodes --config config/dataset_config.yaml --task peg_in_hole
+rdfpctl bag episodes --config config/dataset_config.yaml --format json
+rdfpctl bag episodes --result failure                 # 실패한 에피소드와 그 이유
 ```
 
 ```
-   #  recorded (log time)      dur  task         result   export  session                      start_ns
+   #  recorded (log time)      dur  task         result   export  session                      start_ns        reason
    1  2026-09-11 21:14:03    12.4s  peg_in_hole  success  yes     session_2026-09-11_21-13-40  1789...
    2  2026-09-11 21:15:58    15.1s  peg_in_hole  -        -       session_2026-09-11_21-13-40  1789...
-   3  2026-09-11 21:17:22     9.8s  tray_place   failure  yes     session_2026-09-11_21-13-40  1789...
+   3  2026-09-11 21:17:22     9.8s  tray_place   failure  yes     session_2026-09-11_21-13-40  1789...        집기: 하강 실패 (오차 7.6 mm)
 
 3 episode(s)
 ```
@@ -369,6 +384,8 @@ split 마다 MCAP `Summary` 를 열어 **토픽별 메시지 수 · 주기 · �
 
 `result` 열은 `SessionCommand.outcome` 이다. **`-` 는 실패가 아니라 판정 없음**이다 — 성패를 기록하지 않은 에피소드가 실패로
 집계되면 학습셋에서 조용히 빠진다.
+
+`reason` 열은 종료 전이 metadata 의 `error` 다 — 수집 클라이언트(`robot-twin-collect`)가 멈춘 단계와 이유(`집기: 하강 실패 (오차 7.6 mm)` · `얹히지 않았다 (가로 어긋남 31.2 mm, 높이차 -45.0 mm)` 등)를 적는다. 2026-11-28 이전에 수집한 에피소드는 예외로 끝난 경우만 적혀 있어 대부분 비어 있다. `--format json` 에서는 `error` 필드다.
 
 `export` 열은 세 값이다.
 
@@ -393,16 +410,16 @@ split 마다 MCAP `Summary` 를 열어 **토픽별 메시지 수 · 주기 · �
 | 미리 보기 | — | `--dry-run` — 선택 결과만 출력하고 아무것도 쓰지 않는다 |
 
 ```bash
-./scripts/rosbag.sh import                                         # 기본 설정 — RDFP_ROSBAG_DIR 이 필요하다
-./scripts/rosbag.sh import --config /data/rdfp/dataset.yaml        # run_collect_isaac.sh 가 만든 설정
+rdfpctl import                                                     # 기본 설정 — RDFP_ROSBAG_DIR 이 필요하다
+rdfpctl import --config /data/rdfp/dataset.yaml                    # run_collect_isaac.sh 가 만든 설정
 
 # 시간 범위
-./scripts/rosbag.sh export --config config/dataset_config.yaml \
+rdfpctl bag import --config config/dataset_config.yaml \
     --since '2026-09-11 21:00' --until '2026-09-11 22:00'
 # 아직 적재되지 않은 것만
-./scripts/rosbag.sh export --config config/dataset_config.yaml --only-new
+rdfpctl bag import --config config/dataset_config.yaml --only-new
 # 목록에서 고른 뒤 먼저 확인
-./scripts/rosbag.sh export --config config/dataset_config.yaml --episodes 2-3 --dry-run
+rdfpctl bag import --config config/dataset_config.yaml --episodes 2-3 --dry-run
 ```
 
 **`export` 는 자체 적재 경로가 없다.** 선택 결과를 자연키 목록으로 바꿔 `episode_filter.start_ns_in` 에 실어 **`import` 와 같은
@@ -449,15 +466,19 @@ episode_filter:
 
 ```bash
 # 반드시 먼저 dry-run 으로 대상을 확인한다
-./scripts/rosbag.sh delete --since '2026-09-11 21:00' --until '2026-09-11 22:00' --dry-run
+rdfpctl bag delete --since '2026-09-11 21:00' --until '2026-09-11 22:00' --dry-run
 # 확인 후 실행 — 터미널에서는 묻고, --yes 를 주면 묻지 않는다
-./scripts/rosbag.sh delete --since '2026-09-11 21:00' --until '2026-09-11 22:00' --yes
+rdfpctl bag delete --since '2026-09-11 21:00' --until '2026-09-11 22:00' --yes
 # 이미 DB 에 들어간 것만 정리 (디스크 회수)
-./scripts/rosbag.sh delete --exported --config config/dataset_config.yaml --yes
+rdfpctl bag delete --exported --config config/dataset_config.yaml --yes
 
-# 루트 아래 세션 전부 — 터미널에서 y 를 입력해야 지운다
-./scripts/rosbag.sh clear
+# 루트 아래 녹화가 끝난 세션 전부 — 터미널에서 y 를 입력해야 지운다
+rdfpctl bag clear
+# 비정상 종료 세션(metadata.yaml 없음)까지 — 녹화가 돌고 있으면 거부한다
+rdfpctl bag clear --include-unfinished
 ```
+
+- **`clear` 는 `metadata.yaml` 이 없는 세션을 기본으로 건너뛴다.** 녹화 중인 세션이 그렇다 — 지우면 rosbag2 는 열린 파일 핸들로 계속 쓰다가 다음 split(기본 1시간)을 만들 때 디렉터리가 없어 죽고, 그 회차의 bag 이 통째로 사라진다. 오류는 지운 순간이 아니라 그 split 경계에서야 난다(2026-11-28, 수집 시작 19초 뒤 지워 68 에피소드를 잃었다). 비정상 종료 세션도 `metadata.yaml` 이 없지만 `ros2 bag reindex` 로 살릴 수 있으므로 함께 남는다. 둘 다 지우려면 `--include-unfinished` 를 주며, 이때 `ros2 bag record` 가 떠 있으면 아무것도 지우지 않고 거부한다.
 
 - 터미널에서는 확인을 받고, 터미널이 아닌 곳(스크립트 · 파이프)에서는 **`--yes` 없이 거부한다.** 통합 명령은 `--yes` 를 대신 붙이지
   않는다 — 묻지 않고 지우려면 사용자가 명시한다.
@@ -501,20 +522,20 @@ split 은 기본 **1시간** 단위라 에피소드 하나보다 훨씬 크다. 
 
 ```bash
 # ⓪ 녹화한다 — 끝낼 때 Ctrl+C (§3)
-./scripts/rosbag.sh record
+rdfpctl bag record
 
 # ① 무엇이 담겼는지 본다 (적재 여부까지)
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml
+rdfpctl bag episodes --config config/dataset_config.yaml
 
 # ② 아직 안 들어간 것만 적재
-./scripts/rosbag.sh export --config config/dataset_config.yaml --only-new
+rdfpctl bag import --config config/dataset_config.yaml --only-new
 
 # ③ 들어간 것을 확인하고
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml
+rdfpctl bag episodes --config config/dataset_config.yaml
 
 # ④ 적재된 것만 bag 에서 지워 디스크를 회수
-./scripts/rosbag.sh delete --exported --config config/dataset_config.yaml --dry-run
-./scripts/rosbag.sh delete --exported --config config/dataset_config.yaml --yes
+rdfpctl bag delete --exported --config config/dataset_config.yaml --dry-run
+rdfpctl bag delete --exported --config config/dataset_config.yaml --yes
 ```
 
 ③ 을 건너뛰지 않는다 — ②가 일부만 성공했을 수 있고, ④는 파괴적이다. 예시의 적재 설정은 기본 설정이다 — 수집 래퍼
@@ -524,8 +545,8 @@ split 은 기본 **1시간** 단위라 에피소드 하나보다 훨씬 크다. 
 ### 8.2 특정 작업만 데이터셋에 넣기
 
 ```bash
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml --task peg_in_hole
-./scripts/rosbag.sh export --config config/dataset_config.yaml --task peg_in_hole --only-new
+rdfpctl bag episodes --config config/dataset_config.yaml --task peg_in_hole
+rdfpctl bag import --config config/dataset_config.yaml --task peg_in_hole --only-new
 ```
 
 ### 8.3 실패한 시도를 버리기
@@ -533,9 +554,9 @@ split 은 기본 **1시간** 단위라 에피소드 하나보다 훨씬 크다. 
 성패는 목록의 `result` 열에 있다. **성패 필터는 없으므로** 순번이나 자연키로 고른다.
 
 ```bash
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml     # result 열 확인
-./scripts/rosbag.sh delete --config config/dataset_config.yaml --start-ns 1789131071582800000 --dry-run
-./scripts/rosbag.sh delete --config config/dataset_config.yaml --start-ns 1789131071582800000 --yes
+rdfpctl bag episodes --config config/dataset_config.yaml                  # result 열 확인
+rdfpctl bag delete --config config/dataset_config.yaml --start-ns 1789131071582800000 --dry-run
+rdfpctl bag delete --config config/dataset_config.yaml --start-ns 1789131071582800000 --yes
 ```
 
 세 명령에 같은 `--config` 를 준다 — 조회한 루트와 삭제하는 루트가 같아야 한다(§7).
@@ -543,13 +564,13 @@ split 은 기본 **1시간** 단위라 에피소드 하나보다 훨씬 크다. 
 ### 8.4 "녹화는 됐는데 DB 에 없다" 진단
 
 ```bash
-./scripts/rosbag.sh list-topics                                          # 토픽 · 건수는 있는가
-./scripts/rosbag.sh list-episodes --config config/dataset_config.yaml    # 에피소드로 잡히는가 · 적재됐는가
+rdfpctl bag topics                                                       # 토픽 · 건수는 있는가
+rdfpctl bag episodes --config config/dataset_config.yaml                 # 에피소드로 잡히는가 · 적재됐는가
 ```
 
 - `list-topics` 에도 안 보인다 → `metadata.yaml` 누락 (§3.7)
 - 토픽은 보이는데 에피소드가 0 → `/session` 이 녹화 목록에 없거나, 종료 stamp 가 시작보다 크지 않다 (§9.1)
-- 에피소드는 보이는데 `export` 가 `-` → 아직 적재 안 됨. `./scripts/rosbag.sh export --config config/dataset_config.yaml --only-new`.
+- 에피소드는 보이는데 `export` 가 `-` → 아직 적재 안 됨. `rdfpctl bag import --config config/dataset_config.yaml --only-new`.
   `?` 이면 `--config` 와 DB 접속을 확인한다 (§5.2)
 - 에피소드 · 적재는 됐는데 특정 토픽만 없다 → 적재 설정의 `topics_file` 이 녹화 목록과 다르거나(§3.4), 그 토픽의 stamp 기준이
   `/session` 과 다르다(§9.1)
@@ -560,8 +581,8 @@ split 은 기본 **1시간** 단위라 에피소드 하나보다 훨씬 크다. 
 `on_existing_episode: replace` 로 둔 설정으로 `export` 한다 — **DB 의 `id` 가 바뀐다** (§9.2).
 
 ```bash
-./scripts/rosbag.sh export --config config/dataset_config_replace.yaml --episodes 5 --dry-run   # 대상 확인
-./scripts/rosbag.sh export --config config/dataset_config_replace.yaml --episodes 5
+rdfpctl bag import --config config/dataset_config_replace.yaml --episodes 5 --dry-run           # 대상 확인
+rdfpctl bag import --config config/dataset_config_replace.yaml --episodes 5
 ```
 
 `dataset_config_replace.yaml` 은 예시 이름이다 — 기본 설정을 복사해 `on_existing_episode` 만 바꾼 파일이다.
@@ -620,11 +641,11 @@ mp4 나 `image_streams` 행은 보지 않는다. `image_streams` 까지 보면 �
 
 | 옛 명령 | 새 명령 | 달라진 점 |
 |---|---|---|
-| `./scripts/record_rosbag.sh` | `./scripts/rosbag.sh record` | 옛 스크립트는 녹화 구현으로 남는다. 직접 실행하면 이제 **명령줄 인자를 거부**하고(예전엔 무시), **`RDFP_ROSBAG_DIR` 이 필수**이며(예전 기본 `~/rdfp_data/rosbag`), overlay 를 검사한다 |
-| `RECORDING_TOPICS_FILE=… SPLIT_DURATION_SEC=… ./scripts/record_rosbag.sh` | `./scripts/rosbag.sh record --topics-file … --split-duration …` | 환경변수 방식도 `rosbag.sh record` 에서 그대로 통한다 |
-| `./scripts/list_rosbag_topics.sh` | `./scripts/rosbag.sh list-topics` | 옛 스크립트는 **지웠다**(2026-10-17) |
-| `./scripts/import_rosbag.sh` | `./scripts/rosbag.sh import` | 옛 스크립트는 **지웠다**(2026-10-17). `--config` 없이 실행하면 `RDFP_ROSBAG_DIR` 이 필요하다 |
-| `./scripts/clear_rosbag.sh` | `./scripts/rosbag.sh clear` | 옛 스크립트는 **지웠다**(2026-10-17). ⚠️ **묻지 않고 지우지 않는다** — 옛 스크립트는 `--yes` 를 박아 두었다. 터미널 밖에서 쓰던 자동화는 `--yes` 를 명시해야 한다 |
+| `./scripts/record_rosbag.sh` | `rdfpctl bag record` | 옛 스크립트는 녹화 구현으로 남는다. 직접 실행하면 이제 **명령줄 인자를 거부**하고(예전엔 무시), **`RDFP_ROSBAG_DIR` 이 필수**이며(예전 기본 `~/rdfp_data/rosbag`), overlay 를 검사한다 |
+| `RECORDING_TOPICS_FILE=… SPLIT_DURATION_SEC=… ./scripts/record_rosbag.sh` | `rdfpctl bag record --topics-file … --split-duration …` | 환경변수 방식도 `rosbag.sh record` 에서 그대로 통한다 |
+| `./scripts/list_rosbag_topics.sh` | `rdfpctl bag topics` | 옛 스크립트는 **지웠다**(2026-10-17) |
+| `./scripts/import_rosbag.sh` | `rdfpctl import` | 옛 스크립트는 **지웠다**(2026-10-17). `--config` 없이 실행하면 `RDFP_ROSBAG_DIR` 이 필요하다 |
+| `./scripts/clear_rosbag.sh` | `rdfpctl bag clear` | 옛 스크립트는 **지웠다**(2026-10-17). ⚠️ **묻지 않고 지우지 않는다** — 옛 스크립트는 `--yes` 를 박아 두었다. 터미널 밖에서 쓰던 자동화는 `--yes` 를 명시해야 한다 |
 | `ros2 run rdfp rosbag <명령> …` | `./scripts/rosbag.sh <명령> …` | 직접 불러도 된다 — 통합 진입점은 같은 옵션을 그대로 넘긴다 |
 | `export --rosbag-dir DIR --config …` | (같음) | 이제 **고른 루트(`DIR`)에서 적재한다.** 예전에는 설정의 `rosbag_dir` 에서 다시 찾아, 두 루트가 다르면 엉뚱한 에피소드가 적재될 수 있었다 |
 
@@ -646,7 +667,7 @@ mp4 나 `image_streams` 행은 보지 않는다. `image_streams` 까지 보면 �
 | `Recording topics file not found` | 목록 경로가 틀렸다 | 상대 경로는 현재 디렉터리 기준이다 — 워크스페이스 루트에서 실행하거나 절대 경로로 준다 |
 | `No topics declared` | 목록이 비었거나 주석 · 빈 줄만 있다 | 한 줄에 하나씩 토픽 이름을 적는다 |
 | 저장 디렉터리 생성 시 `Permission denied` | 저장 위치에 쓰기 권한이 없다 | 쓰기 가능한 경로를 `--rosbag-dir` 로 지정한다 |
-| `record_rosbag.sh takes no arguments` | 녹화 구현을 인자와 함께 직접 실행했다 | `./scripts/rosbag.sh record` 의 옵션으로 준다 |
+| `record_rosbag.sh takes no arguments` | 녹화 구현을 인자와 함께 직접 실행했다 | `rdfpctl bag record` 의 옵션으로 준다 |
 | 녹화 시작 때 `Recorded but NOT imported` | 녹화 목록에 적재 설정이 받지 않는 토픽이 있다 | 의도가 아니면 목록이나 적재 설정의 `topics_file` 을 맞춘다 (§3.4) |
 | 녹화 시작 때 `reads bags from …` | 적재 설정의 `rosbag_dir` 과 녹화 루트가 다르다 | 같은 루트로 녹화하거나, 적재 때 그 루트를 가리키는 설정을 쓴다 (§3.4) |
 | `list-episodes` 가 빈 목록 · `import` 가 `found 0 finalized split(s)` 로 빈 요약 | `metadata.yaml` 이 없다(§3.7), 녹화와 적재의 루트가 다르다(§3.4), 세션 디렉터리 이름이 규칙에 맞지 않는다(§7) | `ros2 bag reindex -s mcap <세션>` / 루트를 맞춘다 |

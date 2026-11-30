@@ -387,11 +387,11 @@ stop_event.set()          # 또는 streamer.stop()
 
 ```bash
 # JGPC 환경 (펑션베이)
-ros2 run rdfp replay_gui --config dataset_config.yaml \
+ros2 run rdfp replay-gui --config dataset_config.yaml \
     --ros-args -p backend:=panda_functionbay
 
 # JTC 환경 (isaac)
-ros2 run rdfp replay_gui --config dataset_config.yaml \
+ros2 run rdfp replay-gui --config dataset_config.yaml \
     --ros-args -p backend:=panda_isaac
 ```
 

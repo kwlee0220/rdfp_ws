@@ -379,7 +379,9 @@ create_move_group_client(
 | `timeout` **없음** | 콜백 체인이 각 단계의 응답을 기다린다. 시간 제한이 필요하면 호출자가 `Future` 를 감시한다 |
 | `externally_spun` **추가** | 기본 `False`. JTC 구현에서는 무시된다(콜백 체인만 쓰므로 동작이 같다). JGPC 구현에서만 뜻이 있다 — [move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) §5.1 |
 
-즉 `follow_trajectory_async(waypoints, *, velocity_scaling, fraction_threshold, max_step, jump_threshold, externally_spun)`, `move_to_named_target_async(name, *, velocity_scaling, planning_time, tolerance, externally_spun)`, `move_to_joints_async(joint_values, *, ...)` 이며 각 인자의 의미와 기본값은 동기 판의 표와 동일하다.
+즉 `follow_trajectory_async(waypoints, *, velocity_scaling, fraction_threshold, max_step, jump_threshold, externally_spun, on_execution_start)`, `move_to_named_target_async(name, *, velocity_scaling, planning_time, tolerance, externally_spun, on_execution_start)`, `move_to_joints_async(joint_values, *, ..., on_execution_start)` 이며 각 인자의 의미와 기본값은 동기 판의 표와 동일하다.
+
+`on_execution_start` 는 비동기 판에만 있다. 계획이 끝나 실행을 시작하는 순간 **한 번** 불리며 `ExecutionStart(operation_id, duration_sec)` 를 받는다 — `operation_id` 는 실행 궤적 채널(R1)에 낸 궤적과 같고, `duration_sec` 는 실행 시간축의 궤적 길이다(JGPC 는 재생 배율 반영). JTC 는 R1 발행 직후 executor 스레드에서, JGPC 는 첫 명령을 보내기 직전 스트리밍 스레드에서 부르므로 오래 막지 않는다. 계획이 실패하면 불리지 않고, 콜백이 예외를 내도 동작은 계속된다(경고 로그만 남는다). 트윈은 이 알림으로 진행률 · 예상 잔여 시간 · 실제 소요 시간을 계산한다.
 
 ### 4.8 Low-level API (비동기)
 

@@ -6,6 +6,7 @@
 # 처리 로직은 다시 쓰지 않고 기존 구현에 넘긴다:
 #   record                        → scripts/record_rosbag.sh (옵션을 환경변수로 바꿔 넘긴다)
 #   import                        → ros2 run rdfp import
+#   import --check                → ros2 run rdfp import + scripts/check_import.py (이것만 exec 하지 않는다)
 #   list-topics · list-episodes · export · delete · clear
 #                                 → ros2 run rdfp rosbag <command>
 #
@@ -47,9 +48,10 @@ Commands:
   list-topics     Summarize the topics recorded under the bag root.
   list-episodes   List the episodes found in the bags.
   import          Load bags into the DB over the whole range of a dataset config.
+                  Add --check (with --config) to verify the run right after it.
   export          Load only the selected episodes into the DB.
   delete          Remove the selected episodes from the bags (asks first).
-  clear           Delete all session data under the bag root (asks first).
+  clear           Delete finished sessions under the bag root (asks first; --include-unfinished for the rest).
   help [command]  Show this help, or the options of a command.
 
 Bag root: --rosbag-dir DIR or the RDFP_ROSBAG_DIR environment variable.
@@ -189,22 +191,54 @@ cmd_record() {
 # `${RDFP_ROSBAG_DIR:-$HOME/rosbag}` 이라 환경변수가 없으면 녹화와 다른 곳을 조용히 본다.
 # 그래서 `--config` 없이(기본 설정으로) 실행할 때는 RDFP_ROSBAG_DIR 을 요구한다.
 # `--config` 를 주면 그 설정을 고른 것으로 보고 묻지 않는다.
+#
+# `--check` 는 이 스크립트의 옵션이다 — 빼고 넘긴 뒤, 적재 직전 · 직후 시각과 종료 코드 · 요약 JSON 으로
+# `check_import.py` 를 돌린다(운영 가이드 §3.1 의 ①~⑤). 점검이 이어져야 하므로 이 경로만 `exec`
+# 하지 않는다 — `exec` 가 꼭 필요한 것은 녹화 PID 로 신호를 보내는 `record` 이고, 적재는 Ctrl+C 가
+# 포그라운드 프로세스 그룹 전체에 닿는다. 종료 코드는 `import` 의 것이다(점검 자체가 실패하면 0 이 아니다).
 cmd_import() {
-  local a config_given=0
+  local a config_given=0 check=0 config="" prev=""
+  local -a pass=()
   for a in "$@"; do
     case "$a" in
       -h|--help)
         require_ros2
         exec ros2 run rdfp import --help ;;
-      --config|--config=*)
+      --check)
+        check=1; prev="$a"; continue ;;
+      --config=*)
+        config_given=1; config="${a#--config=}" ;;
+      --config)
         config_given=1 ;;
     esac
+    [ "${prev}" = "--config" ] && config="$a"
+    prev="$a"
+    pass+=("$a")
   done
   if [ "${config_given}" = 0 ] && [ -z "${RDFP_ROSBAG_DIR:-}" ]; then
     usage_error "import: RDFP_ROSBAG_DIR is not set, so the default dataset config would look for bags under its own fallback (\$HOME/rosbag). Run 'rdfp_env', or pass --config."
   fi
   require_ros2
-  exec ros2 run rdfp import "$@"
+  if [ "${check}" = 0 ]; then
+    exec ros2 run rdfp import "${pass[@]}"
+  fi
+  [ -n "${config}" ] || usage_error "import --check needs --config (the checker reads the run log and the DB from it)"
+
+  local summary start end rc
+  summary="$(mktemp)"
+  # trap 은 함수가 끝난 뒤에 돈다 — `local` 변수가 사라지므로 경로를 지금 펼쳐 둔다.
+  trap "rm -f '${summary}'" EXIT
+  start="$(date +%Y-%m-%dT%H:%M:%S.%6N%:z)"
+  # 요약 JSON 은 표준 출력이다 — 화면에도 보이고 점검기도 읽도록 tee 로 나눈다.
+  set +e
+  ros2 run rdfp import "${pass[@]}" | tee "${summary}"
+  rc="${PIPESTATUS[0]}"
+  set -e
+  end="$(date +%Y-%m-%dT%H:%M:%S.%6N%:z)"
+  echo
+  echo "== check (scripts/check_import.py)"
+  python3 "${SCRIPT_DIR}/check_import.py" --config "${config}" --since "${start}" --until "${end}" \
+    --rc "${rc}" --summary "${summary}"
 }
 
 if [ "$#" -eq 0 ]; then

@@ -1,0 +1,5 @@
+# colcon 기본 인자 — 워크스페이스 루트에서 `colcon build` 를 돌릴 때 colcon-defaults 가 읽는다.
+# 설치본을 소스에 링크해 두어, 기존 파일(yaml · .py · launch) 수정이 재빌드 없이 다음 기동에 반영되게 한다.
+# 이 파일이 없으면 플래그를 빠뜨린 빌드가 경고 없이 복사 설치로 되돌린다.
+build:
+  symlink-install: true

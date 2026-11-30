@@ -1,7 +1,7 @@
 # 데이터셋 관리 GUI 설계안
 
 > **상태: 구현 · 통합 완료 (2026-11-23).** rosbag2 녹화물 → PostgreSQL 적재 → 학습 샘플 Export 를 관리하는 데스크톱 도구다.
-> 구현은 화면 [src/rdfp_gui](../../src/rdfp_gui/README.md)(`ros2 run rdfp_gui dataset_gui`) + 엔진 `rdfp.dataset`(조회 · 점검 `inspect/`, 적재 단위 `ingest/units.py`, 동적 매핑 `db/dynamic.py`, LeRobot `export/lerobot_v3.py`)이다.
+> 구현은 화면 [src/rdfp_gui](../../src/rdfp_gui/README.md)(`ros2 run rdfp_gui dataset-gui`) + 엔진 `rdfp.dataset`(조회 · 점검 `inspect/`, 적재 단위 `ingest/units.py`, 동적 매핑 `db/dynamic.py`, LeRobot `export/lerobot_v3.py`)이다.
 > 2026-11-04~23 에는 `design_gpt.md` 를 따른 병행 구현 `rdfp_gui_codex` 가 있었다. 그 장점(선택 토픽 적재 · JSONB 동적 매핑 · 원자적 export · LeRobot v3 · 작업 이력)을 **`rdfp` 엔진으로 흡수**하고 그 패키지는 삭제했다 — 경위는 §6.7.
 >
 > 관련 문서: [데이터셋_적재_시스템_설계서.md](데이터셋_적재_시스템_설계서.md)(적재 파이프라인 · 스키마),
@@ -293,7 +293,7 @@ src/rdfp/rdfp/dataset/
 pip install --user PySide6-Essentials ; sudo apt install libxcb-cursor0
 colcon build --packages-select rdfp rdfp_gui && source install/setup.bash
 ros2 run rdfp init-db                   # 적재 메타 테이블 (한 번 — 기존 행은 그대로다)
-./scripts/run_dataset_gui.sh            # = ros2 run rdfp_gui dataset_gui --config …
+./scripts/run_dataset_gui.sh            # = ros2 run rdfp_gui dataset-gui --config …
 ```
 
 ### 5.3 데이터 흐름 — 한 번의 Import

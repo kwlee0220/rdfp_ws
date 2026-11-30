@@ -157,7 +157,8 @@ fi
 recording_running && { echo "[ERROR] ros2 bag record started - aborting" >&2; exit 1; }
 ros2 run rdfp init-db --config "$CFG" --drop --yes          || exit 1   # DB
 if [[ -d "$BAG_DIR" ]]; then
-    ros2 run rdfp rosbag clear --rosbag-dir "$BAG_DIR" --yes || exit 1   # 적재 대기 bag
+    # 위에서 녹화가 안 돈다는 것을 확인했으므로 비정상 종료 세션(metadata.yaml 없음)까지 지운다.
+    ros2 run rdfp rosbag clear --rosbag-dir "$BAG_DIR" --yes --include-unfinished || exit 1   # 적재 대기 bag
 fi
 rm -rf "${IMP_DIR:?}"                                        || exit 1   # 보관 bag
 [[ -z "$REC_DIR" ]] || empty_dir "${REC_DIR:?}"              || exit 1   # 레코더 mp4 + sidecar + metadata

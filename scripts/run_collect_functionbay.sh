@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # 펑션베이 백엔드에서 **학습 데이터 수집을 받을 준비**를 한다 — 수집 계층과 rosbag 을 띄운다.
 #
-#   ./scripts/run_collect_functionbay.sh                     ~/rdfp_data 아래에 모은다
-#   ./scripts/run_collect_functionbay.sh --data-root DIR     다른 곳에 모은다
-#   ./scripts/run_collect_functionbay.sh --with-stack        제어 스택·트윈까지 띄운다
-#   ./scripts/run_collect_functionbay.sh --viewer            카메라 창을 띄운다 (기본은 안 띄운다)
-#   ./scripts/run_collect_functionbay.sh --shutdown rdfp     수집이 끝나면 ROS 쪽을 내린다
-#   ./scripts/run_collect_functionbay.sh --skip-chart-wait   SignalChart 종료 확인을 건너뛴다
-#   ./scripts/run_collect_functionbay.sh --check-only        선행 조건만 확인하고 끝낸다
+#   ./scripts/run_collect_functionbay.sh                        $RDFP_DATA_ROOT 아래에 모은다
+#   ./scripts/run_collect_functionbay.sh --data-root DIR        다른 곳에 모은다
+#   ./scripts/run_collect_functionbay.sh --recordings-dir DIR   레코더 mp4 만 다른 곳에 둔다
+#   ./scripts/run_collect_functionbay.sh --with-stack           제어 스택·트윈까지 띄운다
+#   ./scripts/run_collect_functionbay.sh --viewer               카메라 창을 띄운다 (기본은 안 띄운다)
+#   ./scripts/run_collect_functionbay.sh --shutdown rdfp        수집이 끝나면 ROS 쪽을 내린다
+#   ./scripts/run_collect_functionbay.sh --skip-chart-wait      SignalChart 종료 확인을 건너뛴다
+#   ./scripts/run_collect_functionbay.sh --check-only           선행 조건만 확인하고 끝낸다
+#
+# **데이터 루트에는 기본값이 없다** — `$RDFP_DATA_ROOT`(rdfp_env) 도 `--data-root` 도 없으면
+# 시작하지 않는다. rosbag · videos · logs · dataset.yaml 은 그 아래에 생기지만 **레코더 mp4 는
+# `image_pipeline.yaml` 의 `image_recorder.output_dir` 에 쌓인다** — 지우지 않는 원본이라 손으로
+# 띄운 `rdfp_collect` 와 같은 보관 자리에 둔다. 시험 수집은 `--recordings-dir` 로 따로 둔다.
 #
 # `run_collect_isaac.sh` 의 펑션베이 판이다. **종료 처리 · 수집 계층 · rosbag · 자동 종료는
 # 그쪽과 같은 코드다** — 한쪽을 고치면 다른 쪽도 본다. 왜 그렇게 하는지(rosbag 을 SIGINT 로
@@ -70,7 +76,8 @@
 set -euo pipefail
 
 WS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DATA_ROOT="${RDFP_DATA_ROOT:-$HOME/rdfp_data}"
+DATA_ROOT="${RDFP_DATA_ROOT:-}"      # 기본값이 없다 — 비면 아래에서 멈춘다
+RECORDINGS_DIR=""                    # 비면 image_pipeline.yaml 의 image_recorder.output_dir
 TWIN_HOST="${RDFP_TWIN_HOST:-127.0.0.1}"
 TWIN_PORT="${RDFP_TWIN_PORT:-8801}"
 TWIN_ID="${RDFP_TWIN_ID:-rdfp01}"   # 펑션베이 트윈의 id (2026-10-25)
@@ -89,12 +96,13 @@ STAMP_LAG_LIMIT_SEC=10
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --data-root) DATA_ROOT="$2"; shift 2 ;;
+        --recordings-dir) RECORDINGS_DIR="$2"; shift 2 ;;
         --viewer) VIEWER=1; shift ;;
         --with-stack) WITH_STACK=1; shift ;;
         --shutdown) SHUTDOWN="$2"; shift 2 ;;
         --skip-chart-wait) SKIP_CHART=1; shift ;;
         --check-only) CHECK_ONLY=1; shift ;;
-        -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -106,14 +114,21 @@ case "$SHUTDOWN" in
     *) echo "unknown --shutdown: $SHUTDOWN (rdfp)" >&2; exit 2 ;;
 esac
 
+fail() { echo "[collect] 실패: $*" >&2; exit 1; }
+
+# **데이터 루트에는 숨은 기본값이 없다** (2026-11-27). 예전에는 비면 `~/rdfp_data` 로
+# 떨어졌는데, rdfp_env 를 안 켠 셸에서 모으면 적재 설정(`/data/rdfp`)이 그 녹화를 조용히 못
+# 찾았다 — `record_rosbag.sh` 가 같은 이유로 기본값을 없앤 것에 맞춘다. 상대 경로는 절대
+# 경로로 바꾼다 — `dataset.yaml` 에 적히면 적재를 어디서 돌리느냐에 따라 뜻이 바뀐다.
+[[ -n "$DATA_ROOT" ]] \
+    || fail "데이터 루트가 없다 — rdfp_env 를 켜거나(RDFP_DATA_ROOT) --data-root DIR 을 준다"
+DATA_ROOT="$(realpath -m "$DATA_ROOT")"
+
 TOPICS_FILE="$WS_ROOT/config/recording_topics.list"
 ROSBAG_DIR="$DATA_ROOT/rosbag"
-RECORDINGS_DIR="$DATA_ROOT/recordings"
 VIDEOS_DIR="$DATA_ROOT/videos"
 LOG_DIR="$DATA_ROOT/logs"
 DATASET_YAML="$DATA_ROOT/dataset.yaml"
-
-fail() { echo "[collect] 실패: $*" >&2; exit 1; }
 
 # ── 종료 처리 ────────────────────────────────────────────────────────────────
 #
@@ -186,6 +201,16 @@ cleanup() {
             echo "[collect]    복구: ros2 bag reindex -s mcap '$session_dir'"
         fi
     fi
+    # 시작할 때 있던 옛 세션만 골라 보관 위치로 옮기는 명령을 보인다 — 이번 회차 세션은 건드리지 않는다.
+    if (( ${#OLD_SESSIONS[@]} > 0 )); then
+        echo "[collect] 적재 전에 이전 세션 ${#OLD_SESSIONS[@]}개를 따로 둔다 (이번 회차 세션은 그대로):"
+        local old
+        for old in "${OLD_SESSIONS[@]}"; do
+            [[ -d "$old" ]] || continue
+            local day; day="$(basename "$(dirname "$old")")"
+            echo "[collect]   mkdir -p '$DATA_ROOT/rosbag_imported/$day' && mv '$old' '$DATA_ROOT/rosbag_imported/$day/'"
+        done
+    fi
     echo "[collect] 적재:  ./scripts/rosbag.sh import --config $DATASET_YAML"
 
     # 스택은 가장 마지막에, `--shutdown rdfp` 로 정상 종료했거나 **우리가 띄웠을 때만**
@@ -196,11 +221,39 @@ cleanup() {
         "$WS_ROOT/scripts/kill_stack.sh" --ros 2>&1 | sed 's/^/[collect]   /' || true
     fi
 }
+OLD_SESSIONS=()   # 시작 때 있던 옛 bag 세션 — 아래에서 채운다. trap 이 먼저 돌 수 있어 여기서 선언한다
 trap cleanup INT TERM EXIT
 
 # ── 선행 조건 ────────────────────────────────────────────────────────────────
 
 command -v ros2 >/dev/null 2>&1 || fail "ros2 가 없다 — install/setup.bash 를 소싱한다"
+
+# **ros2 CLI 데몬을 먼저 띄운다** (2026-11-27). 아래 확인들(`ros2 node list` · `service list` ·
+# `topic echo`)이 데몬을 거치는데, 데몬이 없으면 그 명령이 데몬을 스스로 띄워야 하고 이 머신에서는
+# 그것이 성공하지 않아 `timeout` 에 걸리기를 되풀이했다 — "move_group 대기 ....." 에서 몇 분씩
+# 멈췄다. 직접 `ros2 daemon start` 하면 0.4 s 에 뜬다(이미 떠 있으면 그대로 둔다). 데몬이 없어지는
+# 것 자체는 정상이다 — 끝낼 때 부르는 `kill_stack.sh --ros` 가 죽은 노드 캐시를 지우려고 함께 내린다.
+timeout 20 ros2 daemon start >/dev/null 2>&1 \
+    || echo "[collect] ⚠️ ros2 daemon start 가 실패했다 — 아래 확인이 시간 초과로 늘어질 수 있다"
+
+# **레코더 mp4 자리는 `image_pipeline.yaml` 의 `image_recorder.output_dir` 가 정본이다**
+# (2026-11-27). 데이터 루트를 따르지 않는다 — rosbag 은 적재 뒤 지우지만 mp4 는 데이터셋의
+# 원본으로 남는 보관물이고, 손으로 띄운 `rdfp_collect` 도 같은 값을 쓰므로 어느 길로 모아도
+# 한 곳에 쌓인다. launch 와 같은 로더로 읽는다 — 여기 경로를 적어 두면 YAML 과 갈린다.
+if [[ -n "$RECORDINGS_DIR" ]]; then
+    recordings_source="--recordings-dir"
+else
+    # 키가 없거나(KeyError) 값이 비면(ValueError) `recorder_output_dir` 가 거부한다 — 그
+    # 마지막 줄을 그대로 보여 준다. `ModuleNotFoundError` 면 셸이 빌드보다 먼저 source 됐다.
+    if ! RECORDINGS_DIR="$(python3 -c "from robot_control.launch_helpers.image_pipeline import load_config, recorder_output_dir
+print(recorder_output_dir(load_config()))" 2>&1)"; then
+        fail "image_pipeline.yaml 의 image_recorder.output_dir 를 못 읽었다 — ${RECORDINGS_DIR##*$'\n'}"
+    fi
+    RECORDINGS_DIR="${RECORDINGS_DIR##*$'\n'}"   # 경로는 마지막 줄이다 — import 경고가 앞에 섞일 수 있다
+    recordings_source="image_pipeline.yaml"
+fi
+RECORDINGS_DIR="$(realpath -m "$RECORDINGS_DIR")"
+echo "[collect] 레코더 mp4: $RECORDINGS_DIR ($recordings_source)"
 
 # **카메라 토픽이 녹화 목록에 살아 있으면 막는다** — 레코더 mp4 등록과 겹쳐 import 가
 # UNIQUE 제약으로 죽는다. 펑션베이 카메라는 압축이라 bag 경로로는 애초에 적재되지도 않는다.
@@ -374,6 +427,18 @@ if [[ -n "$viewer_pids" ]]; then
 fi
 echo "[collect] 카메라 창: $([[ "$VIEWER" == "1" ]] && echo '켬 (--viewer)' || echo '끔')"
 
+# **이전 회차 bag 이 있으면 목록만 기억해 두고, 옮길 명령은 수집이 끝난 뒤(`cleanup`) 보인다** (2026-11-28).
+# 시작할 때 "빼낸다"고 하면 안 된다 — 녹화는 곧 시작하므로 그때 `rosbag clear` 를 돌리면 녹화 중인
+# 세션까지 지워진다. rosbag2 는 지워진 파일에 열린 핸들로 계속 쓰다가 다음 split 에서 죽고, 그 회차가
+# 통째로 사라진다(Isaac 수집에서 실제로 68 에피소드를 잃었다).
+if [[ -d "$ROSBAG_DIR" ]]; then
+    mapfile -t OLD_SESSIONS < <(find "$ROSBAG_DIR" -mindepth 2 -maxdepth 2 -type d -name 'session_*' 2>/dev/null | sort)
+fi
+if (( ${#OLD_SESSIONS[@]} > 0 )); then
+    echo "[collect] ⚠️ $ROSBAG_DIR 에 이전 세션 ${#OLD_SESSIONS[@]}개가 있다 — 이번 회차와 따로 적재한다"
+    echo "[collect]    **수집 중에는 지우거나 옮기지 않는다** — 녹화 중인 세션까지 지워지면 회차가 통째로 사라진다"
+    echo "[collect]    옮길 명령은 수집을 끝낼 때 보인다"
+fi
 mkdir -p "$ROSBAG_DIR" "$RECORDINGS_DIR" "$VIDEOS_DIR" "$LOG_DIR"
 
 
@@ -445,6 +510,7 @@ cat <<EOF
   ⚠️ 펑션베이는 /scene/reset 이 없다 — peg 이 씬을 벗어나면 복구는 시뮬레이터 재시작뿐이다.
 
   데이터:   $DATA_ROOT
+  녹화:     $RECORDINGS_DIR
   설정:     $DATASET_YAML
   끝낼 때:  $([[ -n "$SHUTDOWN" ]] \
         && echo "세션이 닫히면 자동 종료 (--shutdown $SHUTDOWN). Ctrl-C 도 된다" \

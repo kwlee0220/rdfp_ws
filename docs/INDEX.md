@@ -8,7 +8,7 @@
 > 인터페이스 계약을 다루는 최상위 문서다. **학습 데이터를 만드는 전 과정(생성 → 수집 → 적재 → export → 학습)** 은
 > [collect/학습_데이터_파이프라인_개요.md](collect/학습_데이터_파이프라인_개요.md) 가 한 화면에 잇는다.
 
-- **현행 문서 67개** (이 색인 제외) + `archive/` 보관 25개. 경로는 `docs/` 기준이다.
+- **현행 문서 68개** (이 색인 제외) + `archive/` 보관 25개. 경로는 `docs/` 기준이다.
 - **종류** — `절차`(사람이 실행하며 읽는다) · `사양`(코드와 1:1 인 계약 · 레퍼런스) · `설계`(왜 그렇게 했나) ·
   `현황`(무엇이 남았나 · 정하지 않았나) · `설계안`(코드 미반영) · `기록`(작업 기록 · 교훈). `archive/` 는 전부 `이력`(갱신하지 않는다).
 - 폴더는 코드 계층을 따른다 — `control/`(robot_control) · `collect/`(rdfp) · `learning/`(학습 데이터) · `twin/`(robot_twin) ·
@@ -37,6 +37,7 @@
 |---|:-:|---|
 | [rdfp_프레임워크_전체_구조와_설계.md](rdfp_프레임워크_전체_구조와_설계.md) | 설계 | ⭐ 최상위 구조 — 세 서브시스템 · 표준 인터페이스 계약 · 2단 저장 · 에피소드 생명주기 · 패키지 분리(§7) · 현재 상태(§8) |
 | [topic_naming_contract.md](topic_naming_contract.md) | 사양 | ⭐ 토픽 이름 규약 — 논리 채널별 정규 이름(루트 상대), arm 명령이 규약 밖인 이유, remap 은 백엔드 경계에서만, 2단계 네임스페이스(미구현) |
+| [rdfpctl_사용자_가이드.md](rdfpctl_사용자_가이드.md) | 가이드 | 통합 명령 `rdfpctl <대상> <동작>` — 명령 레퍼런스 · 작업 흐름별 사용 예 · 동작 방식(`exec` 사슬 · 환경 준비) · 설계 결정 · 명령 추가 · 문제 해결 |
 | [python_env_guide.md](python_env_guide.md) | 절차 | ROS 2 와 uv venv 가 한 머신에서 공존하는 법 — venv 가 깨지는 세 원인, 옵트인 셸, 24.04/Jazzy 이전 |
 
 ## control/ — 제어 계층
@@ -198,5 +199,6 @@
 | OMY-L100 리더로 로봇을 움직인다 / 새 입력 장치를 붙인다 | [teleop/omy_leader_teleop_guide.md](teleop/omy_leader_teleop_guide.md) · [teleop/external_input_adapters.md](teleop/external_input_adapters.md) |
 | 펑션베이로 돌린다 / 새 빌드를 받았다 / 벤더에 요청한다 | [backends/functionbay/펑션베이_시뮬레이터_사용법.md](backends/functionbay/펑션베이_시뮬레이터_사용법.md) · [backends/functionbay/펑션베이_백엔드_설계.md](backends/functionbay/펑션베이_백엔드_설계.md) · [펑션베이_인수_체크리스트.md](backends/functionbay/펑션베이_인수_체크리스트.md) · [펑션베이_요청_목록.md](backends/functionbay/펑션베이_요청_목록.md) |
 | 토픽 이름을 정하거나 바꾼다 | [topic_naming_contract.md](topic_naming_contract.md) |
+| `rdfpctl` 명령을 찾거나 쓰는 법을 본다 · 명령을 더한다 | [rdfpctl_사용자_가이드.md](rdfpctl_사용자_가이드.md) |
 | 이상 동작을 디버깅한다 | [../CLAUDE.md](../CLAUDE.md) 「Important non-obvious behaviors」 |
 | 옛 설계 · 실측 원문을 찾는다 | [archive/README.md](archive/README.md) |

@@ -62,7 +62,7 @@ flowchart LR
     F -->|"TF 읽기"| N
     G -.-> N
 
-    N -->|"/scene/objects (2 Hz, TRANSIENT_LOCAL)"| T
+    N -->|"/scene/objects (10 Hz, TRANSIENT_LOCAL)"| T
     N -->|"/scene/objects"| B
     N -->|"/scene/objects"| R
     T -.->|"/scene/reset 서비스 (mock · Isaac)"| N
@@ -83,14 +83,14 @@ flowchart LR
 
 | 채널 | 메시지/서비스 타입 | 방향 | QoS |
 |---|---|---|---|
-| `/scene/objects` (토픽) | `rdfp_msgs/SceneObjects` | 발행 노드 → 소비자 (기본 2 Hz) | `RELIABLE` / **`TRANSIENT_LOCAL`** / `KEEP_LAST (depth=1)` |
+| `/scene/objects` (토픽) | `rdfp_msgs/SceneObjects` | 발행 노드 → 소비자 (기본 10 Hz) | `RELIABLE` / **`TRANSIENT_LOCAL`** / `KEEP_LAST (depth=1)` |
 | `/scene/reset` (서비스) | `rdfp_msgs/srv/ResetScene` | Robot Twin → 발행 노드 | — |
 
 #### QoS 설정 근거 및 주의사항
 
 | QoS 항목 | 설정값 | 선정 근거 |
 |---|---|---|
-| **Reliability** | `RELIABLE` | 2 Hz의 저빈도 상태 채널이므로 재전송 부하가 매우 작다. 메시지가 유실되면 해당 시점의 전체 scene 스냅샷이 누락되므로 기록의 시간적 연속성을 위해 재전송을 사용한다 |
+| **Reliability** | `RELIABLE` | 10 Hz의 저빈도 상태 채널이므로 재전송 부하가 매우 작다. 메시지가 유실되면 해당 시점의 전체 scene 스냅샷이 누락되므로 기록의 시간적 연속성을 위해 재전송을 사용한다 |
 | **Durability** | `TRANSIENT_LOCAL` | 발행자가 마지막 메시지를 보관해 두었다가 **늦게 연결된 구독자에게 즉시 전달**한다. Robot Twin이나 레코더가 제어 스택보다 늦게 기동되더라도 다음 발행 주기(0.5초)를 기다리지 않고 현재 scene 상태를 바로 수신한다 |
 | **History / Depth** | `KEEP_LAST` (`depth=1`) | 상태 토픽이므로 항상 최신 스냅샷만 유효하다. 과거 메시지를 누적해 전달하면 소비자가 오래된 상태를 처리하게 된다 |
 
@@ -239,7 +239,7 @@ Isaac · 펑션베이 같은 물리 백엔드에서 관측한 물체 상태를 M
 
 ### 4.2 공통 동작 규칙
 
-1. **이벤트 구독 + 주기 발행(기본 2 Hz)**: 물리 시뮬레이터는 물체가 연속적으로 움직이므로 주기 발행이 적합하다. 백엔드들이 같은 기본 주기를 사용하면 Robot Twin의 `staleness_ms` 기준을 공유하기 쉽다. 이벤트만 발행하면 물체가 정지한 정상 상태와 발행 중단을 구분하기 어려우므로 mock도 주기적으로 전체 상태를 발행한다. 발행 중단은 `staleness_ms`(현재 1000 ms)를 넘기면 `STALE`로 판정한다. `STALE` 은 `/scene/objects` **메시지 수신**이 끊긴 것만 감지한다 — Isaac·펑션베이 노드는 최신 TF 를 조회해 현재 ROS 시각으로 `header.stamp` 를 채워 발행할 뿐 TF 변환 자체의 타임스탬프 경과 시간은 검사하지 않으므로, `STALE` 이 아니더라도 실제 물체 관측값은 오래된 상태일 수 있다. 2 Hz는 `scene_publish_rate`로 조정 가능한 기본값이며, 주기를 바꿀 때는 stale 기준도 함께 검토한다.
+1. **이벤트 구독 + 주기 발행(기본 10 Hz)**: 물리 시뮬레이터는 물체가 연속적으로 움직이므로 주기 발행이 적합하다. 백엔드들이 같은 기본 주기를 사용하면 Robot Twin의 `staleness_ms` 기준을 공유하기 쉽다. 이벤트만 발행하면 물체가 정지한 정상 상태와 발행 중단을 구분하기 어려우므로 mock도 주기적으로 전체 상태를 발행한다. 발행 중단은 `staleness_ms`(Isaac 트윈 3000 ms)를 넘기면 `STALE`로 판정한다. 발행 타이머는 노드 시계를 따르므로 `use_sim_time` 스택에서는 sim 이 느려지는 만큼 벽시계 간격이 늘어난다 — 2 Hz · 1000 ms 일 때 Isaac 에서 파지 직후 `STALE` 로 수집이 멈춘 적이 있어, 발행을 10 Hz 로 올리고 한도를 3000 ms 로 늘렸다. `STALE` 은 `/scene/objects` **메시지 수신**이 끊긴 것만 감지한다 — Isaac·펑션베이 노드는 최신 TF 를 조회해 현재 ROS 시각으로 `header.stamp` 를 채워 발행할 뿐 TF 변환 자체의 타임스탬프 경과 시간은 검사하지 않으므로, `STALE` 이 아니더라도 실제 물체 관측값은 오래된 상태일 수 있다. 10 Hz는 `scene_publish_rate`로 조정 가능한 기본값이며, 주기를 바꿀 때는 stale 기준도 함께 검토한다.
 2. **물체별 오류 처리**: 특정 물체의 정보를 변환하거나 조회하지 못하면(기하 정보 누락, TF 조회 실패) 그 물체를 발행 목록에서 빼고 경고 로그를 남긴 뒤 나머지 물체의 상태를 발행한다.
 3. **읽기/쓰기 비대칭**: 발행 방향(`/scene/objects`)은 `type: 'mesh'`(`dimensions: []`)를 허용한다. 쓰기 방향은 백엔드마다 다르다 — mock 의 `/scene/reset` 은 primitive 변환만 지원하므로 `mesh` 를 `unsupported type 'mesh'` 오류로 거부하고, Isaac 은 설정에 등록된 기존 물체를 옮기며 요청의 형상·치수를 설정값과 비교한다. 어느 경우에도 이 메시지로 새 메시 기하를 만들 수는 없다 — 메시 경로/URI나 정점 데이터를 실을 필드가 없기 때문이다.
 
@@ -265,7 +265,7 @@ sequenceDiagram
     participant Node as isaac_scene_state_node
     participant Sim as Isaac Sim (sim_control / TF)
 
-    Note over Node,Sim: 읽기 경로 (2 Hz 주기)
+    Note over Node,Sim: 읽기 경로 (10 Hz 주기)
     Sim->>Node: /tf (물체 프레임, ROS xyzw 규약)
     Node->>Node: lookup_transform(panda_link0 ← frame)<br/>(베이스 프레임으로 좌표 변환)
     Node-->>Twin: /scene/objects (JSON config 메타데이터 결합)
@@ -319,7 +319,7 @@ Robot Twin REST API 는 물체 배열을 **물체 이름이 키인 JSON 객체**
 }
 ```
 
-- `staleness_ms: 1000`: 기본 2 Hz(0.5초 간격)로 발행되므로 1초 이상 새 메시지가 없으면 `STALE` 상태로 판정한다. 메시지 수신 기준이므로 원본 TF 의 최신성까지 보장하지는 않는다(§4.2). 물체를 파지하기 전에는 고정 좌표가 아니라 반드시 이 변수에서 현재 좌표를 조회해야 한다.
+- `staleness_ms: 3000`(Isaac 트윈): 기본 10 Hz(0.1초 간격)로 발행되므로 정상이면 0.1초마다 갱신되고, sim 이 느려져 발행 간격이 벽시계로 늘어나도 3초까지는 `STALE` 로 판정하지 않는다. 메시지 수신 기준이므로 원본 TF 의 최신성까지 보장하지는 않는다(§4.2). 물체를 파지하기 전에는 고정 좌표가 아니라 반드시 이 변수에서 현재 좌표를 조회해야 한다.
 
 ### 5.2 scene 초기화와 배치 레시피 — 연산 `reset_scene`
 
@@ -372,9 +372,9 @@ launch 헬퍼([`launch_helpers/scene.py`](../../src/robot_control/robot_control/
 | launch 인자 | 기본값 | 설명 |
 |---|---|---|
 | `enable_scene` | `true` | 백엔드 scene 상태 노드 기동 여부 (`panda_mock`, `panda_mock_jgpc`, `panda_isaac`, `panda_functionbay` 모두 기본 활성화) |
-| `scene_publish_rate` | `2.0` | `/scene/objects` 발행 빈도(Hz). 기본값 2.0 Hz 는 발행 간격 0.5초다 |
+| `scene_publish_rate` | `10.0` | `/scene/objects` 발행 빈도(Hz). 기본값 10 Hz 는 발행 간격 0.1초다(sim 시계 기준) |
 
-- **기본 활성화(`true`) 이유**: scene 노드는 기본 2 Hz 로 상태를 발행하며, 리셋 요청이 없으면 물체 배치를 바꾸지 않는다. 기본 활성화는 상태 기록 누락을 막고, mock·Isaac 에서 리셋 서비스를 쓸 수 있게 하기 위한 설정이다. 끄면 트윈의 `reset_scene` 은 `scene reset service ... is not available` 로 실패한다.
+- **기본 활성화(`true`) 이유**: scene 노드는 기본 10 Hz 로 상태를 발행하며, 리셋 요청이 없으면 물체 배치를 바꾸지 않는다. 기본 활성화는 상태 기록 누락을 막고, mock·Isaac 에서 리셋 서비스를 쓸 수 있게 하기 위한 설정이다. 끄면 트윈의 `reset_scene` 은 `scene reset service ... is not available` 로 실패한다.
 - **인자 이름 및 전제**: EE pose 헬퍼가 이미 `publish_rate`(50 Hz) 인자를 사용하므로 이름 충돌을 피하기 위해 `scene_publish_rate`를 사용한다. 기준 프레임(`base_frame`)은 EE pose와 반드시 일치해야 하므로 별도 인자로 재선언하지 않고 기존 `base_frame` 인자를 공유한다.
 - **기동 순서 및 replay 제외**: 생성자가 `wait_for_service`를 호출하지 않으므로 `move_group`과 동시에 기동해도 안전하다. 초기에는 빈 목록을 발행하다가 상태가 수신되면 채워질 수 있다. `replay` 계열 launch에서는 DB에 저장된 과거 물체 상태를 재생하므로 라이브 scene 노드를 띄우지 않는다. 함께 띄우면 `/scene/objects`에 현재 상태와 과거 상태라는 두 출처가 섞인다.
 - **확장 규칙**: 새 백엔드를 추가할 때는 `create_mock_scene_node()`를 수정하지 않고, `create_functionbay_scene_node()`처럼 기존 함수와 같은 launch 인자를 사용하는 백엔드별 노드 생성 함수를 추가한다.

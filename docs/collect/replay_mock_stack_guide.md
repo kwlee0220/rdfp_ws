@@ -348,7 +348,7 @@ ros2 run rdfp replay <episode_id> --topic /ee_pose --config dataset_config.yaml
 ### 2-3. GUI 로 재생
 
 ```bash
-ros2 run rdfp replay_gui --config dataset_config.yaml
+ros2 run rdfp replay-gui --config dataset_config.yaml
 ```
 
 `Mp4ImageReplayer`(이미지)와 `TopicMessageReplayer`(그 외)를 lock-step 으로 구동해

@@ -68,8 +68,9 @@ pip install --user 'mcap' 'mcap-ros2-support' 'pydantic>=2' 'psycopg[binary]>=3'
 | 변수 | 용도 |
 |---|---|
 | `RDFP_HOME` | 워크스페이스 루트. 데이터셋 CLI 가 `--config` 없을 때 `$RDFP_HOME/config/dataset_config.yaml` 을 찾는다 |
-| `RDFP_DATA_ROOT` | 학습 데이터 루트(`/data/rdfp`). 수집 스크립트가 이 아래에 `rosbag/` · `recordings/` · `videos/` · `logs/` · `dataset.yaml` 을 만든다. **비어 있으면 `~/rdfp_data` 로 떨어진다** |
-| `RDFP_ROSBAG_DIR` · `RDFP_VIDEOS_DIR` · `RDFP_RECORDINGS_DIR` | 위 루트에서 파생한다. rosbag CLI · `config/dataset_config.yaml` 이 읽는다 |
+| `RDFP_DATA_ROOT` | 학습 데이터 루트(`/data/rdfp`). 수집 스크립트가 이 아래에 `rosbag/` · `videos/` · `logs/` · `dataset.yaml` 을 만든다. **비어 있고 `--data-root` 도 없으면 수집 스크립트가 시작하지 않는다** |
+| `RDFP_ROSBAG_DIR` · `RDFP_VIDEOS_DIR` | 위 루트에서 파생한다. rosbag CLI · `config/dataset_config.yaml` 이 읽는다 |
+| `RDFP_RECORDINGS_DIR` | 레코더 mp4 자리. **데이터 루트가 아니라 `image_pipeline.yaml` 의 `image_recorder.output_dir` 에서 읽어 낸다** — 레코더 · 수집 스크립트가 같은 값을 쓴다. `config/dataset_config.yaml` 의 `recordings_dir` 이 읽는다 |
 | `RDFP_DB_DSN` | PostgreSQL DSN. YAML 에 평문으로 두지 않는다(`db.dsn_env` 가 변수 이름을 가리킨다) |
 
 `.rdfprc` 는 DSN 비밀번호를 평문으로 담으므로 **저장소에 넣지 않는다.** 새로 클론했다면
@@ -188,7 +189,7 @@ ros2 run rdfp stats    --config /data/rdfp/dataset.yaml
 ros2 run rdfp list     --config /data/rdfp/dataset.yaml
 ros2 run rdfp export   --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v1   # 학습 샘플 트리
 ros2 run rdfp replay   42 --config /data/rdfp/dataset.yaml
-ros2 run rdfp replay_gui --config /data/rdfp/dataset.yaml
+ros2 run rdfp replay-gui --config /data/rdfp/dataset.yaml
 ros2 run rdfp rosbag   list-episodes --config /data/rdfp/dataset.yaml   # bag 루트는 RDFP_ROSBAG_DIR
 ```
 
@@ -208,7 +209,7 @@ export 할 때 쓴다.
 ```bash
 pip install --user PySide6-Essentials
 colcon build --packages-select rdfp rdfp_gui && source install/setup.bash
-ros2 run rdfp_gui dataset_gui --config config/dataset_config.yaml    # 또는 ./scripts/run_dataset_gui.sh
+ros2 run rdfp_gui dataset-gui --config config/dataset_config.yaml    # 또는 ./scripts/run_dataset_gui.sh
 ```
 
 설치 · 화면 · 구현 범위는 [src/rdfp_gui/README.md](src/rdfp_gui/README.md). 이 구조 이전 DB 는 `ros2 run rdfp init-db` 를 한 번 더 돌린다(적재 메타 테이블 — 기존 행은 그대로다).
@@ -233,8 +234,9 @@ ros2 run rdfp_gui dataset_gui --config config/dataset_config.yaml    # 또는 ./
   세션 디렉터리에 `metadata.yaml` 이 없다(녹화가 SIGKILL · 충돌로 끝났다).
   `ros2 bag reindex -s mcap <session_dir>` 로 되살린다.
 - **`required tables not found in schema`** — DB 스키마가 없다. `ros2 run rdfp init-db` 를 먼저 실행한다.
-- **수집한 데이터가 `~/rdfp_data` 에 있다** — `rdfp_env`(`.rdfprc`)를 켜지 않은 셸에서 수집
-  스크립트를 돌렸다. 단계마다 데이터 루트가 같아야 한다.
+- **수집 스크립트가 `데이터 루트가 없다` 로 멈춘다** — `rdfp_env`(`.rdfprc`)를 켜지 않은 셸이다.
+  예전에는 `~/rdfp_data` 로 조용히 떨어져 적재가 녹화를 못 찾았다(2026-11-27 에 거부로 바꿨다).
+  단계마다 데이터 루트가 같아야 한다.
 - **에피소드는 있는데 관절 데이터가 0 건이다** — 시뮬레이터를 재기동한 뒤의 bag 을 이전 bag 과
   같은 `rosbag_dir` 에서 함께 적재했다(sim 시계가 0 으로 되감겨 에피소드 키가 겹친다).
   적재를 마친 bag 은 `rosbag_dir` 밖으로 뺀다.

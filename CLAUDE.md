@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ROS 2 (Humble) workspace for Franka Emika Panda robot development with MoveIt2, and the "real/virtual robot environment" subsystem of an imitation-learning data platform (see [docs/rdfp_프레임워크_전체_구조와_설계.md](docs/rdfp_프레임워크_전체_구조와_설계.md)).
 
-**Four code packages, split along a layer boundary** (plus `panda_ftsensor_robotiq`, an asset-only description package). The lower layer is usable standalone as a plain ROS 2 robot-control stack; the upper layer adds learning-data collection on top.
+**Four code packages, split along a layer boundary** (plus `panda_ftsensor_robotiq`, an asset-only description package, and `rdfpctl`, a ROS-free command dispatcher over all of them). The lower layer is usable standalone as a plain ROS 2 robot-control stack; the upper layer adds learning-data collection on top.
 
 | package | layer | contents | depends on |
 |---|---|---|---|
@@ -16,6 +16,7 @@ ROS 2 (Humble) workspace for Franka Emika Panda robot development with MoveIt2, 
 | `robot_twin` | control | REST gateway (`robot_twin`) exposing the control layer as variables/operations | `robot_control` |
 | `rdfp` | **collection (upper)** | `session/` `recorder/` `camera/` `dataset/` `rosbag/` `teleop/`, `rdfp_*` launches, replay | `robot_control`, `rdfp_msgs` |
 | `rdfp_gui` | collection (GUI) | PySide6 데이터셋 관리 GUI — bag 토픽 · DB 테이블 · 매핑 선 · import · 에피소드 · export. 조회는 `rdfp.dataset.inspect`, 실행은 `rdfp` CLI 서브프로세스 | `rdfp` |
+| `rdfpctl` | 도구 | 통합 명령 `rdfpctl <대상> <동작>` — 명령 표(`rdfpctl/commands.py`)에서 하위 명령 하나를 찾아 `.rdfprc` 를 적용한 뒤 기존 스크립트 · `ros2 run` · `ros2 launch` 로 **`exec`** 한다(구현을 다시 쓰지 않는 디스패처). 표준 라이브러리만 쓴다. 사용법 · 동작 방식 · 설계 결정은 [docs/rdfpctl_사용자_가이드.md](docs/rdfpctl_사용자_가이드.md) 하나에 있다 | — (런타임에 다른 패키지를 import 하지 않는다) |
 
 **The dependency direction is one-way and enforced by tests.** `robot_control` / `robot_twin` must never import `rdfp` — `robot_control/tests/test_layer_boundary.py` and `robot_twin/tests/test_layer_boundary.py` fail the build if they do. Same one level up: `rdfp` must never import `rdfp_gui` or a Qt binding (`rdfp/tests/test_layer_boundary.py`), and `rdfp_gui` must never import ROS runtime packages (`rdfp_gui/tests/test_layer_boundary.py`) — ROS-dependent work goes through a CLI subprocess. When the lower layer needs something from the upper layer, use the entry-point seam (see `robot_twin/backend_registry.py`), not an import.
 
@@ -27,7 +28,9 @@ External MoveIt resources are pulled from `moveit_resources_panda` / `moveit_res
 cd ~/development/ros/rdfp_ws
 
 # Build (always run from workspace root, not from src/)
-colcon build --packages-select rdfp_msgs robot_control robot_twin rdfp rdfp_gui
+# colcon_defaults.yaml 이 --symlink-install 을 켠다 — 기존 파일 수정은 재빌드 없이 다음 기동에 반영되고,
+# 새 파일 · setup.py · msg 변경은 재빌드한다. 전환 전에 source 한 셸은 다시 source 해야 import 된다.
+colcon build --packages-select rdfp_msgs robot_control robot_twin rdfp rdfp_gui rdfpctl
 source install/setup.bash
 
 # Launches — control stack (terminal 1) + collection layer on top (terminal 2)
@@ -37,11 +40,18 @@ ros2 launch robot_control panda_isaac.launch.py        # Isaac + ros2_control (�
 ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac
 ros2 launch rdfp replay_panda_mock.launch.py           # replay-mode stack (see replay_arm_path)
 
+# 통합 명령 — 아래 스크립트 · `ros2 run` · `ros2 launch` 를 한 이름으로 (사용자 문서는 이 이름으로 적는다)
+rdfpctl help                                   # 대상 목록
+rdfpctl bag --help                             # 대상 아래 동작과 각각의 하위 명령 (rdfpctl 이 답한다)
+rdfpctl bag import --help                      # 동작 뒤의 --help 는 하위 명령이 답한다
+rdfpctl --dry-run collect start panda_isaac    # 실행하지 않고 넘길 하위 명령 · 환경 · cwd 만 보인다
+rdfpctl doctor --db                            # 빌드 · 낡은 산출물 · 데이터 경로 · DSN(값은 숨김) · DB 접속 점검
+
 # Robot twin (REST gateway; control layer only — session ops need `rdfp` installed)
 ros2 run robot_twin robot_twin --config <path>
 
 # Dataset GUI (bag ↔ DB mapping, import, episodes, export; needs `pip install --user PySide6-Essentials`)
-ros2 run rdfp_gui dataset_gui --config config/dataset_config.yaml    # or ./scripts/run_dataset_gui.sh
+ros2 run rdfp_gui dataset-gui --config config/dataset_config.yaml    # or ./scripts/run_dataset_gui.sh
 ```
 
 YAML-driven launches take a `config_file:=<path>` argument. **The default resolves against the package that owns the file, which is not always the package that owns the launch** — `rdfp_collect` (in `rdfp`) reads `image_pipeline.yaml` from `robot_control`'s share. Each package's setup.py globs `config/*` into `share/<pkg>/config/`.
@@ -50,6 +60,7 @@ YAML-driven launches take a `config_file:=<path>` argument. **The default resolv
 |---|---|---|---|
 | `config/image_pipeline.yaml` | `robot_control` | `rdfp_collect` | `config_file` |
 | | | `panda_mock`, `panda_mock_jgpc` | (defaults only, not swappable) |
+| | | `run_collect_*.sh`, `.rdfprc` — `image_recorder.output_dir` 가 **레코더 mp4 자리의 정본**(데이터 루트를 따르지 않는다; `RDFP_RECORDINGS_DIR` 도 여기서 난다) | `--recordings-dir` (수집 스크립트) |
 | `config/panda_jgpc_ros2_controllers.yaml` | `robot_control` | `panda_mock_jgpc` | (fixed) |
 | `config/panda.rviz`, `description/*` | `robot_control` | all Panda launches | (fixed) |
 | `config/replay_panda_mock.yaml` | `rdfp` | `replay_panda_mock` | `config_file` |
@@ -72,8 +83,11 @@ Entry points are split across the three Python packages — **`ros2 run <pkg> <s
 |---|---|
 | `robot_control` | `camera_node`, `image_capture_node`, `image_viewer_node`, `ee_pose_node`, `ee_twist_node`, `servo_auto_start_node`, `commanded_joint_state_node`, `gripper_action_node`, `robotiq_2f_gripper_node`, `mock_scene_state_node`, `isaac_scene_state_node`, `functionbay_scene_state_node`, `servo_command_bridge`, `target_joint_cmds_publisher`, `target_joint_cmds_executor`, `target_joint_states_publisher`, `target_joint_states_executor` |
 | `robot_twin` | `robot_twin` |
-| `rdfp` | `rdfp_camera_node`, `rdfp_image_viewer_node`, `session_control_node`, `image_recorder_node`, `rdfp_image_recorder`, `teleop_keyboard`, `session_teleop`, `teleop_retarget`, `clutch_pedal` (USB 풋페달 → 클러치; `python3-evdev` 필요), `import`, `replay`, `stats`, `list`, `init-db`, `rosbag`, `export`, `episode-delete`, `mapping`, `replay_gui` |
-| `rdfp_gui` | `dataset_gui` |
+| `rdfp` | `rdfp_camera_node`, `rdfp_image_viewer_node`, `session_control_node`, `image_recorder_node`, `rdfp_image_recorder`, `teleop_keyboard`, `session_teleop`, `teleop_retarget`, `clutch_pedal` (USB 풋페달 → 클러치; `python3-evdev` 필요), `import`, `replay`, `stats`, `list`, `init-db`, `rosbag`, `export`, `episode-delete`, `recordings-prune`, `mapping`, `replay-gui` (옛 이름 `replay_gui` 는 알림을 내고 같은 일을 하는 별칭) |
+| `rdfp_gui` | `dataset-gui` (옛 이름 `dataset_gui` 는 별칭) |
+| `rdfpctl` | `rdfpctl` — 평소에는 `scripts/rdfpctl`(빌드 전에도 돈다; `.rdfprc` 가 `scripts/` 를 `PATH` 에 얹는다)로 부른다 |
+
+**사용자가 직접 부르는 명령은 하이픈 이름이다** (`init-db` · `episode-delete` · `replay-gui` · `dataset-gui`). 옛 밑줄 이름(`replay_gui` · `dataset_gui`)은 stderr 에 알림을 내고 같은 일을 하는 별칭이다. **ROS 노드 실행 파일(`*_node` · `teleop_keyboard` · `rdfp_image_recorder` …)은 밑줄 그대로다** — launch 의 `executable=` 이 가리키고 ROS 관례도 밑줄이다. 새 사용자 명령은 하이픈으로 짓고 `rdfpctl` 명령 표에도 더한다(아래 Important non-obvious behaviors 의 `rdfpctl` 항목).
 
 The dataset CLI was historically a single `dataset` script with subcommands but has been split into independent top-level commands; **don't add new `dataset <sub>` subcommands** — add a sibling `*_cmd.py` module instead.
 
@@ -89,10 +103,11 @@ ros2 run rdfp replay   42 --config dataset_config.yaml   # ROS-dep
 ros2 run rdfp rosbag   list-topics --rosbag-dir /data/rosbag
 ros2 run rdfp rosbag   export --config dataset_config.yaml --episodes 1-3   # 골라서 적재
 ros2 run rdfp episode-delete --ids 11,12-13 --dry-run    # DB 에피소드 삭제 (CASCADE; --delete-files 로 mp4 까지)
+ros2 run rdfp recordings-prune --config … --dry-run      # DB 에도 bag 에도 짝 없는 레코더 mp4 삭제 (녹화 중이면 거부)
 ros2 run rdfp import --start-ns <ns> --topics /joint_states … --on-existing replace   # GUI 가 선택을 넘기는 길
 ros2 run rdfp import --topics /scene/objects --only-topics-replace   # 고른 토픽만 다시 (에피소드 id 유지)
 ros2 run rdfp mapping list | register --type T | unregister --type T --yes | drop --type T --confirm <table> --yes
-ros2 run rdfp export --config … --out <new dir> [--copy-media] [--format lerobot_v3 --fps 10]   # 원자적 게시
+ros2 run rdfp export --config … --out <new dir> [--result success] [--copy-media] [--format lerobot_v3 --fps 10]   # 원자적 게시
 # rosbag 서브커맨드 5개: list-topics / clear / list-episodes / export / delete.
 # `--config` · `--rosbag-dir` 는 서브커맨드 쪽 인자다 (최상위에는 `--log-level` 만 있다).
 
@@ -101,13 +116,13 @@ ros2 run rdfp export --config … --out <new dir> [--copy-media] [--format lerob
 ./scripts/rosbag.sh list-episodes | import | export | delete | clear …        # 옵션은 그대로 넘긴다
 ```
 
-`scripts/rosbag.sh` 는 모든 명령을 **`exec`** 로 넘긴다 — 녹화 PID 에 보낸 SIGINT 가 `ros2 bag record` 에 닿아야 `metadata.yaml` 이 남기 때문이다(`run_collect_isaac.sh` · `run_collect_functionbay.sh` 가 이 PID 로 끈다). 위임 단계에 `exec` 없는 호출을 끼우면 신호가 bash 에서 멈추고 결국 SIGKILL 로 끝나, 그 세션은 적재에서 조용히 빠진다. bag 루트에는 **숨은 기본값이 없다**(`--rosbag-dir` 또는 `RDFP_ROSBAG_DIR`).
+`scripts/rosbag.sh` 는 모든 명령을 **`exec`** 로 넘긴다(예외 하나: `import --check` 는 적재 뒤 `check_import.py` 를 이어 부르려고 자식으로 돌린다 — 신호를 PID 로 받는 녹화가 아니라 괜찮다) — 녹화 PID 에 보낸 SIGINT 가 `ros2 bag record` 에 닿아야 `metadata.yaml` 이 남기 때문이다(`run_collect_isaac.sh` · `run_collect_functionbay.sh` 가 이 PID 로 끈다). 위임 단계에 `exec` 없는 호출을 끼우면 신호가 bash 에서 멈추고 결국 SIGKILL 로 끝나, 그 세션은 적재에서 조용히 빠진다. bag 루트에는 **숨은 기본값이 없다**(`--rosbag-dir` 또는 `RDFP_ROSBAG_DIR`).
 
 ## Tests
 
 ```bash
 # Full package
-colcon test --packages-select robot_control robot_twin rdfp rdfp_gui
+colcon test --packages-select robot_control robot_twin rdfp rdfp_gui rdfpctl
 colcon test-result --verbose
 
 # Single test directory / file (faster than colcon test)
@@ -145,6 +160,7 @@ Test layout — colocated suites across four packages, **2167 passed** (`robot_c
 | `robot_twin` | `robot_twin/tests/` (incl. layer boundary) |
 | `rdfp` | `rdfp/camera/tests/`, `rdfp/dataset/tests/`, `rdfp/dataset/inspect/tests/`, `rdfp/recorder/tests/`, `rdfp/rosbag/tests/`, `rdfp/session/tests/`, `rdfp/teleop/tests/`, `rdfp/tests/` (layer boundary — no `rdfp_gui` / Qt import) |
 | `rdfp_gui` | `rdfp_gui/tests/` (offscreen Qt — `QT_QPA_PLATFORM=offscreen` via conftest; skips if PySide6 is absent; layer boundary — no ROS import) |
+| `rdfpctl` | `rdfpctl/tests/` (30건 — 명령 표의 넘길 대상이 실제로 있는가 · 넘기는 `ros2 run` 이 하이픈 이름이고 옛 이름이 별칭으로 남았는가 · exec 사슬이 PID 를 유지하는가 · `--dry-run` 이 비밀 값을 안 내는가 · 표준 라이브러리만 import 하는가) |
 
 **`test_layer_boundary.py` in `robot_control` and `robot_twin` is what keeps the split real.** It AST-parses every source file in the package and fails if any imports an upper-layer package, **or imports `SessionCommand` from `rdfp_msgs`** — `rdfp_msgs` is an IDL package so the import-root check alone can't see a session-aware node sitting in the control layer (that is exactly how `rdfp_camera_node` / `rdfp_image_viewer_node` ended up there before moving to `rdfp/camera/`). `package.xml` dependencies only order the build; they do not stop an import in the wrong direction. If you need something from the upper layer, add an entry point to the `robot_twin.backends` group (see `robot_twin/backend_registry.py` and `rdfp/session/twin_backend.py`) — do not import.
 
@@ -224,7 +240,7 @@ Splitting is possible because **none of the four collection nodes has a hard sta
 
 The Panda startup chain is intentionally sequential via `RegisterEventHandler(OnProcessExit)`: `ros2_control_node` → `joint_state_broadcaster` → `panda_arm_controller` → `panda_hand_controller` → (`move_group` + `servo` + `rviz` + camera + ee_pose + scene). Three planning pipelines are loaded: OMPL, PILZ, CHOMP. Full helper inventory: [src/robot_control/launch/README.md](src/robot_control/launch/README.md) §5. Collection-layer launches: [src/rdfp/launch/README.md](src/rdfp/launch/README.md).
 
-The **backend scene node starts by default** in both mock launches (`panda_mock`, `panda_mock_jgpc`) via `launch_helpers.scene`; `enable_scene:=false` turns it off. Default-on is deliberate: the node costs a 2 Hz timer and mutates nothing until a `/scene/reset` request arrives, whereas leaving it off makes the twin's `reset_scene` fail on a missing service with nothing in the log pointing at the absent server. `replay_panda_mock` deliberately does **not** get one — replayed object state must come from the dataset, and a live scene node would publish a second, conflicting source.
+The **backend scene node starts by default** in both mock launches (`panda_mock`, `panda_mock_jgpc`) via `launch_helpers.scene`; `enable_scene:=false` turns it off. Default-on is deliberate: the node costs a 10 Hz timer and mutates nothing until a `/scene/reset` request arrives, whereas leaving it off makes the twin's `reset_scene` fail on a missing service with nothing in the log pointing at the absent server. `replay_panda_mock` deliberately does **not** get one — replayed object state must come from the dataset, and a live scene node would publish a second, conflicting source.
 
 ### Dataset pipeline (`rdfp/dataset/`)
 
@@ -240,8 +256,9 @@ Module map:
 | `cli_common.py` | shared argparse helpers (`add_common_args`, `add_config_arg`, `resolve_config_path`, `DEFAULT_CONFIG_FILE_PATH`, `load_dataset_or_fail`). |
 | `ingest/units.py` | **적재 단위 = (에피소드, 토픽) · 출처(녹화본 = 세션 디렉터리 이름).** 직렬(`pipeline`) · 병렬(`episode_worker`) 경로가 같은 `open_episode` 를 쓴다 — 예전엔 `_open_episode` 가 두 벌이었다. 다른 녹화본의 같은 키는 거부, 출처 없는 옛 에피소드는 시작 · 종료 시각이 맞으면 연결(adopt), `skip` 은 빠진 토픽을 채운다. |
 | `db/dynamic.py` · `mapping_cmd.py` | **JSONB 동적 매핑** — registry 에 없는 타입을 `topic_tables`(키 = 타입) 에 등록해 `payload` 한 열에 담는다. 내장이 이긴다. 등록 때의 `.msg` 지문과 다른 bag 은 적재 거부. 해제(`active=false`, 행 유지)와 삭제(`DROP`, 이름 재입력)는 따로다. |
-| `export/lerobot_v3.py` | **LeRobot v3 교환용 export** (결정 39). 공식 `lerobot==0.4.4` writer + 재읽기 검증, fps 격자 재샘플(영상 인과적 최근 프레임 · 시차 한도 넘는 에피소드는 제외 · 행동 `a(t)`), PyAV 로 앞으로만 디코드. ROS 파이썬엔 lerobot 이 없어 lazy import — `RDFP_LEROBOT_PYTHON` 의 파이썬에서 돈다. |
+| `export/lerobot_v3.py` | **LeRobot v3 교환용 export** (결정 39). 공식 `lerobot==0.4.4` writer + 재읽기 검증, fps 격자 재샘플(영상 인과적 최근 프레임 · 시차 한도 넘는 에피소드는 제외 · 행동 `a(t)`), PyAV 로 앞으로만 디코드. ROS 파이썬엔 lerobot 이 없어 lazy import — `RDFP_LEROBOT_PYTHON` 의 파이썬에서 돈다. **`export_cmd` 가 lerobot 을 못 찾으면 그 명령 접두로 자신을 `exec` 한다**(GUI 와 같은 변수 · `PYTHONPATH` 는 `rdfp` 루트 · `RDFP_LEROBOT_REEXEC` 로 되풀이를 막는다) — 그래서 `rdfpctl export --format lerobot_v3` 가 된다. |
 | `episode_delete_cmd.py` | `episode-delete` console_script — 운영 가이드 §8.7 의 SQL 을 명령으로. 영상 경로를 **지우기 전에** 뽑아 보이고, 비대화형은 `--yes`, 대화형은 `delete` 타이핑. |
+| `recordings_prune_cmd.py` | `recordings-prune` console_script (`rdfpctl recordings prune`) — 레코더 한 벌을 **DB 등록(경로로) · bag 에피소드(`episode_key` 로) · metadata 없음 · 고아**로 가르고 고아만 지운다. 키가 겹치면 남긴다(sim 시계 되감김). **bag 루트에 `metadata.yaml` 없는 세션이 있거나 `ros2 bag record` 가 돌면 거부한다** — 그 세션의 에피소드가 목록에서 빠져 지금 모으는 회차의 영상이 고아로 보인다. 기본 bag 루트는 `rosbag_dir` + `$RDFP_DATA_ROOT/rosbag_imported`. |
 | `inspect/` | **ROS 없이 bag · DB · 매핑을 읽고 점검한다 — GUI(`rdfp_gui`)와 CLI 가 함께 쓴다.** `bag_inspect`(미완료 세션 포함 세션 트리 · 토픽 요약 · 메시지 정의 텍스트 · **stamp 진단**: `header.stamp` 없음/0/에피소드 창 밖 — 적재와 같은 판정 함수를 쓴다), `mapping`(토픽 → 테이블 상태 `●◇✖△`), `db_inspect`(스키마 · 행 수 · 에피소드 요약과 §4.5 점검 · 행 열람 · 삭제), `preflight`(`check_import` — `cmd_import` 도 같은 함수를 불러 이미지 토픽 + `recordings_dir` 충돌을 **실행 전에** 막는다; `check_db` · `check_export` · `check_topics_file` · `check_dynamic_schemas`), `media`(PyAV 프레임 읽기). ⚠️ 이 패키지 이름이 표준 라이브러리 `inspect` 와 같아서 **셸 작업 디렉터리를 `rdfp/dataset/` 에 두고 파이썬 도구(flake8 등)를 돌리면 가려진다** — 워크스페이스 루트에서 돌린다. |
 | `config.py` | Pydantic v2 `DatasetConfig` (loaded from YAML). |
 | `ingest/pipeline.py` | private pipeline helpers (`_run_parallel`, `_run_ingestion`, `_detect_all_episodes`, `_apply_episode_filters`, `_determine_topic_classification`, `_empty_summary`, `_delete_used_splits`). Exports only `PostProcError`. |
@@ -288,7 +305,7 @@ Tk-based control surface. Uses `Mp4ImageReplayer` for image topics and a single 
 - **`/gripper_states` 는 주기 발행이라 '갱신됨'이 '명령이 끝남'을 뜻하지 않는다.** 완료를 기다리는 코드(트윈 `_send_gripper_command`)는 스냅샷 **세대**가 아니라 `goal` 일치 + `at_goal` 로 판정해야 한다. 세대만 보면 그리퍼가 움직이기도 전에 다음 틱이 성공을 돌려준다. `GripperActionState`(이벤트 채널)는 2026-09-02 에 삭제됐고, 그것이 갖던 `CANCELED`(선점) vs `ABORTED`(실패) 구분은 **되살릴 방법이 미정**이다.
 - **그리퍼 채널은 `~/` 가 아니라 루트 상대다** (`gripper_cmds` / `gripper_states`). `~/` 는 네임스페이스가 아니라 **노드 이름**을 붙이므로 채널이 구현에 묶이고(`gripper_control_node` → `GripperActionNode` 교체 때 실제로 깨졌다) `PushRosNamespace` 도 타지 못한다. 근거: [docs/topic_naming_contract.md](docs/topic_naming_contract.md) §2.2.
 - **`/session` topic uses `TRANSIENT_LOCAL` durability** so late-joining recorders see the current state. Subscribers and `ros2 topic echo` must match this QoS. **이름은 절대(`/session`)로 선언한다 — 규약의 유일한 예외다.** 세션은 시스템에 하나이고 로봇별 네임스페이스를 타면 안 되기 때문이다 (로봇이 둘 이상인 것은 공동 작업으로 하나의 데이터를 만든다는 뜻이며, 다른 학습 작업은 `ROS_DOMAIN_ID` 를 나눈다). 상대로 되돌리면 네임스페이스 안의 카메라·레코더가 `/abc/session` 을 찾아 **조용히 아무것도 못 받는다**. 서비스 `/session_control/*` 도 같다.
-- **rosbag2 sessions without `metadata.yaml` are silently skipped by `discover_splits`** (treated as "still recording / abnormally terminated"). If `rosbag2` was killed with SIGKILL or crashed, `ros2 run rdfp import` exits successfully with an empty summary and no error. Recovery: `ros2 bag reindex -s mcap <session_dir>` rebuilds `metadata.yaml` from the `.mcap` file order. Whenever `import` logs `found 0 finalized split(s)` despite `.mcap` files being present in `rosbag_dir`, this is almost always the cause.
+- **rosbag2 sessions without `metadata.yaml` are silently skipped by `discover_splits`** (treated as "still recording / abnormally terminated"). If `rosbag2` was killed with SIGKILL or crashed, `ros2 run rdfp import` exits successfully with an empty summary and no error. Recovery: `ros2 bag reindex -s mcap <session_dir>` rebuilds `metadata.yaml` from the `.mcap` file order. Whenever `import` logs `found 0 finalized split(s)` despite `.mcap` files being present in `rosbag_dir`, this is almost always the cause. **The same absence marks a session that is still recording — so `rosbag clear` skips sessions without `metadata.yaml` unless `--include-unfinished` is given (and refuses that while `ros2 bag record` runs).** Deleting a live session is silent for up to an hour: rosbag2 keeps writing through its open file handle and only dies at the next split (`Failed to rollover bagfile`), taking the whole run with it (2026-11-28, 68 episodes lost to a `clear` 19 s after collection started). `run_collect_isaac.sh` and `run_collect_functionbay.sh` no longer tell you to move old bags at startup; they list them then and prints the `mv` commands for exactly those sessions at shutdown.
 - **The scene write path is the `/scene/reset` service (`rdfp_msgs/srv/ResetScene`), not a topic pair — and reverting to topics would repeat a mistake.** Until 2026-09-01 it was `SceneCommand` on `/scene/commands` + `SceneCommandResult` on `/scene/command_results`; both msg types are now deleted. The stated reason for topics had been "a service response never lands in rosbag2, so a failed reset can't be audited later" — but **neither topic was ever in `config/recording_topics.list`**, so nothing was being recorded either way. The cost was real: the twin carried a result variable, a generation snapshot, and a 20 ms polling loop just to imitate a response. **If someone proposes going back to topics, two things must hold that did not hold before**: (1) the topics have to actually be added to `recording_topics.list`, and (2) there must be a reason to record the *command* — note that what the dataset needs is the *achieved* layout (`/scene/objects`), because in a physics sim blocks roll and settle away from where they were commanded. User-facing docs deliberately no longer carry this history; the rationale for the current design is in [docs/control/scene_objects_guide.md](docs/control/scene_objects_guide.md) §5.
 - **`/ee_pose` is forward kinematics from `/output/panda_joint`, not the simulator's own EE value.** Chain: `/output/panda_joint` → `joint_state_fusion` → `/joint_states` → `robot_state_publisher` → `/tf` → `ee_pose_publisher` (`lookup_transform`) → `/ee_pose`; the node subscribes to `/tf` and `/tf_static` only. `/output/endeffector` is never read, and that is a decision rather than a gap — EE pose is computed on our side, so the simulator's own value is not part of the stack. It *is* published (`geometry_msgs/PoseStamped`, 30 Hz, verified 2026-09-04) and nothing subscribes; the vendor request to document its frame and quaternion order was withdrawn for the same reason. Two consequences: it is **not an independent check** (bad joint values give equally bad EE), and its **model differs from the simulator's** (our URDF has a Panda Hand while the sim has a Robotiq 2F-85, so `panda_hand` is not the real fingertip — `panda_functionbay.launch.py` corrects that with a `panda_link7` → `grasp_center` static TF (z +0.256 against `panda_hand`'s +0.107: 149 mm and 90° apart) and passes `ee_frame:=grasp_center`, while TF and collision geometry stay Panda Hand). It also means **`/ee_pose` freezes when the sim clock jumps backwards** — restarting Unity resets sim time, the TF buffer stalls, and the topic keeps publishing one constant value with a frozen `header.stamp`. Symptom to watch for: joints move but EE does not. Restart the ROS stack after restarting Unity.
 
@@ -355,6 +372,17 @@ Tk-based control surface. Uses `Mp4ImageReplayer` for image topics and a single 
 
 - **`execute_trajectory_async` 는 이름과 달리 goal 수락까지 블로킹이라, executor 콜백 안에서 부르면 영영 안 풀린다.** `rclpy.spin_until_future_complete` 를 쓰는데 그 spin 이 executor 스레드 안에서는 성립하지 않는다 — **45초를 기다려도 future 가 안 끝났고 에러도 로그도 없었다.** 2026-09-18 에 `_execute_joint_goal_async`(= **트윈이 쓰는 `move_to_named_target_async` · `move_to_joints_async`**)가 실제로 그랬다. 계획·실행을 나눈 R1 이관 때 생긴 구멍이며, `follow_trajectory_async` 처럼 `send_goal_async` + `add_done_callback` 으로 고쳤다(1.2초에 완료). **함께 있던 두 번째 구멍**: `plan_joints_async` 에 `externally_spun` 을 안 넘기면 그쪽이 `_complete_joint_values` 로 흘려 **노드를 직접 spin** 한다 — 같은 증상이다. 세 번째: `TrajectoryStreamer` 가 `_motion_pub` 을 `__init__` 에서 선언하지 않아 **첫 `stream()` 이 `AttributeError` 로 죽었다**(펑션베이 R1 경로는 한 번도 안 돌았다는 뜻이다). 셋 다 `robot_control/moveit/tests/test_async_motion_wiring.py` 가 구조로 막는다.
 
+- **`rdfpctl` 은 디스패처다 — 명령을 더할 때는 `commands.py` 에 한 줄을 넣고, 기능은 하위 명령에 구현한다.** 함정과 규칙(상세: [docs/rdfpctl_사용자_가이드.md](docs/rdfpctl_사용자_가이드.md) 6장 · 8~10장):
+  1. **하위 명령으로 넘길 때는 반드시 `exec` 다** — 중간에 자식 프로세스를 두면 시작할 때 얻은 PID(`$!` · 수집 스크립트의 녹화 PID)가 녹화 프로세스가 아니게 되어, 그 PID 로 보낸 SIGINT 가 `ros2 bag record` 에 닿지 않을 수 있다 — 결국 SIGKILL 로 끝나면 `metadata.yaml` 이 안 남고 그 세션은 적재에서 조용히 빠진다. 시험이 사슬 끝 프로세스의 PID 가 처음과 같은지 본다.
+  2. **`rdfp_env` 가 아니라 `.rdfprc` 를 직접 source 한다** — `rdfp_env`(`~/development/.devrc` 의 함수)는 source 뒤 워크스페이스로 `cd` 하는데, `rdfpctl` 은 사용자의 cwd 를 지킨다(상대 경로 인자가 그 기준이다). source 전에 `set --` 로 위치 인자를 비운다 — 안 비우면 `.ros2rc` 가 넘길 명령의 첫 인자를 ROS 배포판 이름으로 읽는다.
+  3. **`--dry-run` 은 `rdfpctl` 바로 뒤에서만 `rdfpctl` 의 것이다** — 동작 뒤의 `--dry-run` 은 하위 명령(`kill_stack.sh` · `episode-delete` · `rosbag export`)의 옵션으로 넘어가 **실제로 실행된다.**
+  4. **인자 속 변수(`$RDFP_DATA_ROOT` · `$CFG`)는 입력한 셸이 펼친다** — `rdfpctl` 이 하위 명령의 환경은 켜도 인자까지는 못 고친다. 문서 예시의 그 셸에는 `.rdfprc` 가 켜져 있어야 한다.
+  5. **같은 말은 같은 일을 한다** — `rdfpctl export` 는 학습 샘플 export 뿐이고, bag 에서 고른 에피소드를 적재하는 `rosbag.sh export` 는 `rdfpctl bag import` 다. `stack down` 만 환경을 켜지 않는다(깨진 환경에서도 정리가 돼야 한다).
+  6. **대상이 아닌 것** — mock 백엔드 · mock 트윈, launch 가 띄우는 노드, 백엔드 진단 스크립트(`fb_*` · `is_*`), `robot-twin-client` · `rdfp-train`. 백엔드 인자는 `panda_isaac` · `panda_functionbay`, 트윈 id 는 `panda01` · `rdfp01` 만 받는다.
+  7. **사용자가 직접 부르는 새 하위 명령은 하이픈으로 짓는다**(노드 실행 파일은 밑줄 그대로). 이름을 바꿀 때는 옛 이름을 알림을 내는 별칭으로 남긴다 — 시험이 둘 다 있는지 본다.
+  8. **사용자 문서는 명령을 `rdfpctl` 로 적는다.** 문서 앞의 **명령 표기** 안내와 "이 문서의 명령 → 하위 명령" 표에 옛 이름을 한 번 적고, 스크립트 동작을 설명하는 본문 · 주석의 파일 이름과 mock · Gazebo 명령, 패키지 console script 레퍼런스(`src/rdfp/README.md` §9)는 원래 이름 그대로 둔다. 하위 명령 이름을 바꾸면 그 표들도 고친다.
+  9. **`rdfpctl` 은 ROS · 서드파티를 import 하지 않는다**(AST 시험) — 환경을 켜기 전 셸에서 떠야 하기 때문이다. `doctor` 도 `.rdfprc` 를 적용한 bash 자식에서 값만 받아 오고, **DSN 값은 출력하지 않는다**(`--dry-run` 도 명령 표가 만든 환경 변수만 보인다).
+
 - **`teleop_keyboard` runs without `session_control`; `session_teleop` does not.** The session node belongs to the collection layer (`rdfp`), so a control-only stack has no `session_control` services. `teleop_keyboard` therefore builds its client with `wait_timeout_sec=0` and probes with `SessionControlClient.wait_until_ready()` (returns False instead of raising); session/episode/task keys then log `ignored: session_control not available` rather than silently doing nothing, and the help text marks the block DISABLED. `session_teleop` keeps the strict `create()` because session control is its only purpose. Related fix: `SessionControlClient._call_async` now checks `service_is_ready()` like the sync path already did — `call_async` on an absent service returns a future that **never completes**, so the done_callback never fires and the caller waits forever with nothing in the log.
 
 - **Nothing from `/scene/objects` reaches the MoveIt planning scene, and that is deliberate (2026-09-01).** Every object on that topic is a manipulation target; publishers filter environment objects out (Isaac ships only `dynamic: true` entries from `isaac_scene.json`, and mock only holds what `/scene/reset` placed). Manipulation targets must not enter the planning scene — a grasp pose then reads as a start-state collision and joint-space planning is rejected with `INVALID_MOTION_PLAN` (-2). With environment objects gone from the topic there is nothing left to insert, so the `planning_scene_sync` node and the `SceneObject.fixture` field were both deleted. **The accepted cost is that the arm plans through the table during joint-space motion** — that is an observed failure, not a hypothesis (fingers once ended up inside the tabletop and it was misread as a gripper fault), and it was accepted for simplicity. Exposure is narrow: self-collision checking still works (ACM, independent of world objects), and grasping is unaffected because approach/descend/lift are cartesian and `GetCartesianPath` defaults `avoid_collisions` to `False`. If it must come back, register the table alone as one box at launch time rather than reviving the topic→scene node.
@@ -395,11 +423,14 @@ Tk-based control surface. Uses `Mp4ImageReplayer` for image topics and a single 
 
 **문서 파일 이름을 바꾸거나 옮길 때는 `docs/` 만 훑으면 안 된다 — `src/` 와 `scripts/` 에도 박혀 있다.** 코드는 주석·docstring 으로, 설정은 YAML 주석으로 문서를 가리킨다. 2026-09-17 에 펑션베이 문서 일곱 개를 한글 이름으로 바꾸면서 실제로 걸린 곳: `launch_helpers/ee_pose.py`(`grasp_center` 배경), `gripper/robotiq_2f_gripper_node.py` 와 그 테스트(임계값 근거), `scripts/functionbay/fb_*.py` 여섯 개, `config/backends/panda_functionbay.yaml`·`backends/README.md`·`robot_twin_panda01_functionbay.yaml`. 전부 주석이라 동작에는 영향이 없었지만 **링크는 조용히 깨진다.** 바꿀 때는 워크스페이스 전체를 `grep -rl <옛이름>` 으로 찾아 한 번에 치환하고, 코드가 섞이면 `py_compile`·YAML 파싱으로 확인한다. 한글 이름은 공백 대신 `_` 를 쓴다 (예: `docs/backends/functionbay/펑션베이_인수_체크리스트.md`).
 
+- **`docs/rdfpctl_사용자_가이드.md` — 통합 명령 `rdfpctl` 의 유일한 문서.** 명령 레퍼런스(하위 명령 대응표) · 작업 흐름별 사용 예 · 동작 방식(인자 해석 · 환경 준비 · `exec` 사슬 · 종료 코드) · 설계 결정 · 명령 추가 방법 · 문제 해결. 설계안은 이 가이드로 합치고 지웠다.
 - **`docs/INDEX.md` — 모든 markdown 문서의 색인.** 폴더별 한 줄 표와 "하고 싶은 것 → 문서". 2026-09-21 재편 후 폴더는 코드 계층을 따른다 — `docs/control/`(robot_control: MoveIt · 그리퍼 · 카메라 · scene) · `docs/collect/`(rdfp: 세션 · 레코더 · rosbag → DB → 재생) · `docs/learning/`(학습 데이터 결정 · 사양 · 현황) · `docs/twin/` · `docs/teleop/` · `docs/backends/`(isaac · functionbay · gazebo · 실기) · `docs/archive/`(이력 — 갱신하지 않고, **코드 · 설정에서 가리키지 않는다**). 링크 검사는 `./scripts/check_doc_links.sh` (출력 없음 = 전부 유효).
 - **`docs/topic_naming_contract.md` — 토픽 이름 규약.** 논리 채널별 정규 이름(상대 경로), arm 명령을 규약에서 제외한 이유, remap 은 백엔드 경계에서만, 로봇별 네임스페이스 설계(미구현).
 - **`docs/learning/결정_기록.md` — 학습 데이터 결정 41건과 이유.** `docs/learning/학습_샘플_사양.md` 가 채널(R1 · R2 메시지) · 명령 체인 · 샘플 구조 · 배치 규약의 현행 사양, `docs/learning/저장_형식.md` 가 export 파일 형식, `docs/learning/미구현_목록.md` · `열린_결정.md` 가 남은 것이다. 옛 설계 원문(수집 설계 · 좌표 공간 · ACT · R1 · R2 …)은 `docs/archive/learning/` 에 있다.
 - **`docs/collect/학습_데이터_파이프라인_개요.md`** — 생성 → 수집 → 적재 → export → 학습 여섯 단계를 한 화면에. Isaac 전 과정 명령은 `docs/backends/isaac/isaac_bringup_runbook.md` §2.
 - `src/rdfp/README.md` — collection-layer walkthrough: manual collection steps, teleop key map, both recorder nodes, `session_control_node` state machine + QoS, dataset CLI reference (incl. `export`), replay GUI. MoveIt/camera APIs are in `docs/control/`.
+- `src/robot_control/CLAUDE.md` — package-level hints for the control layer: 이 패키지와 `rdfpctl` 이 맞물리는 곳(백엔드 프로파일 · `run_<backend>.sh` · `doctor` 의 설치본 점검 — 이름 대조라 import 없이 깨진다).
+- `src/robot_twin/CLAUDE.md` — package-level hints for the twin: `rdfpctl twin up` 의 경로(`run_robot_twin.sh --twin` → `ros2 run`), 출하 트윈 id 와 `TWIN_IDS` 의 대조, `--config` 를 같이 주면 안 되는 이유.
 - `src/rdfp/CLAUDE.md` — package-level hints (two recorder nodes, rosbag2 metadata.yaml caveat, replay subsystem coupling).
 - `src/robot_control/launch/README.md` — control-layer launches + **full helper inventory** (self-contained).
 - `src/rdfp/launch/README.md` — collection-layer launches (`rdfp_collect` · `replay_panda_mock` · `teleop_mirror`) + YAML↔argument tables.

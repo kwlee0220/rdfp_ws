@@ -6,6 +6,18 @@
 
 ---
 
+> **명령 표기** — 이 문서의 명령은 통합 명령 `rdfpctl`([가이드](../../rdfpctl_사용자_가이드.md))로 적는다. `rdfp_env`(또는 `source .rdfprc`)를 켠 셸에서는 이름만으로, 켜기 전에는 `~/development/ros/rdfp_ws/scripts/rdfpctl` 로 부른다. 하위 명령의 환경(`.rdfprc`)은 `rdfpctl` 이 켜고, 실제로 무엇을 실행하는지는 `rdfpctl --dry-run <명령>` 이 보여 준다. `$RDFP_DATA_ROOT` 같은 인자 속 변수는 부르는 셸이 펼치므로 그 셸에도 `.rdfprc` 가 켜져 있어야 한다. 이 문서의 명령이 넘기는 하위 명령은 다음과 같다.
+>
+> | 이 문서의 명령 | 하위 명령 |
+> |---|---|
+> | `rdfpctl sim isaac` | `scripts/run_isaac_sim.sh` |
+> | `rdfpctl stack up panda_isaac` | `scripts/run_panda_isaac.sh` |
+> | `rdfpctl twin up <id>` | `scripts/run_robot_twin.sh --twin <id>` |
+> | `rdfpctl collect start panda_isaac` | `scripts/run_collect_isaac.sh` |
+> | `rdfpctl import` | `scripts/rosbag.sh import` → `ros2 run rdfp import` |
+> | `rdfpctl export` | `ros2 run rdfp export` |
+> | `rdfpctl stack down` | `scripts/kill_stack.sh` |
+
 ## 1. 어떻게 띄울까
 
 시뮬레이터는 `run_isaac_sim.sh` 하나로 띄운다. **연동 방식은 하나뿐이며**(ros2_control, `topic_based_ros2_control`), 짝이 되는 스택은 `panda_isaac.launch.py` 다.
@@ -19,9 +31,9 @@ Isaac 은 관절 상태를 **`/isaac_joint_states`** 로 내고 `/joint_states` 
 ### 창 / 자동화
 
 ```bash
-./scripts/run_isaac_sim.sh --gui        # 창 + 전 과정 자동  ← 평소 이것
-./scripts/run_isaac_sim.sh --headless   # 창 없이 전 과정 자동 (검사·CI)
-./scripts/run_isaac_sim.sh              # 전체 편집기 — 스테이지는 손으로 구성
+rdfpctl sim isaac --gui                 # 창 + 전 과정 자동  ← 평소 이것
+rdfpctl sim isaac --headless            # 창 없이 전 과정 자동 (검사·CI)
+rdfpctl sim isaac                       # 전체 편집기 — 스테이지는 손으로 구성
 ```
 
 | 모드 | 창 | Script Editor | 쓸 때 |
@@ -65,7 +77,7 @@ Isaac 은 관절 상태를 **`/isaac_joint_states`** 로 내고 `/joint_states` 
 
 ```bash
 cd ~/development/ros/rdfp_ws
-./scripts/run_isaac_sim.sh --gui
+rdfpctl sim isaac --gui
 ```
 
 `[bringup] PLAY` 가 찍히면 준비된 것이다. 기동 로그에 `[isaac] 관절상태=/isaac_joint_states  짝=panda_isaac.launch.py` 가 찍히므로 터미널 2 와 짝이 맞는지 눈으로 확인할 수 있다.
@@ -84,7 +96,7 @@ cd ~/development/ros/rdfp_ws
 ```bash
 cd ~/development/ros/rdfp_ws
 source ./.rdfprc                 # install 오버레이 + ROS_DOMAIN_ID=31 + RDFP_* 를 한 줄로
-./scripts/run_panda_isaac.sh     # = ros2 launch robot_control panda_isaac.launch.py "$@"
+rdfpctl stack up panda_isaac     # = ros2 launch robot_control panda_isaac.launch.py "$@"
 ```
 
 **기본값이 조작 작업에 맞춰져 있어 인자를 붙일 일이 드물다.**
@@ -104,7 +116,7 @@ source ./.rdfprc                 # install 오버레이 + ROS_DOMAIN_ID=31 + RDF
 카메라를 볼 일이 있으면 그때만 켠다.
 
 ```bash
-./scripts/run_panda_isaac.sh enable_image_viewer:=true
+rdfpctl stack up panda_isaac enable_image_viewer:=true
 ```
 
 ⚠️ **원격 셸에서 켜면** `image_viewer_node` 가 `exit code -6` 으로 죽는다. 다만 **나머지 스택은 그대로 산다** — launch 가 함께 내려가지는 않으므로 로그의 그 한 줄만 무시하면 계속 쓸 수 있다. RViz 의 Image 디스플레이나 `ros2 run rqt_image_view rqt_image_view` 를 대신 쓸 수도 있다.
@@ -127,7 +139,7 @@ source ./.rdfprc                 # install 오버레이 + ROS_DOMAIN_ID=31 + RDF
 ```bash
 cd ~/development/ros/rdfp_ws
 source ./.rdfprc
-./scripts/run_robot_twin.sh --twin panda01   # = ros2 run robot_twin robot_twin --config <isaac yaml>
+rdfpctl twin up panda01                      # = ros2 run robot_twin robot_twin --config <isaac yaml>
 ```
 
 `http://localhost:8801/api/v1/robot_twins/panda01` 로 REST 조작이 열린다.
@@ -146,7 +158,7 @@ source ./.rdfprc
 ```bash
 cd ~/development/ros/rdfp_ws
 source ./.rdfprc
-./scripts/run_collect_isaac.sh
+rdfpctl collect start panda_isaac
 ```
 
 `[collect] 준비됐다` 가 찍히면 담을 준비가 된 것이다. 이 스크립트가 `rdfp_collect` launch 와 rosbag 을 **순서대로** 띄우고, 끝낼 때 **rosbag 을 SIGINT 로** 닫는다.
@@ -155,7 +167,8 @@ source ./.rdfprc
 
 | 인자 | 뜻 |
 |---|---|
-| `--data-root DIR` | 기본은 `$RDFP_DATA_ROOT`, 없으면 `~/rdfp_data` |
+| `--data-root DIR` | 기본은 `$RDFP_DATA_ROOT`. **둘 다 없으면 시작하지 않는다** |
+| `--recordings-dir DIR` | 레코더 mp4 자리. 기본은 `image_pipeline.yaml` 의 `image_recorder.output_dir` — 데이터 루트를 따르지 않는다 |
 | `--with-stack` | **터미널 2·3 을 대신 띄운다** — 그러면 터미널이 둘로 준다 |
 | `--viewer` | 카메라 창을 띄운다. **기본은 안 띄운다** |
 | `--shutdown rdfp` | 수집이 끝나면 ROS 쪽만 내린다 (시뮬레이터는 남긴다) |
@@ -192,19 +205,19 @@ cd ~/development/mdtpy/robot-twin-client
 ```bash
 # 터미널 1 — 시뮬레이터 (2분쯤 걸린다)
 #   [bringup] PLAY 뒤에 /clock 이 실제로 도는지까지 확인하고 넘어간다
-./scripts/run_isaac_sim.sh --headless
+rdfpctl sim isaac --headless
 
 # 터미널 2 — 로봇 스택 + 트윈 + 수집 계층 + rosbag 을 한 번에
 #   (따로 띄우려면 run_panda_isaac.sh → run_robot_twin.sh --twin panda01 → 아래를 --with-stack 없이)
-source ./.rdfprc && ./scripts/run_collect_isaac.sh --with-stack --shutdown rdfp
+source ./.rdfprc && rdfpctl collect start panda_isaac --with-stack --shutdown rdfp
 
 # 터미널 3 — 작업 수행 (끝나면 터미널 2 가 스스로 정리한다)
 cd ~/development/mdtpy/robot-twin-client && .venv/bin/robot-twin-collect --repeat 20
 
 # 적재 → 학습 샘플
 cd ~/development/ros/rdfp_ws && source ./.rdfprc
-ros2 run rdfp import --config "$RDFP_DATA_ROOT/dataset.yaml"
-ros2 run rdfp export --config "$RDFP_DATA_ROOT/dataset.yaml" --out "$RDFP_DATA_ROOT/datasets/v2"
+rdfpctl import --config "$RDFP_DATA_ROOT/dataset.yaml"
+rdfpctl export --config "$RDFP_DATA_ROOT/dataset.yaml" --out "$RDFP_DATA_ROOT/datasets/v2"
 ```
 
 **적재한 bag 은 `rosbag_dir` 밖으로 뺀다.** 안 빼면 다음 회차와 함께 적재되어 **새
@@ -258,7 +271,7 @@ for _s in ("load_robot", "setup_scene", "setup_graph", "place_robot",
 
 그다음 툴바에서 **Stop → Play**.
 
-같은 텍스트를 `./scripts/run_isaac_sim.sh` 가 터미널에도 출력하므로 외울 필요는 없다.
+같은 텍스트를 `rdfpctl sim isaac` 가 터미널에도 출력하므로 외울 필요는 없다.
 
 ### 각 스크립트가 하는 일
 
@@ -349,9 +362,9 @@ ros2 run tf2_ros tf2_echo panda_link0 block_a
 ## 5. 정리
 
 ```bash
-./scripts/kill_stack.sh --dry-run   # 무엇을 죽일지 먼저 본다
-./scripts/kill_stack.sh             # Isaac + 스택 + 고아 노드 + ros2 데몬
-./scripts/kill_stack.sh --ros       # 시뮬레이터는 두고 스택만
+rdfpctl stack down --dry-run        # 무엇을 죽일지 먼저 본다
+rdfpctl stack down                  # Isaac + 스택 + 고아 노드 + ros2 데몬
+rdfpctl stack down --ros            # 시뮬레이터는 두고 스택만
 ```
 
 ---
@@ -383,7 +396,7 @@ Warning: TF_OLD_DATA ignoring data from the past for frame panda_link1 at time 7
 
 경고로만 끝나지 않는다 — `/scene/objects` 가 **직전 실행에서 물체를 놓았던 자리**를 계속 말하고, 그것을 믿은 파지가 빗나간다(실측 10 cm). `tf2_echo` 로 TF 를 직접 보면 갈린다.
 
-**조치:** `./scripts/kill_stack.sh --ros` 후 스택만 다시 띄운다.
+**조치:** `rdfpctl stack down --ros` 후 스택만 다시 띄운다.
 
 ### 같은 경고인데 **Isaac 이 두 개**인 경우 — 시각이 작다
 
@@ -404,7 +417,7 @@ ros2 topic info /tf    | grep Publisher
 ⚠️ **`--shutdown rdfp` 를 쓰면 이 상황에 들어가기 쉽다.**
 그 값은 시뮬레이터를 **일부러 남기므로**, 수집이 끝난 뒤 습관적으로 `run_isaac_sim.sh` 를 다시 치면 **둘이 된다.** `run_isaac_sim.sh` 는 기존 인스턴스를 확인하지 않는다.
 
-**조치:** `./scripts/kill_stack.sh` (인자 없이 — Isaac 까지) 후 처음부터 다시 띄운다. 정리 후 하나만 띄우면 `/clock` 발행자가 1 로 돌아오고 경고가 **0 건**이 된다.
+**조치:** `rdfpctl stack down` (인자 없이 — Isaac 까지) 후 처음부터 다시 띄운다. 정리 후 하나만 띄우면 `/clock` 발행자가 1 로 돌아오고 경고가 **0 건**이 된다.
 
 ### 시뮬레이터 재시작 — **Stop/Play 와 프로세스 재시작을 구분한다** (plugin)
 
@@ -422,7 +435,7 @@ ros2 topic hz /clock          # 멎었으면 시뮬레이터 쪽
 ros2 topic echo /ee_pose --once | head -4   # stamp 가 안 늘면 스택이 죽은 것이다
 ```
 
-조치는 `./scripts/kill_stack.sh --ros` 후 스택만 재기동. **복구되는 것을 실측으로 확인했다** — 게이트 통과, `TF_OLD_DATA` 0 건, 세 채널 stamp 일관.
+조치는 `rdfpctl stack down --ros` 후 스택만 재기동. **복구되는 것을 실측으로 확인했다** — 게이트 통과, `TF_OLD_DATA` 0 건, 세 채널 stamp 일관.
 
 
 ### `ros2 launch` 를 죽여도 **자식 노드는 산다**
@@ -434,7 +447,7 @@ ros2 node list | sort | uniq -c    # 2 이상인 것이 있으면 고아다
 ```
 
 **수집에서는 증상이 다르게 나온다 — 카메라가 느려진다** (2026-09-20 실측).
-고아가 남은 채로 다음 회차를 띄우니 `/isaac/camera/image_raw` 가 **3.05 → 1.11 Hz** 로 떨어졌다. 오류도 경고도 없고 영상이 성기게 담길 뿐이라, **데이터를 다 모은 뒤에야 샘플 수로 드러난다.** `run_collect_isaac.sh` 는 자기가 띄운 자식만 **부모-자식 관계로** 거두므로 (이름으로 고르면 남의 스택이나 자기 자신을 잡는다) 그 경로에서는 안 남지만, 손으로 띄웠다면 `./scripts/kill_stack.sh` 로 정리하고 시작한다.
+고아가 남은 채로 다음 회차를 띄우니 `/isaac/camera/image_raw` 가 **3.05 → 1.11 Hz** 로 떨어졌다. 오류도 경고도 없고 영상이 성기게 담길 뿐이라, **데이터를 다 모은 뒤에야 샘플 수로 드러난다.** `run_collect_isaac.sh` 는 자기가 띄운 자식만 **부모-자식 관계로** 거두므로 (이름으로 고르면 남의 스택이나 자기 자신을 잡는다) 그 경로에서는 안 남지만, 손으로 띄웠다면 `rdfpctl stack down` 로 정리하고 시작한다.
 
 ### 적재한 bag 을 그대로 두면 **다음 회차의 관절 데이터가 0 건이 된다**
 

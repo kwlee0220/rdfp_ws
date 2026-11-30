@@ -4,7 +4,7 @@
 >
 > **상태 표기** — 절마다 `현행`(코드와 일치) / `설계안`(코드 미반영) 을 표시한다.
 >
-> **기준일 2026-10-18.** 이 문서는 그날 기준의 프레임워크 구조와 설계 이유를 설명한다. 데이터 생성부터 학습까지의 실행 순서와 명령은 [collect/학습_데이터_파이프라인_개요.md](collect/학습_데이터_파이프라인_개요.md) 를 참고한다.
+> 이 문서는 프레임워크 구조와 설계 이유를 설명한다. 데이터 생성부터 학습까지의 실행 순서와 명령은 [collect/학습_데이터_파이프라인_개요.md](collect/학습_데이터_파이프라인_개요.md) 를 참고한다.
 
 ---
 
@@ -149,7 +149,7 @@ flowchart LR
 
 아래는 이 값이 앞으로 보장해야 할 조건(설계안)과, 지금 그 조건을 얼마나 지키는지다.
 
-#### `/ee_pose` 의 TCP 계약 `설계안` (2026-09-14)
+#### `/ee_pose` 의 TCP 계약 `설계안`
 
 **소비자는 `/ee_pose` 를 어떻게 계산하는지 알 필요가 없다.** 순기구학, URDF, TCP 변환 상수는 로봇 환경(백엔드 스택) 내부의 사정이다. 계약은 그 값이 **무엇을 뜻하고 어떤 성질을 보장하는가**만 정한다. 스택마다 TCP 의 이름은 달라도 되며, 기준 TCP 프레임은 백엔드 프로파일의 `frames.ee` 에서 지정한다(launch 의 `ee_pose` 노드와 트윈의 `move_linear` 기본 프레임이 같은 값을 읽는다).
 
@@ -190,13 +190,13 @@ flowchart LR
 | observation (팔) | `/joint_states` | 각 시각에 **관측한 관절 위치** (이동 중 포함 — export 가 카메라 프레임 시각에 맞춰 보간한다) |
 | observation (그리퍼) | `/gripper_states` | 개구 폭(m) `width`, 정체 상태 `stalled`(힘을 내는데 움직이지 않음), 현재 명령의 달성 여부 `at_goal` — `at_goal` 의 판정식은 `open` · `close` · `grasp` 마다 다르다 |
 
-**MoveIt 생성 데이터의 팔 action 은 계획 수준(관절-계획)이다 — 구현됐다 (R1 · R2 2026-09-18, export 2026-09-19).** MoveGroup 클라이언트가 실행 궤적(`/motion/trajectory`)과 연산 이벤트(`/motion/event`)를 내고, export 가 이 둘로 시각마다의 계획 관절값을 정해 ACT 형식 샘플을 만든다(`export --label joint_plan`, 기본). 첫 팔 동작 전에는 에피소드 시작 시점의 관절 관측값을 사용한다. 동작 사이에는 직전 동작이 끝난 시점의 계획 관절값을 유지한다. 동작이 중단됐다면 중단 시점의 계획값을 쓴다. 결과가 `failed` 이거나 궤적점이 없는 연산은 레이블 계산에서 제외한다.
+**MoveIt 생성 데이터의 팔 action 은 계획 수준(관절-계획)이다.** MoveGroup 클라이언트가 실행 궤적(`/motion/trajectory`)과 연산 이벤트(`/motion/event`)를 내고, export 가 이 둘로 시각마다의 계획 관절값을 정해 ACT 형식 샘플을 만든다(`export --label joint_plan`, 기본). 첫 팔 동작 전에는 에피소드 시작 시점의 관절 관측값을 사용한다. 동작 사이에는 직전 동작이 끝난 시점의 계획 관절값을 유지한다. 동작이 중단됐다면 중단 시점의 계획값을 쓴다. 결과가 `failed` 이거나 궤적점이 없는 연산은 레이블 계산에서 제외한다.
 
-설계 당시에는 영상 10 Hz, 관절 관측 50 Hz 를 기준으로 삼았고, 1차 Isaac 수집에서는 관절 관측을 100 Hz 로 기록한다(결정 22). export 는 실제 카메라 프레임 시각을 샘플 기준으로 삼고, 행동 스텝 간격은 기본 100 ms 로 둔다(`--step-sec 0.1`). 샘플 구조: [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) §4. `/target_joint_cmds` 는 계속 녹화하는 비교 기준이다(`--label joint_command`). 데이터 출처는 당분간 트윈만 다룬다(teleop 제외, 결정 3). 결정 사항 전체: [learning/결정_기록.md](learning/결정_기록.md).
+1차 Isaac 수집은 관절 관측을 100 Hz 로 기록한다(결정 22). export 는 실제 카메라 프레임 시각을 샘플 기준으로 삼고, 행동 스텝 간격은 기본 100 ms 로 둔다(`--step-sec 0.1`). 샘플 구조: [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) §4. `/target_joint_cmds` 는 계속 녹화하는 비교 기준이다(`--label joint_command`). 데이터 출처는 당분간 트윈만 다룬다(teleop 제외, 결정 3). 결정 사항 전체: [learning/결정_기록.md](learning/결정_기록.md).
 
-**팔은 숫자, 그리퍼는 심볼이다 — 비대칭이 의도적이다 (2026-09-01 결정).** `/gripper_cmds` 에는 열기 · 닫기 · 파지(`open` · `close` · `grasp`) 명령을 기록하고, `/gripper_states` 에는 실제 개구 폭을 미터 단위로 기록한다.
+**팔은 숫자, 그리퍼는 심볼이다 — 비대칭이 의도적이다.** `/gripper_cmds` 에는 열기 · 닫기 · 파지(`open` · `close` · `grasp`) 명령을 기록하고, `/gripper_states` 에는 실제 개구 폭을 미터 단위로 기록한다.
 
-초기 설계에서는 그리퍼에 보낸 `position` 과 `max_effort` 를 기록했다. 심볼을 쓰면 그 의미가 노드 상수에 남아 데이터셋만으로는 해석할 수 없다는 이유였다. 그런데 `position` 의 의미는 그리퍼마다 달랐다. 예를 들어 Robotiq 2F-85 의 `position` 은 관절 각도이므로 손가락 사이의 거리(m)로 해석할 수 없다. `open` · `close` · `grasp` 를 기록하면 그리퍼를 바꿔도 어떤 동작을 요청했는지 알 수 있다.
+그리퍼 명령에 `position` 같은 숫자를 기록하지 않는 이유는 그 의미가 그리퍼마다 다르기 때문이다. 예를 들어 Robotiq 2F-85 의 `position` 은 관절 각도이므로 손가락 사이의 거리(m)로 해석할 수 없다. `open` · `close` · `grasp` 를 기록하면 그리퍼를 바꿔도 어떤 동작을 요청했는지 알 수 있다. 심볼의 의미(목표 폭)가 노드 상수에 남아 데이터셋만으로는 해석할 수 없다는 점은 아래처럼 관측이 보완한다.
 
 **자기 완결성은 관측 쪽이 맡는다.** `/gripper_states` 가 개구 폭(m)을 주기 발행하므로 "그때 실제로 얼마나 벌어져 있었나"는 데이터 안에 있다. 명령은 "무엇을 원했는가", 관측은 "무엇이었는가" — 팔에서 `/target_joint_cmds` 와 `/joint_states` 가 나뉘는 것과 같은 구조이며, 그리퍼는 그 명령 쪽 표현이 심볼일 뿐이다.
 
@@ -204,7 +204,7 @@ flowchart LR
 
 `/target_joint_cmds` 와 `/joint_states` 는 둘 다 `sensor_msgs/JointState` 라 DB 에서는 같은 테이블에 들어가고 `topic_id` 로만 구분된다. 이 구분이 사라지면 학습 데이터로서의 가치가 크게 떨어지므로, 녹화 목록에서 두 토픽을 함께 유지한다 ([config/recording_topics.list](../config/recording_topics.list)).
 
-> **재검토 → 방향 결정 (2026-09-13 → 2026-09-17)** — mock(JTC)에서 MoveIt 으로 움직인 구간은 `/target_joint_cmds` 가 비고, 펑션베이는 우리 중력 보상을 쓰는 씬에서 teleop 과 트윈의 명령이 보상 오프셋만큼 다르다(보상은 스트리밍 경로에만 적용된다 — 현재 `r2` 씬은 벤더 솔버가 보상해 우리 보상을 껐다, 3.2). 대안·평가·권고: [learning/결정_기록.md](learning/결정_기록.md) (원문은 archive/learning/학습_데이터_수집_설계.md). MoveIt 으로만 데이터를 생성하는 경우의 설계는 [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) §2 (명령 체인 L0~L4).
+> **관절-명령 레이블의 한계** — mock(JTC)에서 MoveIt 으로 움직인 구간은 `/target_joint_cmds` 가 비고, 펑션베이는 우리 중력 보상을 쓰는 씬에서 teleop 과 트윈의 명령이 보상 오프셋만큼 다르다(보상은 스트리밍 경로에만 적용된다 — 현재 `r2` 씬은 벤더 솔버가 보상해 우리 보상을 껐다, 3.2). 대안·평가·권고: [learning/결정_기록.md](learning/결정_기록.md). MoveIt 으로만 데이터를 생성하는 경우의 설계는 [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) §2 (명령 체인 L0~L4).
 
 ### 2.3 백엔드 인터페이스와 데이터 수집 인터페이스 `현행 + 설계안`
 
@@ -219,12 +219,11 @@ flowchart LR
 
 #### 데이터 수집 인터페이스 — servo 입력 이름의 예외
 
-데이터 수집 인터페이스의 채널은 2026-09-01 에 정규 이름(1단계)으로 정리됐다. 구현체 이름이 남은 것은 servo 입력 둘뿐이다.
+데이터 수집 인터페이스의 채널은 정규 이름(1단계)을 쓴다. 구현체 이름이 남은 것은 servo 입력 둘뿐이다.
 
 | 이름 | 드러난 구현 | 상태 |
 |---|---|---|
 | `/servo_node/delta_twist_cmds` · `/servo_node/delta_joint_cmds` | MoveIt Servo 노드 | **규약의 예외로 둔다** ([topic_naming_contract.md](topic_naming_contract.md) §2.4) |
-| ~~`/gripper_control/gripper_cmds`~~ | 그리퍼 노드 | **해소됨 (2026-09-02)** — `/gripper_cmds` 로 노드 이름을 뗐다 |
 
 servo 입력을 두는 이유는 규약이 정리해 두었다 — moveit_servo 의 기본 이름이라 외부 자료와 맞고, 노드 상대(`~/`)라 네임스페이스를 저절로 따라간다. 무엇보다 **현재 모든 백엔드에서 속도 명령을 받는 노드가 MoveIt Servo 이므로** `/servo_node/delta_twist_cmds` 라는 이름이 실제 수신자와 맞는다.
 
@@ -251,7 +250,7 @@ servo 입력을 두는 이유는 규약이 정리해 두었다 — moveit_servo 
 
 실기는 [backends/franka_panda_bringup_prep.md](backends/franka_panda_bringup_prep.md) 에서 준비 중이다.
 
-**펑션베이의 처짐 보상은 씬에 따라 주체가 다르다.** 이 시뮬레이터의 관절 제어는 중력을 잡지 않아 팔이 처지는데, 현재 씬 `r2`(`MMR-Build_260929`)는 **벤더 솔버가 보상**하므로 우리 보상을 껐다(2026-09-30 실측 — 함께 적용하면 이중 보정으로 부호가 뒤집힌다). `t1` 씬에는 벤더 보상이 없어, 프로파일이 그 씬을 고르면(`sim_scene: t1`) 그 씬의 `gravity_compensation` 으로 스트리밍하는 명령점에 우리 보정값(`−τ_g/Kp`)을 적용한다. 상세는 [backends/functionbay/펑션베이_중력_보상.md](backends/functionbay/펑션베이_중력_보상.md).
+**펑션베이의 처짐 보상은 씬에 따라 주체가 다르다.** 이 시뮬레이터의 관절 제어는 중력을 잡지 않아 팔이 처지는데, 현재 씬 `r2`(`MMR-Build_260929`)는 **벤더 솔버가 보상**하므로 우리 보상을 껐다(함께 적용하면 이중 보정으로 부호가 뒤집힌다). `t1` 씬에는 벤더 보상이 없어, 프로파일이 그 씬을 고르면(`sim_scene: t1`) 그 씬의 `gravity_compensation` 으로 스트리밍하는 명령점에 우리 보정값(`−τ_g/Kp`)을 적용한다. 상세는 [backends/functionbay/펑션베이_중력_보상.md](backends/functionbay/펑션베이_중력_보상.md).
 
 ros2_control 을 쓰는 스택은 컨트롤러 기동이 의도적으로 **순차적**이다 (`RegisterEventHandler(OnProcessExit)` 체인).
 
@@ -272,7 +271,7 @@ flowchart LR
 | 계획 궤적 전달 방식 | MoveIt(`move_group`)이 `FollowJointTrajectory` 액션으로 컨트롤러에 궤적을 전달한다 | 클라이언트가 MoveIt 으로 계획한 궤적의 관절 위치를 명령 토픽에 순서대로 발행한다 — `move_group` 의 실행 기능은 쓸 수 없다(`FollowJointTrajectory` 서버가 없다) |
 | 폐루프 | 예 | **아니오** — 정상 반환이 도달을 보장하지 않는다 |
 
-`create_move_group_client(node, backend=...)` 가 프로파일에서 구현을 골라 이 차이를 흡수하므로 상위 코드는 분기하지 않는다. 런타임 자동 판별은 없다 — 펑션베이를 JTC 로 오판해 "계획은 되고 실행만 안 되는" 일이 있었다. 자세한 것은 [control/move_group_client_user_guide.md](control/move_group_client_user_guide.md).
+`create_move_group_client(node, backend=...)` 가 프로파일에서 구현을 골라 이 차이를 흡수하므로 상위 코드는 분기하지 않는다. 런타임 자동 판별은 하지 않는다 — 토픽 유무로 판별하면 펑션베이를 JTC 로 오판해 "계획은 되고 실행만 안 되는" 상태가 된다. 자세한 것은 [control/move_group_client_user_guide.md](control/move_group_client_user_guide.md).
 
 ### 3.3 다른 환경으로 교체할 때 `현행`
 
@@ -330,7 +329,7 @@ flowchart LR
 
 - 리더는 별도 저장소(`omy_leader_bridge`)이며 **ROS 2 Jazzy + zenoh** 라 런타임을 공유하지 않는다. UDP 릴레이로 넘어온다.
 - 클러치를 연결하면 그 순간의 리더 팔 자세와 팔로워 팔 자세가 각각 기준(앵커)이 된다. 이후 리더 팔의 자세 변화량을 팔로워의 기준 자세에 반영해 목표 자세를 계산한다 — 클러치를 풀고 리더 팔만 옮긴 뒤 다시 연결하면 팔로워는 제자리에서 이어 움직인다. 페달을 누르는 동안만 리더 암의 움직임을 전달하려면 페달 노드를 `hold` 모드로 실행한다. `pedal_timeout` 은 페달 신호(하트비트)가 끊겼을 때 추종을 해제하기까지의 시간(초)이며, `teleop_mirror` 런치에서 페달을 켜고 `hold` 모드를 고르면 0.3 초가 기본으로 들어간다. `toggle` 모드는 하트비트를 보내지 않으므로 런치가 타임아웃을 0(감시 안 함)으로 되돌린다 — 이 모드는 데드맨이 아니다.
-- **그리퍼 경로가 아직 없다** — 리더가 넘기는 것은 EE pose 하나뿐이라 그리퍼는 키보드로 조작한다. 리더 트리거를 쓰던 설계는 `GripperCommand` 개편(2026-09-01)으로 전제가 무효가 되어 보관했다 — [archive/leader_gripper_mapping_design.md](archive/leader_gripper_mapping_design.md).
+- **그리퍼 경로가 아직 없다** — 리더가 넘기는 것은 EE pose 하나뿐이라 그리퍼는 키보드로 조작한다. 리더 트리거를 그리퍼 위치로 옮기는 설계는 심볼 명령(`GripperCommand`)과 맞지 않아 보관 중이다 — [archive/leader_gripper_mapping_design.md](archive/leader_gripper_mapping_design.md).
 
 ### 4.4 LLM · 스크립트 기반 제어 (robot twin) `현행`
 
@@ -361,7 +360,7 @@ flowchart LR
 | 연산 (수집 경계) | `start_session` / `stop_session` / `start_episode` / `stop_episode` — 수집 계층이 entry point 로 제공 (7.1) |
 | 안전 | 자원 배타 락, E-stop, 연산 시간 제한 — 연산이 제한 시간을 넘으면 감시기가 그 연산을 시간 초과(`FAILED` · `TIMEOUT`)로 실패 처리한다. MoveGroup 을 쓰는 연산이면 실패 처리에 앞서 팔 컨트롤러에 정지를 요청한다(요청이라 정지를 보장하지는 않는다. 정지 요청을 전달하지 못하면 연산 오류에 팔이 계속 움직일 수 있음을 표시하고, 서버 로그에 비상 정지 안내를 남긴다) |
 
-주변 물체 정보는 `/scene/objects` 계약(조작 대상만)으로 들어온다. 설정에는 `move_to_pose` · `move_gripper` 가 자리만 있고 호출하면 실패한다(미구현).
+주변 물체 정보는 `/scene/objects` 계약(조작 대상만)으로 들어온다. pose 이동은 직선 이동(`move_linear`)만 두고 자유 경로 계획 연산은 두지 않는다 — planning scene 에 환경 물체를 넣지 않으므로 피할 장애물이 없다([twin/로봇_트윈_설계서.md](twin/로봇_트윈_설계서.md) 6.14).
 
 상세는 [twin/로봇_트윈_사용자_가이드.md](twin/로봇_트윈_사용자_가이드.md), 설계는 [twin/로봇_트윈_설계서.md](twin/로봇_트윈_설계서.md).
 
@@ -375,7 +374,7 @@ flowchart LR
 | 자동화 | 불가 | 불가 | **가능** |
 | 주 용도 | 검증·디버깅 | 사람 시연 | **학습 데이터 수집 — 현재 유일한 출처** |
 
-**데이터 출처는 당분간 트윈 연산만 다룬다** (2026-09-17, [learning/결정_기록.md](learning/결정_기록.md) 결정 3). 이유는 **기록할 수 있는 것**에 있다.
+**데이터 출처는 당분간 트윈 연산만 다룬다** ([learning/결정_기록.md](learning/결정_기록.md) 결정 3). 이유는 **기록할 수 있는 것**에 있다.
 
 - **action 을 만들고 추적할 수 있다** — MoveIt 으로 팔을 움직일 때는 실행에 사용한 관절 궤적을 `/motion/trajectory` 에, 연산의 종료 결과를 `/motion/event` 에 기록한다(그리퍼 명령이나 세션 시작 · 종료 같은 다른 트윈 연산은 여기에 남지 않는다). export 는 같은 에피소드에서 `operation_id` 가 일치하는 두 기록을 연결해 팔의 행동 레이블(관절-계획, 2.2)을 만든다. 실행 궤적에 대응하는 종료 이벤트가 없으면, export 는 팔이 계획된 궤적을 끝까지 실행했다고 가정해 레이블을 만들고 그 건수를 `episodes.jsonl` 의 `assumed_full_duration` 에 기록한다(5.7 의 주의 참조). `.npz` 에는 `operation_id` 가 저장되지 않으므로, 특정 행동값의 생성 근거는 같은 에피소드의 DB 기록과 **그 행동 스텝의 시각**(5.6)을 대조해 확인한다 — 관측 직후 연산이 바뀌는 구간에서는 관측 시각 `t` 만으로 대조하면 다른 연산을 찾게 된다.
 - **작업 스크립트를 실행하는 쪽에 ROS 가 필요 없다** — `robot-twin-collect` 는 REST API 로 로봇 동작과 세션 · 에피소드의 시작 · 종료를 함께 요청한다.
@@ -422,7 +421,7 @@ flowchart LR
 
 ### 5.2 온라인 — 무엇을 녹화하는가 `현행`
 
-**모든 백엔드가 같은 11개 토픽을 녹화 대상으로 지정한다**(2026-10-18 통합). 이 목록에는 2.3 의 두 Servo 입력(`/servo_node/delta_twist_cmds` · `/servo_node/delta_joint_cmds`)도 포함된다. 수집 중 메시지가 발행되지 않은 토픽은 bag 에 기록할 데이터가 없다 — 예컨대 teleop 을 쓰지 않으면 Servo 입력에는 발행자가 없다. 백엔드마다 이름이 다른 카메라 토픽과 벤더 원시 토픽(`/output/*`)은 제외한다. 목록 파일은 [config/recording_topics.list](../config/recording_topics.list) 하나이며, 녹화 스크립트(`record_rosbag.sh`)는 이 파일을 직접 읽고, 적재기는 설정(`dataset_config.yaml`)의 `topics_file` 로 같은 목록을 읽는다.
+**모든 백엔드가 같은 11개 토픽을 녹화 대상으로 지정한다.** 이 목록에는 2.3 의 두 Servo 입력(`/servo_node/delta_twist_cmds` · `/servo_node/delta_joint_cmds`)도 포함된다. 수집 중 메시지가 발행되지 않은 토픽은 bag 에 기록할 데이터가 없다 — 예컨대 teleop 을 쓰지 않으면 Servo 입력에는 발행자가 없다. 백엔드마다 이름이 다른 카메라 토픽과 벤더 원시 토픽(`/output/*`)은 제외한다. 목록 파일은 [config/recording_topics.list](../config/recording_topics.list) 하나이며, 녹화 스크립트(`record_rosbag.sh`)는 이 파일을 직접 읽고, 적재기는 설정(`dataset_config.yaml`)의 `topics_file` 로 같은 목록을 읽는다.
 
 수집은 래퍼(`scripts/run_collect_isaac.sh` · `run_collect_functionbay.sh`)가 rosbag 녹화와 수집 계층을 함께 띄우고, 레코더 출력 · bag 루트 · 적재 설정(`<데이터 루트>/dataset.yaml`)을 한 데이터 루트 아래에 맞춰 둔다.
 
@@ -460,7 +459,7 @@ flowchart LR
 
 정본은 `src/rdfp/rdfp/dataset/sql/schema.sql` 이다(옛 메시지용 `target_joint_states` 도 남아 있다).
 
-> **관절 이름은 2026-09-18 부터 저장한다** (`joint_names TEXT[]`). 그 전 데이터와, 발행자가 `JointState.name` 을 안 채운 행은 비어 있다 — export 는 이름 없는 행을 **거부한다**(순서로 때우면 관절이 뒤바뀌어도 값 범위가 비슷해 드러나지 않는다).
+> **관절 이름을 저장한다** (`joint_names TEXT[]`). 발행자가 `JointState.name` 을 안 채운 행은 비어 있다 — export 는 이름 없는 행을 **거부한다**(순서로 때우면 관절이 뒤바뀌어도 값 범위가 비슷해 드러나지 않는다).
 
 ### 5.5 재생 — 아키텍처 그림의 "재생용 로봇 환경" `현행`
 
@@ -473,7 +472,7 @@ flowchart LR
 
 각 재생기 인스턴스에서 `start()` 는 **한 번만** 호출할 수 있다(두 번째 호출은 `RuntimeError` — 다시 재생하려면 새로 만든다). `replay_gui` 는 재생할 데이터 중 가장 이른 타임스탬프를 공통 기준으로 삼고, 모든 재생기에 같은 재생 시작 시각을 전달해 함께 출발시킨다. 재생용 스택 `replay_panda_mock` 은 arm 어댑터를 `replay_arm_path` (`ee_twist` 기본 / `target_joint_cmds` / `none`) 로 하나만 고른다 ([collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md)).
 
-### 5.6 export — 학습 샘플 트리 `현행` (2026-09-19)
+### 5.6 export — 학습 샘플 트리 `현행`
 
 `ros2 run rdfp export` 는 DB 에 저장된 에피소드(5.4 의 테이블)를 읽어 학습 샘플 파일을 만든다. 이 명령은 DB 의 데이터와 스키마를 변경하지 않는다. 산출물은 `metadata.json` + `episodes.jsonl` + 에피소드별 `.npz`(`frame_index` · `t` · `qpos` · `action_arm` · `action_gripper` · `is_pad`)이고, 영상은 복사하지 않고 `recordings_dir` 기준 **상대 경로**로 mp4 를 가리킨다. 형식 정본은 [learning/저장_형식.md](learning/저장_형식.md). 이름이 같은 `./scripts/rosbag.sh export` 는 다른 명령이다 — bag 에서 선택한 에피소드를 DB 에 적재할 때 사용한다(5.3).
 
@@ -582,15 +581,13 @@ flowchart BT
 
 #### 왜 워크스페이스가 아니라 패키지인가
 
-**패키지를 먼저 나눈다.** ROS 2 에서는 패키지 단위로 코드를 재사용하고 릴리스하며 의존 관계를 선언한다. 워크스페이스만 나누면 코드의 의존 관계는 그대로이고, 두 환경을 각각 빌드하고 불러와야(source) 한다. 이때 한쪽 환경에 설치한 패키지가 다른 쪽의 패키지를 가릴 수 있다(`install/` shadowing). 패키지 간 의존 관계를 먼저 정리해 두면 이후 워크스페이스나 저장소를 분리하기도 쉽다. 처음에는 워크스페이스 분리가 제안됐으나 이 이유로 패키지 분리를 먼저 했다.
+**패키지를 먼저 나눈다.** ROS 2 에서는 패키지 단위로 코드를 재사용하고 릴리스하며 의존 관계를 선언한다. 워크스페이스만 나누면 코드의 의존 관계는 그대로이고, 두 환경을 각각 빌드하고 불러와야(source) 한다. 이때 한쪽 환경에 설치한 패키지가 다른 쪽의 패키지를 가릴 수 있다(`install/` shadowing). 패키지 간 의존 관계를 먼저 정리해 두면 이후 워크스페이스나 저장소를 분리하기도 쉽다.
 
 #### 경계를 지키는 방법
 
 - **`test_layer_boundary.py`** (`robot_control` · `robot_twin`) — 각 패키지의 파이썬 소스를 AST 로 파싱해 검사한다. 수집 계층인 `rdfp` 를 직접 불러오거나 `rdfp_msgs` 에서 `SessionCommand` 를 가져오는 코드가 있으면 테스트가 실패한다(실행 중 모듈 로딩을 막는 장치가 아니라 빌드 시험이다). `package.xml` 에는 빌드와 실행에 필요한 패키지를 선언할 뿐이라, 제어 계층의 파이썬 코드가 수집 계층을 직접 불러오는지는 이 테스트가 검사한다. 7.4 의 "경계는 문서가 아니라 테스트로 지킨다"를 계층 분리에서 실행한 것이다.
 - **아래 계층이 위의 기능을 써야 하면 entry point** 로 받는다(위 그림의 점선). import 를 더하지 않는다.
-- **launch helper 는 설치 모듈**(`robot_control.launch_helpers`)이라 두 패키지의 launch 가 정규 import 로 쓴다. `sys.path` 로 옆 파일을 끌어오던 방식은 패키지 경계를 넘지 못한다.
-
-패키지를 나눌 때 조사한 의존 관계와 분리 과정에서 발견한 문제는 [archive/제어_계층_분리_기록.md](archive/제어_계층_분리_기록.md) §2 에 정리했다.
+- **launch helper 는 설치 모듈**(`robot_control.launch_helpers`)이라 두 패키지의 launch 가 정규 import 로 쓴다. `sys.path` 로 옆 파일을 끌어오는 방식은 패키지 경계를 넘지 못하므로 쓰지 않는다.
 
 #### 남은 것
 
@@ -627,7 +624,7 @@ ROS 를 import 하는 파일 수 같은 측정 수치는 금방 낡으므로 본
 
 ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 아니라 패키지 의존과 어댑터를 두는지**가 정한다 — B · C 를 '코어 + 어댑터'로 적은 이유다. C 만의 필연적 비용은 저장소가 둘이 되는 것이다.
 
-**현재 배포 구상 (2026-09-19 부터)** — 저장/관리기는 A 그대로 수집 머신에 있다. 학습기는 그것을 배포받지 않고 **파일 두 가지** — export 로 만든 샘플 트리와 레코더가 저장한 MP4 파일(`recordings_dir`) — 를 읽는다. 학습 머신으로 옮길 때는 둘 다 가져가야 한다. 경계가 코드가 아니라 **파일**이라 두 입력만 있으면 `rdfp-train` 에는 ROS 도 DB 도 필요 없다([learning/저장_형식.md §3.3](learning/저장_형식.md#33-ros-환경-분리-및-python-310-제약)). 샘플을 다시 생성할 때는 데이터셋 설정 파일(`--config`, 생략하면 기본 경로)과 DB 접속 환경이 필요하며 — 설정을 못 찾으면 DB 에 접속하기 전에 종료한다 — ROS 환경을 불러오지 않은 셸에서도 export 를 실행할 수 있다.
+**현재 배포 구상** — 저장/관리기는 A 그대로 수집 머신에 있다. 학습기는 그것을 배포받지 않고 **파일 두 가지** — export 로 만든 샘플 트리와 레코더가 저장한 MP4 파일(`recordings_dir`) — 를 읽는다. 학습 머신으로 옮길 때는 둘 다 가져가야 한다. 경계가 코드가 아니라 **파일**이라 두 입력만 있으면 `rdfp-train` 에는 ROS 도 DB 도 필요 없다([learning/저장_형식.md §3.3](learning/저장_형식.md#33-ros-환경-분리-및-python-310-제약)). 샘플을 다시 생성할 때는 데이터셋 설정 파일(`--config`, 생략하면 기본 경로)과 DB 접속 환경이 필요하며 — 설정을 못 찾으면 DB 에 접속하기 전에 종료한다 — ROS 환경을 불러오지 않은 셸에서도 export 를 실행할 수 있다.
 
 ### 7.4 권고 — 분리는 나중에, 경계는 지금
 
@@ -645,7 +642,7 @@ ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 �
 
 ### 7.5 지금 할 수 있는 경계 강화 `설계안`
 
-| # | 조치 | 효과 | 상태 (2026-10-18) |
+| # | 조치 | 효과 | 상태 |
 |---|---|---|---|
 | 1 | ingest 이미지 경로 · `types.py` 의 ROS 최상위 import 제거 (지연 import 또는 duck typing) | `import` CLI 전체가 ROS 없이 동작 | 미착수 |
 | 2 | **"ROS 없이 import 되어야 하는 모듈" 목록을 테스트로 고정** | ROS 를 설치하지 않은 환경에서 대상 모듈을 불러온다. 새로 추가한 ROS 의존성 때문에 모듈을 불러올 수 없으면 CI 테스트가 실패한다 (`importorskip` 은 같은 상황에서 건너뛴다) | 미착수 — `export/` 의 ROS 비의존도 지금은 손으로 확인했을 뿐이다 |
@@ -661,7 +658,7 @@ ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 �
 
 ## 8. 현재 상태 요약
 
-2026-10-18 기준. 1차 과제(isaac 쌓기)의 단계별 진척은 [learning/미구현_목록.md](learning/미구현_목록.md) §0 이 정본이다.
+1차 과제(isaac 쌓기)의 단계별 진척은 [learning/미구현_목록.md](learning/미구현_목록.md) §0 이 정본이다.
 
 | 영역 | 상태 |
 |---|:-:|
@@ -676,16 +673,16 @@ ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 �
 | leader-follower **그리퍼** | 보관 (설계 전제 무효) |
 | robot twin (상태 변수 + 연산) | 현행 |
 | robot twin 주변 물체 정보 (`scene_objects` 변수 · `reset_scene` · `fixtures`) | 현행 |
-| robot twin 수집 경계 연산 · 작업 CLI (`robot-twin-collect`) | 현행 — 65 에피소드 수집 (2026-09-20) |
+| robot twin 수집 경계 연산 · 작업 CLI (`robot-twin-collect`) | 현행 — 65 에피소드 수집 |
 | rosbag2 MCAP 수집 (녹화 목록 백엔드 공용) | 현행 |
 | 세션 구동 녹화 (레코더 mp4 → 적재가 에피소드 키로 등록) | 현행 |
 | import (DB) | 현행 — ROS 필요 |
 | 재생 (토픽 / 이미지 / GUI) | 현행 |
-| 데이터셋 export (에피소드별 `.npz` + `metadata.json`, ACT chunk 미리 계산 — LeRobot 형식은 쓰지 않는다) | 현행 (2026-09-19) — ROS 불필요 |
-| 실행 궤적 · 연산 이벤트 채널 (R1 · R2, `motion/*`) | 현행 (2026-09-18) |
+| 데이터셋 export (에피소드별 `.npz` + `metadata.json`, ACT chunk 미리 계산 — LeRobot 형식은 쓰지 않는다) | 현행 — ROS 불필요 |
+| 실행 궤적 · 연산 이벤트 채널 (R1 · R2, `motion/*`) | 현행 |
 | 학습 (`rdfp-train`, `ACTPolicy`) | 코드 완성 (D1~D3) — 본 학습(D4) 전, 체크포인트에 후처리기 저장이 선행 |
 | 추론 배치 (P1~P3) | 미구현 |
-| 표준 토픽 이름 — 1단계 정규 이름 | 현행 (2026-09-01 적용). 2단계 로봇별 네임스페이스는 미구현 |
+| 표준 토픽 이름 — 1단계 정규 이름 | 현행. 2단계 로봇별 네임스페이스는 미구현 |
 | 저장/관리기 ROS 비의존 경계 테스트 (7.5) | 미구현 |
 
 ---
@@ -697,15 +694,15 @@ ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 �
 | # | 항목 | 결정 조건 |
 |---|---|---|
 | 3 | servo 입력 이름 | 2.3 · [topic_naming_contract.md](topic_naming_contract.md) §2.4. twist 를 servo 가 아닌 것이 소비하는 백엔드가 생기면 바꾸고, 2단계(로봇별 네임스페이스) **전에** 한다 |
-| 4 | 경계 테스트 | 7.5-2. 저장/관리기의 ROS 비의존을 CI 로 고정 — export 가 학습 환경에서 돌게 되어 우선순위가 올라갔다 |
+| 4 | 경계 테스트 | 7.5-2. 저장/관리기의 ROS 비의존을 CI 로 고정 — export 를 학습 환경에서 돌리므로 우선순위가 높다 |
 
 ### 완료된 결정
 
 | # | 항목 | 결정 |
 |---|---|---|
-| 1 | export 설계 | 2026-09-19 — [learning/저장_형식.md](learning/저장_형식.md). 학습 데이터 쪽 열린 결정은 [learning/열린_결정.md](learning/열린_결정.md) 가 갖는다 |
-| 2 | 물체 위치 정보 | 2026-09-01 — 인터페이스는 `/scene/objects` · `/scene/reset` 계약([control/scene_objects_guide.md](control/scene_objects_guide.md)). 실기의 인식 노드는 실기 과제로 남는다([backends/franka_panda_bringup_prep.md](backends/franka_panda_bringup_prep.md) §6) |
-| 5 | 관절 이름 저장 | 2026-09-18 — `joint_states.joint_names TEXT[]`. 이름 없는 행은 export 가 거부한다 |
+| 1 | export 설계 | [learning/저장_형식.md](learning/저장_형식.md). 학습 데이터 쪽 열린 결정은 [learning/열린_결정.md](learning/열린_결정.md) 가 갖는다 |
+| 2 | 물체 위치 정보 | 인터페이스는 `/scene/objects` · `/scene/reset` 계약([control/scene_objects_guide.md](control/scene_objects_guide.md)). 실기의 인식 노드는 실기 과제로 남는다([backends/franka_panda_bringup_prep.md](backends/franka_panda_bringup_prep.md) §6) |
+| 5 | 관절 이름 저장 | `joint_states.joint_names TEXT[]`. 이름 없는 행은 export 가 거부한다 |
 
 ---
 

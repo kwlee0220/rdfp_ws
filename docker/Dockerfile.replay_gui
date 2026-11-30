@@ -18,4 +18,4 @@ RUN pip3 install --no-cache-dir \
       'mcap' 'mcap-ros2-support' 'pydantic>=2' 'psycopg[binary]>=3'
 
 # ENTRYPOINT 는 base 에서 상속. CMD 만 교체한다.
-CMD ["ros2", "run", "rdfp", "replay_gui"]
+CMD ["ros2", "run", "rdfp", "replay-gui"]

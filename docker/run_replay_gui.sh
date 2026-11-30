@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # replay GUI 컨테이너 실행 (X11 forwarding).
 #
-#   ros2 run rdfp replay_gui (Tk GUI)를 컨테이너에서 띄운다.
+#   ros2 run rdfp replay-gui (Tk GUI)를 컨테이너에서 띄운다.
 #   실행 중인 replay mock 스택(MoveIt)과 ROS 로 통신하며, PostgreSQL + MP4 에서
 #   에피소드를 읽어 재생한다.
 #
@@ -37,9 +37,9 @@ fi
 
 # 인자만 준 경우(예: --config foo.yaml) 기본 명령 뒤에 붙인다.
 if [[ $# -gt 0 && "$1" != ros2 && "$1" != /* && "$1" != bash ]]; then
-  set -- ros2 run rdfp replay_gui "$@"
+  set -- ros2 run rdfp replay-gui "$@"
 elif [[ $# -eq 0 ]]; then
-  set -- ros2 run rdfp replay_gui
+  set -- ros2 run rdfp replay-gui
 fi
 
 exec docker run --rm -it \

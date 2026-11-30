@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>rdfpctl</name>
+  <version>0.0.1</version>
+  <description>rdfpctl: one command line over the rdfp scripts and ros2 entry points (dispatcher only, no ROS dependency).</description>
+  <maintainer email="kwlee@todo.todo">kwlee</maintainer>
+  <license>Apache-2.0</license>
+
+  <!-- 표준 라이브러리만 쓴다. ROS 를 켜기 전 셸에서도 떠야 하기 때문이다 (rdfpctl 가이드 9.4절). -->
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

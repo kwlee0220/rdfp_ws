@@ -1,0 +1,13 @@
+#!/bin/bash
+# rdfpctl — 학습 데이터 작업의 통합 명령 (docs/rdfpctl_사용자_가이드.md).
+#
+#   rdfpctl help                      명령 목록
+#   rdfpctl --dry-run <대상> …        실행하지 않고 넘길 명령만 보인다
+#   rdfpctl doctor [--db]             환경 점검
+#
+# 소스 경로의 모듈을 바로 실행하므로 빌드 전에도 돈다. 모듈 경로는 PYTHONPATH 가 아니라
+# sys.path 에만 얹는다 — 환경 변수로 두면 넘겨받은 하위 명령까지 따라간다.
+ws="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+export RDFPCTL_WS="$ws"
+exec python3 -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from rdfpctl.cli import main; sys.exit(main())' \
+    "$ws/src/rdfpctl" "$@"

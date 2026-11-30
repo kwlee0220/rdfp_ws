@@ -11,7 +11,7 @@ moveit(ws_moveit2)과 apt base 라이브러리 간 ABI 충돌이 발생하지 �
 | `rdfp-base` | ROS+moveit+rdfp 빌드 (공유 베이스) | — |
 | `rdfp-gazebo` | Gazebo(Fortress) 백엔드 **제어 스택** | `ros2 launch robot_control panda_gazebo.launch.py` |
 | `rdfp-replay-mock` | replay 스택 | `ros2 launch rdfp replay_panda_mock.launch.py` |
-| `rdfp-replay-gui` | Tk 재생 GUI (+DB/MP4 재생) | `ros2 run rdfp replay_gui` |
+| `rdfp-replay-gui` | Tk 재생 GUI (+DB/MP4 재생) | `ros2 run rdfp replay-gui` |
 
 `rdfp-gazebo` 만 base 위에 `ros_gz` + `ign_ros2_control`(+ `ign` CLI)을 추가한다
 (다른 이미지는 gazebo 의존성 없이 가볍게 유지).
@@ -28,7 +28,7 @@ moveit(ws_moveit2)과 apt base 라이브러리 간 ABI 충돌이 발생하지 �
 rdfp-base                  ← ROS/moveit/colcon build/entrypoint (무거운 것 전부)
 ├── rdfp-gazebo            → +ros_gz/ign_ros2_control, CMD: ros2 launch robot_control panda_gazebo.launch.py
 ├── rdfp-replay-mock       → CMD: ros2 launch rdfp replay_panda_mock.launch.py
-└── rdfp-replay-gui        → CMD: ros2 run rdfp replay_gui   (+Tk/pip 만 추가)
+└── rdfp-replay-gui        → CMD: ros2 run rdfp replay-gui   (+Tk/pip 만 추가)
 ```
 
 > **mock 스택 이미지 둘(`rdfp-panda-mock` · `rdfp-panda-mock-jgpc`)은 2026-09-13 에

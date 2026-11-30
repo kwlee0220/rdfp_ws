@@ -384,15 +384,17 @@ NPZ export 와 같은 함수를 쓰므로 관측과 레이블의 정의가 두 �
 
 ### 6.1 실행 환경 준비
 
-현재 구성된 ROS 파이썬 환경에는 lerobot 이 설치되어 있지 않다. 이 환경에서 `ros2 run rdfp export --format lerobot_v3` 를 실행하면 lerobot 을 불러오는 단계에서 `ExportError` 로 멈추므로, `lerobot==0.4.4` 와 `psycopg` · `pydantic` · `pyyaml` 이 있는 별도 파이썬 환경을 쓴다. 이 환경에서 export 모듈(`python -m rdfp.dataset.export_cmd`)을 직접 실행하고, `PYTHONPATH` 로 워크스페이스의 `rdfp` 소스를 보게 한다. 아래는 `rdfp-train` 의 venv 를 쓰는 예다. 이 venv 는 `lerobot==0.4.4` 를 고정하고 Python 3.10 을 요구하며(`pyproject.toml`), `pydantic` · `pyyaml` 은 이미 있고 `psycopg` 만 없어 `uv run --with` 로 더한다.
+현재 구성된 ROS 파이썬 환경에는 lerobot 이 설치되어 있지 않다. 이 환경에서 `ros2 run rdfp export --format lerobot_v3` 를 실행하면 lerobot 을 불러오는 단계에서 `ExportError` 로 멈추므로, `lerobot==0.4.4` 와 `psycopg` · `pydantic` · `pyyaml` 이 있는 별도 파이썬 환경을 쓴다. 이 환경에서 export 모듈(`python -m rdfp.dataset.export_cmd`)을 직접 실행하고, `PYTHONPATH` 로 워크스페이스의 `rdfp` 소스를 보게 한다. **학습 venv(`rdfp-train`)를 쓴다** — 데이터셋을 쓰는 lerobot 과 그것을 읽는 학습 쪽 lerobot 이 같은 버전이어야 하므로 export 전용 환경을 따로 두지 않는다. 이 venv 는 `lerobot==0.4.4` 를 고정하고 Python 3.10 을 요구한다. `pydantic` · `pyyaml` 은 lerobot 의존으로 이미 있고, `psycopg` 는 `pyproject.toml` 의 export 그룹(`[dependency-groups] export`)이 더한다. ⚠️ lock 이 없어 `uv sync --group export` 는 다른 패키지도 새로 풀어 올린다(2026-11-29 dry-run 에서 32개) — 지금 venv 를 그대로 두려면 `psycopg` 만 넣는다.
 
 ```bash
-export RDFP_DB_DSN='<DSN>'     # dataset_config.yaml 의 db.dsn_env 가 가리키는 변수
-# GUI 가 쓰는 실행 명령. 홈 경로는 확장한 값으로 지정한다
-export RDFP_LEROBOT_PYTHON="uv run --no-project --python $HOME/development/rdfp/rdfp-train/.venv/bin/python --with psycopg[binary] --with pydantic --with pyyaml python"
+cd ~/development/rdfp/rdfp-train
+uv pip install --python .venv/bin/python 'psycopg[binary]'    # export 그룹 중 없는 것만 (또는 uv sync --group export)
+
+# .rdfprc 가 venv 가 있으면 설정한다 — 손으로 둘 때:
+export RDFP_LEROBOT_PYTHON="$HOME/development/rdfp/rdfp-train/.venv/bin/python"
 ```
 
-`RDFP_LEROBOT_PYTHON` 은 GUI 가 `shlex.split()` 으로 나눠 명령 접두로 쓰고 뒤에 `-m rdfp.dataset.export_cmd …` 를 붙이는 값이라, 마지막 단어가 파이썬 실행 명령(`python`)이어야 한다. 값은 셸을 거치지 않으므로 따옴표 안의 `~` 는 홈 디렉터리로 확장되지 않는다 — `'… --python ~/development/…'` 처럼 쓰면 uv 가 `No interpreter found at path` 로 멈춘다. 위처럼 큰따옴표 안에 `$HOME` 을 쓴다. 명령줄에서 직접 실행할 때는 이 변수를 쓰지 않고 §6.3 처럼 명령을 그대로 적는다.
+`RDFP_LEROBOT_PYTHON` 은 `shlex.split()` 으로 나눠 명령 접두로 쓰고 뒤에 `-m rdfp.dataset.export_cmd …` 를 붙이는 값이라, 파이썬 경로 하나이거나 마지막 단어가 파이썬 실행 명령(`python`)인 명령(예: `uv run --no-project --python … --with 'psycopg[binary]' python`)이어야 한다. 값은 셸을 거치지 않으므로 따옴표 안의 `~` 는 홈 디렉터리로 확장되지 않는다 — 큰따옴표 안에 `$HOME` 을 쓴다. **명령줄의 `rdfpctl export --format lerobot_v3`(= `ros2 run rdfp export …`)도 이 변수를 쓴다** — 지금 파이썬에서 `lerobot` 을 못 찾으면 이 명령 접두로 자신을 `exec` 한다(`PYTHONPATH` 는 `rdfp` 루트로 바꾸고, 다시 실행한 쪽에서도 없으면 되풀이하지 않고 멈춘다). 변수 없이 직접 실행할 때는 §6.3 처럼 명령을 그대로 적는다.
 
 ### 6.2 fps 와 시차 한도 고르기
 
@@ -419,12 +421,12 @@ with psycopg.connect(os.environ['RDFP_DB_DSN']) as conn:
 
 ### 6.3 명령줄에서 export
 
+`RDFP_LEROBOT_PYTHON`(§6.1)을 설정했으면 `rdfpctl export --config … --out … --format lerobot_v3 --fps 10` 으로 충분하다. 아래는 변수 없이 lerobot 파이썬을 직접 부르는 같은 실행이다.
+
 ```bash
 cd ~/development/ros/rdfp_ws
-PYTHONPATH=src/rdfp uv run --no-project \
-    --python ~/development/rdfp/rdfp-train/.venv/bin/python \
-    --with 'psycopg[binary]' --with pydantic --with pyyaml \
-    python -m rdfp.dataset.export_cmd \
+PYTHONPATH=src/rdfp ~/development/rdfp/rdfp-train/.venv/bin/python \
+    -m rdfp.dataset.export_cmd \
     --config config/dataset_config.yaml \
     --out /data/rdfp/datasets/lerobot_v1 \
     --format lerobot_v3 --fps 10 --max-skew-sec 0.2 \
@@ -450,7 +452,7 @@ PYTHONPATH=src/rdfp uv run --no-project \
 
 ### 6.4 GUI 에서 export
 
-데이터셋 관리 GUI(`ros2 run rdfp_gui dataset_gui`)의 에피소드 패널에서 export 형식을 LeRobot v3 로 고르면, GUI 가 `RDFP_LEROBOT_PYTHON` 의 파이썬으로 `-m rdfp.dataset.export_cmd … --format lerobot_v3 --fps <값> --max-skew-sec <값>` 명령을 만들어 실행한다. 이때 `PYTHONPATH` 는 GUI 자신이 import 한 `rdfp` 패키지의 상위 디렉터리로 지정한다. 이 변수가 없으면 명령을 만들지 않고 패널에 오류와 설정 예를 보여 준다. fps(1 ~ 120)와 시차 한도 입력은 LeRobot v3 에서만 켜지고 mp4 복사는 꺼진다. GUI 는 `--chunk-len` · `--delta-sec` · `--step-sec` 도 함께 넘기지만 이 형식에서는 쓰이지 않는다.
+데이터셋 관리 GUI(`ros2 run rdfp_gui dataset-gui`)의 에피소드 패널에서 export 형식을 LeRobot v3 로 고르면, GUI 가 `RDFP_LEROBOT_PYTHON` 의 파이썬으로 `-m rdfp.dataset.export_cmd … --format lerobot_v3 --fps <값> --max-skew-sec <값>` 명령을 만들어 실행한다. 이때 `PYTHONPATH` 는 GUI 자신이 import 한 `rdfp` 패키지의 상위 디렉터리로 지정한다. 이 변수가 없으면 명령을 만들지 않고 패널에 오류와 설정 예를 보여 준다. fps(1 ~ 120)와 시차 한도 입력은 LeRobot v3 에서만 켜지고 mp4 복사는 꺼진다. GUI 는 `--chunk-len` · `--delta-sec` · `--step-sec` 도 함께 넘기지만 이 형식에서는 쓰이지 않는다.
 
 ### 6.5 만든 데이터셋 읽기
 
@@ -503,7 +505,7 @@ jq '.episodes[] | {source_episode_id, episode_index, frames, repeated_frames, ma
 | 증상 · 메시지 | 확인 항목 | 대응 |
 |---|---|---|
 | ``LeRobot v3 export needs `lerobot==0.4.4` `` | 실행한 파이썬에 lerobot 이 있는가 | §6.1 의 별도 파이썬 환경에서 실행한다 |
-| `ModuleNotFoundError: No module named 'psycopg'` | lerobot 환경에 `psycopg` 를 더했는가. `export_cmd` 를 import 하는 단계에서 멈춘다 | `uv run --with 'psycopg[binary]'` 로 실행한다(§6.1) |
+| `ModuleNotFoundError: No module named 'psycopg'` | lerobot 환경에 `psycopg` 를 더했는가. `export_cmd` 를 import 하는 단계에서 멈춘다 | 그 venv 에 `psycopg` 를 넣는다(§6.1) |
 | `No interpreter found at path ~/…` | `RDFP_LEROBOT_PYTHON` 에 `~` 를 따옴표 안에 썼는가 | `$HOME` 으로 확장한 경로를 쓴다(§6.1) |
 | 출력에 `excluded: episode <id> (image_gap)` 가 있다 | 그 에피소드에 `max_skew_sec` 보다 긴 영상 공백이 있다. manifest 의 `skew_sec` 는 격자 시각과 선택 프레임 사이의 차이이고 `at_sec` 는 격자 시작부터의 경과 시간이다. 나머지 에피소드는 정상으로 내보내졌다 | 그 에피소드가 필요하면 `--max-skew-sec` 를 올린다. 한도를 올리면 그만큼 위상 오차를 받아들이는 것이다 |
 | `joint_command label: do not mix backends` | 관절-명령 레이블로 서로 다른 백엔드의 에피소드를 골랐는가. 관절-명령은 백엔드별 보간 방식과 보상 설정의 영향을 받는다(펑션베이도 scene 에 따라 중력 보상 오프셋이 포함될 수 있다). 에피소드 metadata 에 `backend` 가 기록되지 않아 지금은 이 메시지가 나오지 않으므로(§4.6), 메시지가 없어도 섞였을 수 있다 | 백엔드별로 나눠 export 하거나 관절-계획 레이블을 쓴다. 관절-계획도 관절 구성과 순서는 같아야 한다 |
