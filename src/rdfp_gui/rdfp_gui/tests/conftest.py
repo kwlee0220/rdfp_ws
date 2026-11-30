@@ -13,6 +13,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 def _isolated_history(tmp_path, monkeypatch):
     """작업 이력(SQLite)을 시험마다 임시 디렉터리에 — 사용자 홈에 쓰지 않는다."""
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+    # 사용자 셸의 기본 설정 선택이 시험에 새어 들지 않게 한다 (cli_common.DATASET_CONFIG_ENV).
+    monkeypatch.delenv('RDFP_DATASET_CONFIG', raising=False)
 
 
 @pytest.fixture(scope='session')

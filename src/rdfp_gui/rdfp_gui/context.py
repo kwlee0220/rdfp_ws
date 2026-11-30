@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from rdfp.dataset.cli_common import DEFAULT_CONFIG_FILE_PATH
+from rdfp.dataset.cli_common import default_config_path
 from rdfp.dataset.config import DatasetConfig, load_dataset_config
 from rdfp.dataset.db.config import resolve_dsn
 
@@ -56,7 +56,9 @@ class AppContext:
 
     @classmethod
     def load(cls, config_path: Optional[str] = None) -> 'AppContext':
-        path = Path(config_path) if config_path else DEFAULT_CONFIG_FILE_PATH
+        # `--config` 없는 CLI 와 같은 규칙이다 (RDFP_DATASET_CONFIG → 기본 경로). 파일이 없으면
+        # reload() 가 오류로 보여 주고 화면에서 다른 파일을 고르게 한다.
+        path = Path(config_path) if config_path else default_config_path()[0]
         ctx = cls(config_path=path)
         ctx.reload()
         return ctx

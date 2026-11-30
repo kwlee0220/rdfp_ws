@@ -211,7 +211,10 @@ cleanup() {
             echo "[collect]   mkdir -p '$DATA_ROOT/rosbag_imported/$day' && mv '$old' '$DATA_ROOT/rosbag_imported/$day/'"
         done
     fi
-    echo "[collect] 적재:  ./scripts/rosbag.sh import --config $DATASET_YAML"
+    if [[ -f "$DATASET_YAML" ]]; then
+        echo "[collect] 적재:  rdfpctl import --config $DATASET_YAML"
+        _config_warning
+    fi
 
     # 스택은 가장 마지막에, `--shutdown rdfp` 로 정상 종료했거나 **우리가 띄웠을 때만**
     # 내린다. 사람이 따로 띄운 스택은 계속 쓸 수 있어야 한다. 시뮬레이터와 endpoint 는
@@ -222,6 +225,28 @@ cleanup() {
     fi
 }
 OLD_SESSIONS=()   # 시작 때 있던 옛 bag 세션 — 아래에서 채운다. trap 이 먼저 돌 수 있어 여기서 선언한다
+CONFIG_DIFF=""    # 회차 설정과 `--config` 없이 쓰일 설정의 차이 — dataset.yaml 을 쓴 뒤 채운다
+
+# **회차 설정이 `--config` 없이 쓰일 설정과 다르면 크게 알린다** (2026-11-30). 적재는 `--config` 를
+# 빼면 이 회차의 dataset.yaml 이 아니라 RDFP_DATASET_CONFIG(없으면 워크스페이스 설정)를 쓴다 —
+# `--data-root` · `--recordings-dir` 로 바꿔 모은 회차를 그렇게 적재하면 다른 bag · 영상 자리를 보고,
+# 오류 없이 결과가 비거나 영상 프레임이 0 건이 된다. 비교는 적재와 같은 코드가 한다.
+_config_diff() {
+    python3 - "$DATASET_YAML" <<'PY' 2>&1 || true
+import sys
+from rdfp.dataset.cli_common import default_config_differences
+for line in default_config_differences(sys.argv[1]):
+    print(line)
+PY
+}
+_config_warning() {
+    if [[ -n "$CONFIG_DIFF" ]]; then
+        echo "[collect] ⚠️ 이 회차는 --config 없이 쓰일 설정과 다르다 — 적재할 때 반드시 --config $DATASET_YAML 을 준다"
+        sed 's/^/[collect]    /' <<< "$CONFIG_DIFF"
+    else
+        echo "[collect]    (--config 를 빼도 같은 경로 · 토픽 · DB 를 본다)"
+    fi
+}
 trap cleanup INT TERM EXIT
 
 # ── 선행 조건 ────────────────────────────────────────────────────────────────
@@ -482,6 +507,11 @@ db:
   dsn_env: RDFP_DB_DSN
   schema: public
 EOF
+
+CONFIG_DIFF="$(_config_diff)"
+if [[ -n "$CONFIG_DIFF" ]]; then
+    _config_warning
+fi
 
 # ── rosbag ───────────────────────────────────────────────────────────────────
 #

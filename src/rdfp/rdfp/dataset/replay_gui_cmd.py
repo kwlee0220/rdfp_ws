@@ -1066,9 +1066,10 @@ class ReplayControlGui:
 # ---------------------------------------------------------------------------
 
 def _resolve_default_config() -> Optional[str]:
-    from .cli_common import DEFAULT_CONFIG_FILE_PATH
-    candidate = DEFAULT_CONFIG_FILE_PATH
-    return str(candidate) if candidate.is_file() else None
+    # `--config` 없는 CLI 와 같은 규칙이다 (RDFP_DATASET_CONFIG → 기본 경로).
+    from .cli_common import choose_config_path
+    path, _source = choose_config_path(None)
+    return str(path) if path is not None else None
 
 
 def main_legacy_name(args: Optional[list[str]] = None) -> None:
@@ -1084,7 +1085,8 @@ def main(args: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description='Replay control GUI node')
     parser.add_argument(
         '--config', default=_resolve_default_config(),
-        help='dataset_config.yaml 경로. 미지정 시 RDFP_HOME(미설정 시 cwd) 의 dataset_config.yaml.',
+        help='dataset_config.yaml 경로. 미지정 시 $RDFP_DATASET_CONFIG, 없으면 RDFP_HOME(미설정 시 cwd) 의 '
+             'config/dataset_config.yaml.',
     )
     # ros2 run 은 `--ros-args ...` 를 따로 분리하므로 그 외 인자만 처리한다.
     parsed, _ = parser.parse_known_args(args=args)

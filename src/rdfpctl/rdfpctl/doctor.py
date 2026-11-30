@@ -33,6 +33,21 @@ out['dsn_set'] = bool(os.environ.get(dsn_env))
 out['ffmpeg'] = shutil.which('ffmpeg')
 out['ros2'] = shutil.which('ros2')
 out['modules'] = {m: importlib.util.find_spec(m) is not None for m in ('av', 'PySide6', 'psycopg', 'jsonschema')}
+# `--config` 없이 쓰일 데이터셋 설정 — dataset CLI 와 같은 함수로 고르고, 실제로 읽어 본다.
+try:
+    from rdfp.dataset.cli_common import choose_config_path, default_config_path
+    from rdfp.dataset.config import load_dataset_config
+    wanted, source = default_config_path()
+    found, _ = choose_config_path(None)
+    ds = {'path': str(wanted), 'source': source, 'exists': found is not None, 'error': None}
+    if found is not None:
+        try:
+            load_dataset_config(found)
+        except Exception as exc:
+            ds['error'] = str(exc)
+except Exception as exc:
+    ds = {'path': None, 'source': None, 'exists': False, 'error': f'cannot import rdfp: {exc}'}
+out['dataset_config'] = ds
 print(json.dumps(out))
 EOF
 '''
@@ -181,9 +196,30 @@ def check_env(info: dict, dsn_env: str) -> list[Check]:
         ok = mods.get(mod)
         status = OK if ok else (FAIL if mod in ('psycopg', 'jsonschema') else WARN)
         checks.append(Check(status, mod, 'importable' if ok else 'missing', '' if ok else hint))
+    checks.append(check_dataset_config(info.get('dataset_config') or {}))
     checks.append(Check(INFO, 'ROS_DOMAIN_ID', info.get('ROS_DOMAIN_ID') or '0 (unset)',
                         'the twin and the collection layer must share it'))
     return checks
+
+
+def check_dataset_config(ds: dict) -> Check:
+    """`--config` 를 빼면 쓰일 데이터셋 설정 — 근거(`RDFP_DATASET_CONFIG` · default)와 읽히는지.
+
+    읽어 보는 이유: 파일은 있어도 `topics_file` 처럼 가리키는 파일이 없으면 적재가 그 자리에서 멈춘다.
+    회차 설정(`$DATA_ROOT/dataset.yaml`)을 기본으로 고른 경우, 낡은 회차 파일이 이렇게 드러난다.
+    """
+    name = 'dataset config'
+    path, source = ds.get('path'), ds.get('source')
+    if path is None:
+        return Check(FAIL, name, mask(ds.get('error') or 'unknown'), 'colcon build --packages-select rdfp')
+    where = f'{path} ({source})'
+    if not ds.get('exists'):
+        fix = ('fix RDFP_DATASET_CONFIG in .rdfprc' if source == 'RDFP_DATASET_CONFIG'
+               else 'pass --config, or set RDFP_DATASET_CONFIG in .rdfprc')
+        return Check(FAIL, name, f'{where} not found — commands without --config stop', fix)
+    if ds.get('error'):
+        return Check(FAIL, name, f"{where} unreadable: {mask(ds['error'])}", 'fix the file or point elsewhere')
+    return Check(OK, name, f'{where} — used when --config is omitted')
 
 
 def check_db(ws: Path, dsn_env: str) -> Check:

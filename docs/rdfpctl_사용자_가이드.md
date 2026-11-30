@@ -386,7 +386,7 @@ kill -INT "$REC_PID"
 | 명령 | 하위 명령 | 환경 | 설명 |
 |---|---|:-:|---|
 | `rdfpctl import […]` | `scripts/rosbag.sh import …` → `ros2 run rdfp import` | ws | 적재 설정 범위의 bag 을 **전부** 적재한다. `--start-ns` · `--topics` · `--on-existing` 등은 그대로 전달한다 |
-| `rdfpctl import --check […]` | `scripts/rosbag.sh import --check …` → `ros2 run rdfp import` + `scripts/check_import.py` | ws | 적재한 뒤 이어서 그 실행을 점검한다. `--config` 가 필요하다. 이 경로만 `exec` 하지 않는다(점검이 이어져야 한다). 종료 코드는 `import` 의 것이다 |
+| `rdfpctl import --check […]` | `scripts/rosbag.sh import --check …` → `ros2 run rdfp import` + `scripts/check_import.py` | ws | 적재한 뒤 이어서 그 실행을 점검한다. 점검기는 적재와 같은 설정을 쓴다(`--config` 가 없으면 6.9.1절의 규칙). 이 경로만 `exec` 하지 않는다(점검이 이어져야 한다). 종료 코드는 `import` 의 것이다 |
 | `rdfpctl import check […]` | `scripts/check_import.py …` | ws | 적재 한 번의 결과를 점검한다 — 적재 직전 · 직후 시각 · 종료 코드 · 요약 JSON 을 손으로 넘긴다(`import --check` 가 대신 한다) |
 | `rdfpctl db init […]` | `ros2 run rdfp init-db …` | ws | 스키마를 만든다. 기존 행은 보존한다 |
 | `rdfpctl db stats […]` | `ros2 run rdfp stats …` | ws | 테이블별 행 수 |
@@ -452,6 +452,7 @@ kill -INT "$REC_PID"
 | `RDFP_DATA_ROOT` · `RDFP_ROSBAG_DIR` 가 설정되어 있고 디렉터리가 있다 | FAIL · WARN | 데이터 루트에는 숨은 기본값이 없다 |
 | `RDFP_RECORDINGS_DIR` 가 설정되어 있다 | WARN | `image_pipeline.yaml` 을 읽지 못했다 |
 | DB DSN 환경 변수가 설정되어 있다(값은 출력하지 않는다) · `--db` 면 접속까지 | FAIL | 적재 · 내보내기의 선행 조건 |
+| `--config` 없이 쓰일 데이터셋 설정이 있고 읽힌다(근거 `RDFP_DATASET_CONFIG` · `default` 를 함께 보인다) | FAIL | 없거나 가리키는 `topics_file` 이 없으면 `--config` 를 뺀 명령이 멈춘다 — 낡은 회차 파일을 기본으로 골랐을 때 드러난다(6.9.1절) |
 | `ffmpeg` · `psycopg` 가 있다 | FAIL | 레코더 · 적재 · 내보내기 |
 | `jsonschema` 가 있다 | FAIL | 트윈은 연산 입력 스키마를 검증할 수 없으면 기동하지 않는다 |
 | PyAV(`av`) · PySide6 가 있다 | WARN | 무손실 녹화 검증 · 내보내기, GUI |
@@ -582,7 +583,7 @@ rdfpctl: unknown backend 'panda_mock' (choices: panda_isaac, panda_functionbay)
 | 확인하지 않는 것 | 드러나는 곳 |
 |---|---|
 | 설정 파일의 내용(`dataset_config.yaml` 의 키 · 경로) | `import` · `export` 등이 설정을 읽을 때 검증한다 |
-| `--config` 를 생략했을 때 쓰일 설정 파일 | 하위 명령이 기본 경로를 고른다(6.9절) — `--dry-run` 출력에는 나오지 않는다 |
+| `--config` 를 생략했을 때 쓰일 설정 파일 | 하위 명령이 고르고 `using config: …` 로그로 알린다(6.9절) — `--dry-run` 출력에는 나오지 않는다. 미리 보려면 `doctor` 의 `dataset config` 항목을 본다 |
 | launch 설정(`image_pipeline.yaml` · 백엔드 프로파일)의 키 | 키가 없으면 launch 가 `KeyError` 로 멈춘다 |
 | 트윈 · 시뮬레이터가 떠 있는가 | `collect start` 같은 하위 명령이 기동할 때 확인한다 |
 
@@ -598,11 +599,21 @@ rdfpctl: unknown backend 'panda_mock' (choices: panda_isaac, panda_functionbay)
 
 #### 6.9.1 기본 설정 파일을 쓰는 명령
 
-`import` · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `gui dataset` · `gui replay` 는 `--config` 가 없으면 다음 파일을 쓴다.
+`import` · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `gui dataset` · `gui replay` 는 `--config` 가 없으면 다음 순서로 설정 파일을 고른다.
 
 ```text
-$RDFP_HOME/config/dataset_config.yaml      (RDFP_HOME 이 없으면 ./config/dataset_config.yaml)
+1. $RDFP_DATASET_CONFIG                        (설정되어 있을 때)
+2. $RDFP_HOME/config/dataset_config.yaml       (RDFP_HOME 이 없으면 ./config/dataset_config.yaml)
 ```
+
+- **고른 파일과 근거는 늘 로그로 남는다.** `--config` 를 빼면 어느 설정을 썼는지가 명령줄에 남지 않기 때문이다.
+
+  ```text
+  [INFO] root: using config: /home/<user>/development/ros/rdfp_ws/config/dataset_config.yaml (default)
+  ```
+
+  근거는 `--config` · `RDFP_DATASET_CONFIG` · `default` 중 하나다.
+- **`RDFP_DATASET_CONFIG` 는 기본으로 쓸 설정을 고르는 변수다.** 기본값이 없다. 예를 들어 수집 회차의 설정(6.9.4절)을 늘 쓰려면 `.rdfprc` 에 `export RDFP_DATASET_CONFIG="$RDFP_DATA_ROOT/dataset.yaml"` 을 넣는다. 이 변수가 가리키는 파일이 없으면 2번으로 물러나지 않고 `RDFP_DATASET_CONFIG points to a missing file` 로 멈춘다 — 사람이 고른 설정 대신 다른 설정으로 적재하면 안 되기 때문이다. 회차 파일을 기본으로 쓰면 그 파일이 낡을 수 있으므로(6.9.4절), `rdfpctl doctor` 의 `dataset config` 항목으로 파일이 읽히는지 확인한다.
 
 - **`RDFP_HOME` 은 `.rdfprc` 가 워크스페이스 루트로 설정한다.** `rdfpctl` 은 하위 명령을 실행하기 전에 `.rdfprc` 를 적용하므로, 어느 디렉터리에서 실행해도 워크스페이스의 `config/dataset_config.yaml` 을 쓴다. `rdfpctl` 을 거치지 않고 `ros2 run rdfp …` 를 직접 실행하면서 `RDFP_HOME` 이 없으면 현재 디렉터리를 기준으로 찾는다.
 - **이 파일의 경로는 환경 변수로 채워진다.** 결국 `.rdfprc` 가 설정한 값을 따른다.
@@ -614,8 +625,8 @@ $RDFP_HOME/config/dataset_config.yaml      (RDFP_HOME 이 없으면 ./config/dat
   db: { dsn_env: RDFP_DB_DSN }
   ```
 
-- **기본 파일이 없으면** 대부분 `no --config given and default config not found` 를 출력하고 종료 코드 2 로 끝난다. 데이터셋 GUI 는 설정 없이 기동하고 화면에서 파일을 고르게 한다.
-- **`import` 에는 안전장치가 하나 더 있다.** `--config` 도 없고 `RDFP_ROSBAG_DIR` 도 비어 있으면 거부한다. 그대로 실행하면 기본 설정이 `$HOME/rosbag` 을 bag 루트로 쓰게 되기 때문이다. `.rdfprc` 가 이 변수를 설정하므로 `rdfpctl` 로 실행할 때는 이 경우가 생기지 않는다.
+- **기본 파일이 없으면** 대부분 `no --config given and default config not found` 를 출력하고 종료 코드 2 로 끝난다. `db init` 은 설정 없이 DB 기본값(DSN 변수 · `public`)으로 진행한다. 데이터셋 GUI 는 오류를 보여 주고 화면에서 파일을 고르게 한다.
+- **`import` 에는 안전장치가 하나 더 있다.** `--config` 도 `RDFP_DATASET_CONFIG` 도 없고 `RDFP_ROSBAG_DIR` 도 비어 있으면 거부한다. 그대로 실행하면 기본 설정이 `$HOME/rosbag` 을 bag 루트로 쓰게 되기 때문이다. `.rdfprc` 가 이 변수를 설정하므로 `rdfpctl` 로 실행할 때는 이 경우가 생기지 않는다.
 
 #### 6.9.2 설정이 선택 사항인 명령
 
@@ -624,19 +635,18 @@ $RDFP_HOME/config/dataset_config.yaml      (RDFP_HOME 이 없으면 ./config/dat
 - **bag 루트:** `--rosbag-dir` → 설정의 `rosbag_dir` → `RDFP_ROSBAG_DIR` 순으로 정한다. 설정이 없으면 `RDFP_ROSBAG_DIR` 을 쓴다.
 - **적재 여부:** `bag episodes` 목록의 적재 여부 열이 `?`(확인 못 함)로 표시된다. DB 를 알 수 없기 때문이다. 지정한 설정을 읽지 못해도 경고만 출력하고 목록은 그대로 보여 준다.
 
-`bag record` 는 `--config` 가 없으면 6.9.1절의 기본 설정을 읽어, 녹화 토픽 목록과 bag 루트가 적재 설정과 맞는지 대조한다.
+`bag record` 는 `--config` 가 없으면 6.9.1절의 규칙으로 고른 설정을 읽어, 녹화 토픽 목록과 bag 루트가 적재 설정과 맞는지 대조한다.
 
 #### 6.9.3 --config 가 반드시 필요한 명령
 
-다음 명령은 기본 설정으로 대신하지 않고, `--config` 가 없으면 거부한다.
+다음 명령은 6.9.1절의 규칙을 쓰지 않고, `--config` 가 없으면 거부한다(`RDFP_DATASET_CONFIG` 도 보지 않는다).
 
 | 명령 | 생략하면 | 이유 |
 |---|---|---|
 | `bag import` | `--config is required for export` | 고른 에피소드를 적재할 DB 와 mp4 위치를 정해야 한다 |
-| `import --check` | `import --check needs --config` | 점검 스크립트가 실행 로그와 DB 를 그 설정에서 읽는다 |
 | `data reset` | `--config is required` (종료 코드 2) | 지울 DB 와 경로를 기본값으로 정하면 위험하다 |
 
-`db clear` 는 `--config` 를 받지 않는다. DSN 환경 변수의 DB 에서 스키마만 비운다.
+`db clear` 는 `--config` 를 받지 않는다. DSN 환경 변수의 DB 에서 스키마만 비운다. `import --check` 는 예전에는 `--config` 가 필요했지만, 지금은 적재와 같은 규칙(6.9.1절)으로 고른 설정을 점검기에도 넘긴다.
 
 #### 6.9.4 수집 회차의 dataset.yaml
 
@@ -661,7 +671,16 @@ db: { dsn_env: RDFP_DB_DSN, schema: public }
 
 사용할 때 알아 둘 점:
 
-- **적재할 때 이 파일을 `--config` 로 지정한다.** 수집 스크립트가 종료할 때 적재 명령을 이 파일과 함께 출력한다. 생략하면 이 파일이 아니라 6.9.1절의 워크스페이스 기본 설정이 쓰인다. 기본 데이터 루트로 모았다면 두 파일이 가리키는 경로가 같지만, `--data-root` · `--recordings-dir` 로 바꿔 모았다면 다른 위치를 보게 되고 오류 없이 결과가 비거나 영상 프레임이 0 건이 된다.
+- **`--config` 를 빼면 이 파일이 아니라 6.9.1절의 규칙으로 고른 설정이 쓰인다.** `RDFP_DATASET_CONFIG` 가 없으면 워크스페이스 기본 설정이다. 기본 데이터 루트로 모았다면 두 파일이 가리키는 경로가 같아 결과도 같지만, `--data-root` · `--recordings-dir` 로 바꿔 모았다면 다른 위치를 보게 되고 오류 없이 결과가 비거나 영상 프레임이 0 건이 된다.
+- **수집 스크립트가 두 설정을 견주어 다를 때 경고한다.** 이 파일을 쓴 직후(녹화 전)와 종료할 때, 적재와 같은 코드로 경로 · 녹화 토픽 · DB 를 견준다. 다르면 차이를 키마다 보이고 `--config` 를 주라고 경고한다. 같으면 종료할 때 `--config 를 빼도 같은 경로 · 토픽 · DB 를 본다` 고 알린다.
+
+  ```text
+  [collect] 적재:  rdfpctl import --config /data/other/dataset.yaml
+  [collect] ⚠️ 이 회차는 --config 없이 쓰일 설정과 다르다 — 적재할 때 반드시 --config /data/other/dataset.yaml 을 준다
+  [collect]    recordings_dir: /data/other/recordings (this run) vs /data/rdfp/recordings (…/config/dataset_config.yaml)
+  ```
+
+  경고가 나온 회차는 출력된 명령 그대로 적재한다.
 
   ```bash
   rdfpctl import --config "$RDFP_DATA_ROOT/dataset.yaml"

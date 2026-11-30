@@ -149,8 +149,8 @@ cd src/robot_twin   && PYTHONPATH=.:$PYTHONPATH python3 -m pytest robot_twin/tes
 shell where `install/setup.bash` was sourced, and ROS-dependent modules fail at collection
 with `ModuleNotFoundError`. Appending keeps both.
 
-Test layout — colocated suites across five packages, **2295 passed** (`robot_control` 680 / `robot_twin` 490 / `rdfp` 1038 /
-`rdfp_gui` 57 / `rdfpctl` 30; 17 skipped, 실패 0 — 2026-11-30 실측). 이 수치는 **로컬 PostgreSQL 에 peer 인증이 되고 PyAV(`av`)가 설치된**
+Test layout — colocated suites across five packages, **2307 passed** (`robot_control` 680 / `robot_twin` 490 / `rdfp` 1049 /
+`rdfp_gui` 57 / `rdfpctl` 31; 17 skipped, 실패 0 — 2026-11-30 실측). 이 수치는 **로컬 PostgreSQL 에 peer 인증이 되고 PyAV(`av`)가 설치된**
 환경 기준이다 — 둘이 없으면 DB 테스트 64건 · `test_lossless` 3건이 skip 으로 바뀐다(실패가 아니다). `test_episode_key` 의 DB 시험
 3건은 `RDFP_TEST_DB_DSN` 을 줘야 돈다(17 skipped 에 포함):
 
@@ -160,7 +160,7 @@ Test layout — colocated suites across five packages, **2295 passed** (`robot_c
 | `robot_twin` | `robot_twin/tests/` (incl. layer boundary) |
 | `rdfp` | `rdfp/camera/tests/`, `rdfp/dataset/tests/`, `rdfp/dataset/inspect/tests/`, `rdfp/recorder/tests/`, `rdfp/rosbag/tests/`, `rdfp/session/tests/`, `rdfp/teleop/tests/`, `rdfp/tests/` (layer boundary — no `rdfp_gui` / Qt import) |
 | `rdfp_gui` | `rdfp_gui/tests/` (offscreen Qt — `QT_QPA_PLATFORM=offscreen` via conftest; skips if PySide6 is absent; layer boundary — no ROS import) |
-| `rdfpctl` | `rdfpctl/tests/` (30건 — 명령 표의 넘길 대상이 실제로 있는가 · 넘기는 `ros2 run` 이 하이픈 이름이고 옛 이름이 별칭으로 남았는가 · exec 사슬이 PID 를 유지하는가 · `--dry-run` 이 비밀 값을 안 내는가 · 표준 라이브러리만 import 하는가) |
+| `rdfpctl` | `rdfpctl/tests/` (31건 — 명령 표의 넘길 대상이 실제로 있는가 · 넘기는 `ros2 run` 이 하이픈 이름이고 옛 이름이 별칭으로 남았는가 · exec 사슬이 PID 를 유지하는가 · `--dry-run` 이 비밀 값을 안 내는가 · 표준 라이브러리만 import 하는가) |
 
 **`test_layer_boundary.py` in `robot_control` and `robot_twin` is what keeps the split real.** It AST-parses every source file in the package and fails if any imports an upper-layer package, **or imports `SessionCommand` from `rdfp_msgs`** — `rdfp_msgs` is an IDL package so the import-root check alone can't see a session-aware node sitting in the control layer (that is exactly how `rdfp_camera_node` / `rdfp_image_viewer_node` ended up there before moving to `rdfp/camera/`). `package.xml` dependencies only order the build; they do not stop an import in the wrong direction. If you need something from the upper layer, add an entry point to the `robot_twin.backends` group (see `robot_twin/backend_registry.py` and `rdfp/session/twin_backend.py`) — do not import.
 
@@ -168,7 +168,7 @@ Test layout — colocated suites across five packages, **2295 passed** (`robot_c
 
 ROS-dependent tests (anything that imports `rclpy`, `sensor_msgs`, `std_msgs`, etc.) require `source install/setup.bash` first or `colcon test`. Many `dataset/tests/*` deliberately avoid ROS imports so they run in pure-Python envs.
 
-Every ROS-dependent module now self-skips, so `rdfp/dataset/tests/` is green in both environments — **327 passed / 12 skipped** without ROS, **386 passed / 3 skipped** with it (2026-11-30, 같은 DB · PyAV 조건). Keep it that way when adding tests: guard with `pytest.importorskip('<ros pkg>')` **above** the `rdfp.*` imports (marking the shadowed imports `# noqa: E402`), or `pytest.mark.skipif` a single test when the rest of the module is ROS-free. Without a guard the module raises at collection and **aborts the entire run**, not just itself.
+Every ROS-dependent module now self-skips, so `rdfp/dataset/tests/` is green in both environments — **338 passed / 12 skipped** without ROS, **397 passed / 3 skipped** with it (2026-11-30, 같은 DB · PyAV 조건). Keep it that way when adding tests: guard with `pytest.importorskip('<ros pkg>')` **above** the `rdfp.*` imports (marking the shadowed imports `# noqa: E402`), or `pytest.mark.skipif` a single test when the rest of the module is ROS-free. Without a guard the module raises at collection and **aborts the entire run**, not just itself.
 
 The dependency is often *transitive* — e.g. `ingest/test_filters.py` tests pure-Python filter logic but `pipeline` pulls in `sensor_msgs`, and `test_topic_message_replayer.py` stubs every ROS object yet the module under test imports `builtin_interfaces` at top level.
 

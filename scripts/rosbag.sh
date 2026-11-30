@@ -77,7 +77,8 @@ Options:
                          env SPLIT_DURATION_SEC). This is not a total time limit.
   --config FILE          Dataset config that 'import' will use later. Only used
                          for the check below.
-                         Default: $RDFP_HOME/config/dataset_config.yaml
+                         Default: $RDFP_DATASET_CONFIG, else
+                         $RDFP_HOME/config/dataset_config.yaml
   -h, --help             Show this help.
 
 Before recording, warns when that dataset config would not import some of the
@@ -170,9 +171,10 @@ cmd_record() {
   if [ -n "${split}" ] && ! [[ "${split}" =~ ^[1-9][0-9]*$ ]]; then
     usage_error "record: --split-duration must be a positive integer (seconds): '${split}'"
   fi
-  # 기본 설정 경로는 `import` 와 같은 규칙이다 (`rdfp.dataset.cli_common.DEFAULT_CONFIG_FILE_PATH`).
+  # 기본 설정 경로는 `import` 와 같은 규칙이다 (`rdfp.dataset.cli_common.default_config_path` —
+  # RDFP_DATASET_CONFIG, 없으면 RDFP_HOME 의 config/dataset_config.yaml).
   if [ -z "${config}" ]; then
-    config="${RDFP_HOME:-.}/config/dataset_config.yaml"
+    config="${RDFP_DATASET_CONFIG:-${RDFP_HOME:-.}/config/dataset_config.yaml}"
   elif [ "${config_given}" = 1 ] && [ ! -f "${config}" ]; then
     usage_error "record: dataset config not found: ${config}"
   fi
@@ -215,14 +217,19 @@ cmd_import() {
     prev="$a"
     pass+=("$a")
   done
-  if [ "${config_given}" = 0 ] && [ -z "${RDFP_ROSBAG_DIR:-}" ]; then
+  # RDFP_DATASET_CONFIG 는 사람이 고른 설정이라 --config 와 같이 본다 — 이 검사는 워크스페이스 기본
+  # 설정이 쓰일 때만 의미가 있다.
+  if [ "${config_given}" = 0 ] && [ -z "${RDFP_DATASET_CONFIG:-}" ] && [ -z "${RDFP_ROSBAG_DIR:-}" ]; then
     usage_error "import: RDFP_ROSBAG_DIR is not set, so the default dataset config would look for bags under its own fallback (\$HOME/rosbag). Run 'rdfp_env', or pass --config."
   fi
   require_ros2
   if [ "${check}" = 0 ]; then
     exec ros2 run rdfp import "${pass[@]}"
   fi
-  [ -n "${config}" ] || usage_error "import --check needs --config (the checker reads the run log and the DB from it)"
+  # 점검기에도 적재가 쓴 것과 같은 설정을 준다 — --config 가 없으면 `import` 와 같은 규칙으로 고른다
+  # (RDFP_DATASET_CONFIG, 없으면 RDFP_HOME 의 config/dataset_config.yaml).
+  [ -n "${config}" ] || config="${RDFP_DATASET_CONFIG:-${RDFP_HOME:-.}/config/dataset_config.yaml}"
+  [ -f "${config}" ] || usage_error "import --check: dataset config not found: ${config} (the checker reads the run log and the DB from it)"
 
   local summary start end rc
   summary="$(mktemp)"

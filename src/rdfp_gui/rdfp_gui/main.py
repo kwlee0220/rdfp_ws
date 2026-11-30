@@ -11,7 +11,7 @@ import argparse
 import logging
 import sys
 
-from rdfp.dataset.cli_common import (DEFAULT_CONFIG_FILE_PATH, LOG_LEVEL_CHOICES,
+from rdfp.dataset.cli_common import (DATASET_CONFIG_ENV, DEFAULT_CONFIG_FILE_PATH, LOG_LEVEL_CHOICES,
                                      configure_logging)
 
 
@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog='dataset-gui',
         description='rdfp 데이터셋 관리 GUI — bag 토픽 · DB 테이블 · 매핑 · import · 에피소드 · export')
-    p.add_argument('--config', help=f'dataset_config.yaml (기본: {DEFAULT_CONFIG_FILE_PATH})')
+    p.add_argument('--config', help=f'dataset_config.yaml (기본: ${DATASET_CONFIG_ENV}, 없으면 {DEFAULT_CONFIG_FILE_PATH})')
     p.add_argument('--log-level', choices=LOG_LEVEL_CHOICES, default='info')
     return p
 

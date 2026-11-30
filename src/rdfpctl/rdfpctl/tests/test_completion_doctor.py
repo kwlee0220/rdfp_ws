@@ -7,7 +7,8 @@ import subprocess
 import pytest
 
 from rdfpctl.completion import bash_script, candidates
-from rdfpctl.doctor import FAIL, OK, WARN, check_env, check_installed_only, check_shadowing, dsn_env_name, mask
+from rdfpctl.doctor import (FAIL, OK, WARN, check_dataset_config, check_env, check_installed_only, check_shadowing,
+                            dsn_env_name, mask)
 
 
 def test_candidates():
@@ -67,3 +68,19 @@ def test_missing_required_modules_fail():
     status = {c.name: c.status for c in check_env(info, 'RDFP_DB_DSN')}
     assert status['jsonschema'] == FAIL and status['psycopg'] == FAIL
     assert status['av'] == WARN and status['PySide6'] == WARN
+
+
+def test_dataset_config_check():
+    """`--config` 없이 쓰일 설정 — 근거를 보이고, 없거나 못 읽으면 FAIL 이다(낡은 회차 파일이 그렇다)."""
+    ok = check_dataset_config({'path': '/ws/config/dataset_config.yaml', 'source': 'default',
+                               'exists': True, 'error': None})
+    assert ok.status == OK and '(default)' in ok.detail
+    gone = check_dataset_config({'path': '/d/dataset.yaml', 'source': 'RDFP_DATASET_CONFIG',
+                                 'exists': False, 'error': None})
+    assert gone.status == FAIL and 'RDFP_DATASET_CONFIG' in gone.fix
+    stale = check_dataset_config({'path': '/d/dataset.yaml', 'source': 'RDFP_DATASET_CONFIG',
+                                  'exists': True, 'error': 'topics_file not found: /x.list'})
+    assert stale.status == FAIL and 'topics_file' in stale.detail
+    broken = check_dataset_config({'path': None, 'source': None, 'exists': False,
+                                   'error': 'cannot import rdfp: postgresql://u:pw@h/db'})
+    assert broken.status == FAIL and 'pw' not in broken.detail

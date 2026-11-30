@@ -32,8 +32,8 @@ import os
 import sys
 
 from .cli_common import (
-    add_common_args, configure_logging, load_dataset_or_fail,
-    resolve_config_path,
+    DATASET_CONFIG_ENV, SOURCE_ENV, add_common_args, choose_config_path, configure_logging,
+    default_config_path, load_dataset_or_fail,
 )
 from .db.config import DEFAULT_DSN_ENV, DbConfig, resolve_dsn
 from .db.initialize import initialize_schema
@@ -47,7 +47,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_common_args(p)
     p.add_argument('--config',
                    help='path to dataset_config.yaml (uses db.dsn_env + db.schema). '
-                        'If omitted, $RDFP_HOME/config/dataset_config.yaml '
+                        f'If omitted, ${DATASET_CONFIG_ENV}, else $RDFP_HOME/config/dataset_config.yaml '
                         '(./config/dataset_config.yaml without RDFP_HOME) is used when present.')
     # 기본값을 두지 않는다 — None 이어야 "명시하지 않았다"를 알고 설정 값을 쓸 수 있다.
     p.add_argument('--dsn-env', default=None,
@@ -72,7 +72,18 @@ def main(argv: list[str] | None = None) -> int:
 
 def cmd_init_db(args: argparse.Namespace) -> int:
     """`init-db` 명령: schema.sql 을 대상 DB 에 적용한다."""
-    config_path = resolve_config_path(args)
+    # 설정은 선택이다 — 없으면 DB 기본값(DSN 변수 · public)으로 만든다. 그래서 `resolve_config_path`
+    # (못 찾으면 오류)를 쓰지 않는다. 단 **RDFP_DATASET_CONFIG 가 없는 파일을 가리키면 멈춘다** —
+    # 사람이 고른 설정의 DB 대신 기본 DB 에 스키마를 만들면 안 된다.
+    path, source = choose_config_path(args.config)
+    if path is None and source == SOURCE_ENV:
+        logging.error('%s points to a missing file: %s', DATASET_CONFIG_ENV, default_config_path()[0])
+        return 2
+    if path is None:
+        logging.info('no dataset config found (%s) - using db defaults', default_config_path()[0])
+    else:
+        logging.info('using config: %s (%s)', path, source)
+    config_path = str(path) if path is not None else None
     if config_path is not None:
         cfg = load_dataset_or_fail(config_path)
         if cfg is None:

@@ -34,7 +34,7 @@ import os
 import shlex
 import sys
 
-from .cli_common import (DEFAULT_CONFIG_FILE_PATH, add_common_args, add_config_arg,
+from .cli_common import (add_common_args, add_config_arg,
                          configure_logging, load_dataset_or_fail, resolve_config_path)
 from .db.connection import open_connection
 from .export.writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, LABEL_COMMAND,
@@ -171,8 +171,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return rc
     config_path = resolve_config_path(args)
     if config_path is None:
-        LOG.error('no --config given and default config not found: %s',
-                  DEFAULT_CONFIG_FILE_PATH)
         return 2
     return cmd_export(args, config_path)
 

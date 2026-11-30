@@ -29,7 +29,7 @@ from rclpy.node import Publisher
 from robot_control.moveit.servo_client import ServoClient
 
 from .cli_common import (
-    DEFAULT_CONFIG_FILE_PATH, add_common_args, add_config_arg,
+    add_common_args, add_config_arg,
     configure_logging, load_dataset_or_fail, resolve_config_path,
 )
 from .db.connection import open_connection
@@ -272,9 +272,6 @@ def main(argv: list[str] | None = None) -> int:
 
     config_path = resolve_config_path(args)
     if config_path is None:
-        logging.error(
-            'no --config given and default config not found: %s',
-            DEFAULT_CONFIG_FILE_PATH)
         return 2
 
     try:

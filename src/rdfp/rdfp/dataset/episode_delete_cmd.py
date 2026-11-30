@@ -26,7 +26,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .cli_common import (DEFAULT_CONFIG_FILE_PATH, add_common_args, add_config_arg,
+from .cli_common import (add_common_args, add_config_arg,
                          configure_logging, load_dataset_or_fail, resolve_config_path)
 from .db.connection import open_connection
 from .inspect.db_inspect import (EpisodeSummary, delete_episodes, episode_summaries,
@@ -76,8 +76,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_logging(args.log_level)
     config_path = resolve_config_path(args)
     if config_path is None:
-        logging.error('no --config given and default config not found: %s',
-                      DEFAULT_CONFIG_FILE_PATH)
         return 2
     return cmd_episode_delete(args, config_path)
 
