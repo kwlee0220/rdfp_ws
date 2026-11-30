@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+import time
+
 import pytest
 
 # fastapi.testclient 는 httpx 를 요구한다. 없는 환경에서도 이 모듈만 조용히 빠져야
@@ -370,7 +372,8 @@ def test_resource_conflict_returns_409_with_retry_after(client: TestClient,
                                                         runtime: FakeRuntime) -> None:
     first = client.post(f'{BASE}/operations/move_to_pose', json={}).json()
     sid = first['session_endpoint'].rsplit('/', 1)[-1]
-    runtime.sessions.update(sid, planned_duration_ms=20000)
+    # 남은 시간은 실행을 시작한 뒤에만 계산된다 — 계획 중에는 근거가 없어 헤더가 없다.
+    runtime.sessions.update(sid, planned_duration_ms=20000, execution_started_at=time.time())
 
     res = client.post(f'{BASE}/operations/move_to_pose', json={})
 

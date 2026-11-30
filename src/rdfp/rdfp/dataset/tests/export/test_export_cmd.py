@@ -141,7 +141,10 @@ def test_reexec_uses_the_variable_as_a_command_prefix(no_lerobot, monkeypatch) -
     assert env['PYTHONPATH'] == export_cmd._rdfp_root()      # ROS 의 PYTHONPATH 를 물려주지 않는다
 
 
-def test_without_the_variable_it_stops_with_a_reason(no_lerobot, caplog) -> None:
+def test_without_the_variable_it_stops_with_a_reason(no_lerobot, caplog, monkeypatch) -> None:
+    # ROS 의 pytest 플러그인(launch_testing)이 로거 클래스를 LaunchLogger 로 바꿔 propagate 가
+    # False 가 된다 — 그대로면 root 의 caplog 까지 안 올라간다.
+    monkeypatch.setattr(export_cmd.LOG, 'propagate', True)
     assert export_cmd.reexec_for_lerobot(['--out', 'x']) == 2
     assert no_lerobot == []
     assert export_cmd.LEROBOT_PYTHON_ENV in caplog.text
