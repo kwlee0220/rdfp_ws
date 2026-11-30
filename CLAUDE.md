@@ -172,6 +172,8 @@ Every ROS-dependent module now self-skips, so `rdfp/dataset/tests/` is green in 
 
 The dependency is often *transitive* — e.g. `ingest/test_filters.py` tests pure-Python filter logic but `pipeline` pulls in `sensor_msgs`, and `test_topic_message_replayer.py` stubs every ROS object yet the module under test imports `builtin_interfaces` at top level.
 
+**ROS 를 source 한 셸의 pytest 에서는 `caplog` 가 다른 모듈의 로그를 못 받을 수 있다.** apt 의 pytest 플러그인 `launch_testing` 이 시작할 때 `launch` 를 import 하고, 그때 로거 클래스가 `launch.logging.LaunchLogger` 로 바뀐다. 그 뒤 만들어진 모듈 로거(`logging.getLogger(__name__)`)는 `propagate=False` 라 root 에 붙은 caplog 핸들러까지 올라가지 않는다 — 기록은 stderr(`Captured stderr call`)에만 남고 `caplog.text` 는 비어, **로그는 났는데 단언만 실패한다.** pytest 밖에서는 평범한 `logging.Logger` 라 재현되지 않는다. 그 테스트 안에서 `monkeypatch.setattr(<module>.LOG, 'propagate', True)` 를 하거나 `caplog.handler` 를 그 로거에 직접 붙인다(`test_export_cmd.py` 가 선례). `-p no:launch_testing` 은 답이 아니다 — 같은 플러그인 묶음의 다른 진입점이 `unknown hook` 으로 pytest 를 멈춘다.
+
 ## Coding Conventions
 
 - 코드 주석(inline comments, docstring)은 한국어로 작성한다. 문장은 "~한다"(평서문) 형식을 사용한다.
