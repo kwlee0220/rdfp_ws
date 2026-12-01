@@ -12,7 +12,7 @@ from typing import Optional
 
 from dataclasses import dataclass, field
 
-# 환경 종류 (rdfpctl 가이드 8.1.1절). `ws` 는 `.rdfprc` 를 source 한 뒤 넘기고, `none` 은 그대로 넘긴다.
+# 환경 종류 (rdfpctl 가이드 8.1.1절). `ws` 는 `.rdfprc` 를 source 한 뒤 넘기고, `-` 는 그대로 넘긴다.
 ENV_WS = 'ws'
 ENV_NONE = '-'
 
@@ -91,16 +91,16 @@ TWIN_ID = Positional('id', '트윈 id', TWIN_IDS)
 
 TARGETS: tuple[Target, ...] = (
     Target('sim', '시뮬레이터', (
-        Action('isaac', (_script('run_isaac_sim.sh'),), ENV_WS, 'Isaac Sim 을 띄운다 (--gui | --headless)'),
+        Action('isaac', (_script('run_isaac_sim.sh'),), ENV_WS, 'Isaac Sim 을 시작한다 (--gui | --headless)'),
     )),
     Target('stack', '로봇 스택', (
-        Action('up', (_script('run_{backend}.sh'),), ENV_WS, '로봇 스택을 띄운다', (BACKEND,)),
-        Action('down', (_script('kill_stack.sh'),), ENV_NONE, '스택을 내린다 (--dry-run | --isaac | --ros)'),
-        Action('nodes', (_script('list_rdfp_nodes.sh'),), ENV_WS, '떠 있는 rdfp 노드 목록'),
-        Action('topics', (_script('list_rdfp_topics.sh'),), ENV_WS, '떠 있는 rdfp 토픽 목록'),
+        Action('up', (_script('run_{backend}.sh'),), ENV_WS, '로봇 스택을 시작한다', (BACKEND,)),
+        Action('down', (_script('kill_stack.sh'),), ENV_NONE, '스택을 종료한다 (--dry-run | --isaac | --ros)'),
+        Action('nodes', (_script('list_rdfp_nodes.sh'),), ENV_WS, '실행 중인 rdfp 노드 목록'),
+        Action('topics', (_script('list_rdfp_topics.sh'),), ENV_WS, '실행 중인 rdfp 토픽 목록'),
     )),
     Target('twin', '로봇 트윈 (REST 게이트웨이)', (
-        Action('up', (_script('run_robot_twin.sh'), '--twin', '{id}'), ENV_WS, '트윈을 띄운다', (TWIN_ID,)),
+        Action('up', (_script('run_robot_twin.sh'), '--twin', '{id}'), ENV_WS, '트윈을 시작한다', (TWIN_ID,)),
     )),
     Target('collect', '수집', (
         Action('start', (_script('{collect_script}'),), ENV_WS,
@@ -116,32 +116,32 @@ TARGETS: tuple[Target, ...] = (
     Target('bag', 'rosbag', (
         Action('record', (_script('rosbag.sh'), 'record'), ENV_WS, '녹화한다 (Ctrl+C 로 끝낸다)'),
         Action('episodes', (_script('rosbag.sh'), 'list-episodes'), ENV_WS, 'bag 의 에피소드 목록'),
-        Action('import', (_script('rosbag.sh'), 'export'), ENV_WS, 'bag 목록에서 고른 에피소드만 DB 에 적재한다'),
+        Action('import', (_script('rosbag.sh'), 'export'), ENV_WS, 'bag 목록에서 선택한 에피소드만 DB 에 적재한다'),
         Action('topics', (_script('rosbag.sh'), 'list-topics'), ENV_WS, 'bag 의 토픽 목록'),
-        Action('delete', (_script('rosbag.sh'), 'delete'), ENV_WS, '고른 에피소드의 bag 을 지운다'),
-        Action('clear', (_script('rosbag.sh'), 'clear'), ENV_WS, '녹화가 끝난 bag 을 전부 지운다'),
+        Action('delete', (_script('rosbag.sh'), 'delete'), ENV_WS, '선택한 에피소드를 bag 에서 삭제한다'),
+        Action('clear', (_script('rosbag.sh'), 'clear'), ENV_WS, '녹화가 끝난 bag 을 전부 삭제한다'),
     )),
     Target('import', '적재 (bag → DB)', (
-        Action(None, (_script('rosbag.sh'), 'import'), ENV_WS, '쌓인 bag 전체를 적재한다'),
+        Action(None, (_script('rosbag.sh'), 'import'), ENV_WS, '적재 대기 중인 bag 전체를 적재한다'),
         Action('check', ('python3', _script('check_import.py')), ENV_WS, '적재 한 번의 결과를 점검한다'),
     )),
     Target('db', '데이터셋 DB', (
         Action('init', ('ros2', 'run', 'rdfp', 'init-db'), ENV_WS, '스키마를 만든다'),
         Action('stats', ('ros2', 'run', 'rdfp', 'stats'), ENV_WS, '테이블별 행 수'),
         Action('episodes', ('ros2', 'run', 'rdfp', 'list'), ENV_WS, '적재된 에피소드 목록'),
-        Action('delete', ('ros2', 'run', 'rdfp', 'episode-delete'), ENV_WS, '에피소드를 지운다'),
+        Action('delete', ('ros2', 'run', 'rdfp', 'episode-delete'), ENV_WS, '에피소드를 삭제한다'),
         Action('mapping', ('ros2', 'run', 'rdfp', 'mapping', '{command}'), ENV_WS, '동적 매핑 관리',
                (Positional('command', '매핑 명령', MAPPING_ACTIONS),)),
         Action('clear', (_script('clear_dataset.sh'),), ENV_WS, 'DB 스키마를 비운다'),
     )),
     Target('recordings', '레코더 영상', (
         Action('prune', ('ros2', 'run', 'rdfp', 'recordings-prune'), ENV_WS,
-               'DB 에도 bag 에도 짝이 없는 레코더 mp4 를 지운다'),
+               'DB 와 bag 어디에도 대응하지 않는 레코더 mp4 를 삭제한다'),
     )),
     Target('data', '수집 데이터 전체', (
-        Action('reset', ('bash', _script('reset_dataset.sh')), ENV_WS, 'DB · bag · 레코더 mp4 · 학습 샘플을 전부 지운다'),
+        Action('reset', ('bash', _script('reset_dataset.sh')), ENV_WS, 'DB · bag · 레코더 mp4 · 학습 샘플을 전부 삭제한다'),
     )),
-    Target('export', '학습 샘플 export', (
+    Target('export', '학습 샘플 내보내기', (
         Action(None, ('ros2', 'run', 'rdfp', 'export'), ENV_WS, '학습 샘플 트리를 만든다'),
     )),
     Target('replay', '에피소드 재생', (

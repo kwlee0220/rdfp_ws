@@ -7,8 +7,8 @@
 맡는다 — [데이터셋_적재_운영_가이드.md](데이터셋_적재_운영_가이드.md).
 
 영상은 rosbag 경로가 아니다 — Isaac 수집에서는 카메라 영상을 `rdfp_image_recorder` 가 mp4 로 따로 남긴다
-([rdfp_image_recorder_node_guide.md](rdfp_image_recorder_node_guide.md)). 기본 토픽 목록(mock)에는 이미지 토픽도 포함되어
-있으므로, 선택한 목록에 따라 bag 에 이미지가 기록될 수 있다(§3.5).
+([rdfp_image_recorder_node_guide.md](rdfp_image_recorder_node_guide.md)). 기본 토픽 목록에는 이미지 토픽이 없지만,
+다른 목록을 고르면 bag 에 이미지가 기록될 수 있다(§3.5).
 
 > **명령 표기** — 이 문서의 명령은 통합 명령 `rdfpctl`([가이드](../rdfpctl_사용자_가이드.md))로 적는다. `rdfp_env`(또는 `source .rdfprc`)를 켠 셸에서는 이름만으로, 켜기 전에는 `~/development/ros/rdfp_ws/scripts/rdfpctl` 로 부른다. 하위 명령의 환경(`.rdfprc`)은 `rdfpctl` 이 켜고, 실제로 무엇을 실행하는지는 `rdfpctl --dry-run <명령>` 이 보여 준다. `$RDFP_DATA_ROOT` 같은 인자 속 변수는 부르는 셸이 펼치므로 그 셸에도 `.rdfprc` 가 켜져 있어야 한다. 이 문서는 `rosbag.sh` 의 설명서라 절 제목 · 옵션 설명 · 오류 메시지는 하위 명령의 이름(`record` · `list-episodes` · `export` …)을 쓴다 — `rdfpctl` 의 이름이 다른 것은 `bag import`(= `export`) · `bag topics` · `bag episodes` 다. 이 문서의 명령이 넘기는 하위 명령은 다음과 같다.
 >
@@ -187,7 +187,7 @@ MCAP 패키지 검사는 `dpkg -s ros-humble-rosbag2-storage-mcap` 으로 고정
 
 목록 파일은 패키지 `config/` 가 아니라 **워크스페이스 루트 [config/](../../config/)** 에 있다 — `colcon build` 로 설치되지 않는다.
 
-목록은 [config/recording_topics.list](../../config/recording_topics.list) **하나이고 모든 백엔드(mock · Isaac · 펑션베이)가
+목록은 [config/recording_topics.list](../../config/recording_topics.list) **하나이고 모든 백엔드(Isaac · 펑션베이)가
 쓴다** — `record` 의 기본값이다. 2026-10-18 까지 Isaac 판(`recording_topics_isaac.list`)이 따로 있었는데, 갈리는 것이 카메라
 토픽뿐이었고 카메라를 어느 백엔드에서도 bag 에 담지 않게 되어(아래 ⚠️) 합쳤다.
 

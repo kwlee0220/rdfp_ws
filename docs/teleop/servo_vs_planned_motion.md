@@ -175,7 +175,7 @@ ros2 launch robot_control panda_isaac.launch.py \
 
 수정은 **JTC 가 있는 스택**에만 적용된다. 펑션베이는 ros2_control 없이 `/input/panda_joint`
 로 곧장 나가므로 ② 가 없고, ① 만 붙이려면 `controller_state` 를 대신할 명령 위치 소스가
-필요하다 — 미착수. mock 은 물리가 없어 처짐 자체가 없다.
+필요하다 — 미착수.
 
 ## 5. 그래서 어떻게 하나
 
@@ -183,7 +183,7 @@ ros2 launch robot_control panda_isaac.launch.py \
 |---|---|
 | 물체를 들고 정해진 자리로 옮긴다 | 트윈 `move_linear` (좌표를 `scene_objects` 에서 읽는다) — 목표가 있어 처짐이 추종 오차로만 남는다 |
 | 물체를 놓을 높이를 정확히 맞춘다 | 트윈 `move_linear` + **쥔 뒤 물린 위치 실측** |
-| 물체를 든 채 손으로 조금 옮긴다 | Isaac: `teleop_keyboard` (servo) — 수정 후 옆샘 1 mm 안. **펑션베이·mock 은 여전히 servo 로 옮기지 않는다** |
+| 물체를 든 채 손으로 조금 옮긴다 | Isaac: `teleop_keyboard` (servo) — 수정 후 옆샘 1 mm 안. **펑션베이는 여전히 servo 로 옮기지 않는다** |
 | 자유 공간에서 눈대중으로 자세를 잡는다 | `teleop_keyboard` (servo) |
 | 정해진 자세로 복귀한다 | `move_to_named_target` (`teleop_keyboard` 의 `/`) |
 
@@ -255,8 +255,7 @@ ros2 service call /servo_node/start_servo std_srvs/srv/Trigger   # 다시 쓸 �
 (§6 무명령 흐름) 이며, 둘 다 값을 **판정하지 않는다** — 표를 채우는 도구다. 스택이 없으면
 종료 코드 2 로 멈춘다.
 
-소요 시간: 준비 10 분 + 측정 15 분. Isaac 이 대상이다. 펑션베이·mock 에서도 돌지만 mock 은
-물리가 없어 A 가 성립하지 않는다.
+소요 시간: 준비 10 분 + 측정 15 분. Isaac 이 대상이다. 펑션베이에서도 돈다.
 
 ### A-0. 준비
 

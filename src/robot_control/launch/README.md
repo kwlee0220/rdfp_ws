@@ -560,7 +560,7 @@ Gazebo 만 프로파일이 없어 인자 넷을 손으로 맞춘다 (같은 §6.
 
 robot twin(REST) 을 함께 쓰려면 이 launch 위에 `ros2 run robot_twin robot_twin --config <파일>` 을 띄운다.
 트윈마다 설정 파일이 다르다 — `robot_twin/config/twins/<id>.yaml` 이고 `./scripts/run_robot_twin.sh --twin <id>` 로
-띄운다(mock `mock01`, Isaac `panda01`, 펑션베이 `rdfp01`). 클라이언트는 그 id 를 넘긴다. 세션/에피소드 연산은
+띄운다(Isaac `panda01`, 펑션베이 `rdfp01`). mock 스택용 트윈 설정은 없다(2026-12-01 삭제) — 필요하면 `--config <파일>` 로 준다. 클라이언트는 그 id 를 넘긴다. 세션/에피소드 연산은
 `rdfp` 패키지가 설치돼 있어야 동작한다 — [robot_twin/README.md](../../robot_twin/README.md).
 
 ---

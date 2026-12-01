@@ -147,7 +147,7 @@ rdfpctl twin up panda01                      # = ros2 run robot_twin robot_twin 
 백엔드는 `twin.backend: panda_isaac` 한 줄이 정하고 `moveit` 블록에는 `planning_group` 만 남는다 — 팔이 JTC 라 MoveGroup 액션으로 실행되므로 명령 채널을 따로 지정할 필요가 없다. **`arm_command_*` 가 보이면 옛 bridge 설정을 되살린 것이고, 그 조합은 설정 로드에서 `ValidationError` 로 거부되어 트윈이 아예 안 뜬다** — 조용히 어긋나지 않으므로 로그의 그 예외를 보면 된다.
 
 > **Isaac 트윈의 id 는 `panda01` 이다** (2026-10-25, 설정 `src/robot_twin/config/twins/panda01.yaml`).
-> 트윈은 환경마다 id 가 다르고(펑션베이 `rdfp01` · mock `mock01`) 포트는 셋 다 8801 이다. 그래서 **Isaac 에 붙는
+> 트윈은 환경마다 id 가 다르고(펑션베이 `rdfp01`) 포트는 둘 다 8801 이다. 그래서 **Isaac 에 붙는
 > 클라이언트는 id 를 넘겨야 한다** — 틀리면 HTTP 404 다. `run_collect_isaac.sh` · `robot-twin-stack` ·
 > `robot-twin-collect` · `robot-twin-pick` · `robot-twin-reset` 은 기본값이 `panda01` 이고, MCP 는
 > `claude --mcp-config .mcp_isaac.json` 으로 붙는다. 어느 환경인지는 여전히 트윈 메타

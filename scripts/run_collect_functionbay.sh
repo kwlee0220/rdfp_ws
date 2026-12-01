@@ -368,7 +368,7 @@ HEALTH="$(_twin_health)"
 [[ -n "$HEALTH" ]] || fail "트윈이 없다 ($TWIN_URL) — ./scripts/run_robot_twin.sh --twin $TWIN_ID 를 띄우거나 --with-stack 을 준다"
 grep -q '"move_group":"READY"' <<<"$HEALTH" \
     || fail "트윈의 move_group 이 준비되지 않았다: $HEALTH"
-# 트윈이 이 환경의 것인가. 트윈은 환경마다 id 가 달라(`rdfp01` · `panda01` · `mock01`) 다른
+# 트윈이 이 환경의 것인가. 트윈은 환경마다 id 가 달라(`rdfp01` · `panda01`) 다른
 # 환경의 트윈이 떠 있으면 대개 위 health 가 404 로 비어 걸리지만, **`RDFP_TWIN_ID` 를 바꿔 주면
 # 통과한다** — 그대로 가면 이 스택 위에서 엉뚱한 설정(명령 채널 ·
 # 시계)의 트윈이 에러 없이 명령을 낸다. 트윈 메타의 `backend` 로 가른다.

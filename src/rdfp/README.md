@@ -228,7 +228,7 @@ rdfpctl export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2
 
 ### 3.4 수집된 데이터 확인 및 재생
 
-#### 3.4.1 재생용 mock 스택 실행 (별도 터미널)
+#### 3.4.1 재생 전용 스택 실행 (별도 터미널)
 
 ```bash
 ros2 launch rdfp replay_panda_mock.launch.py
@@ -243,7 +243,7 @@ arm 을 구동하는 경로는 `replay_arm_path` 로 고른다 — `ee_twist`(�
 rdfpctl gui replay --config /data/rdfp/dataset.yaml --ros-args -p backend:=panda_mock
 ```
 
-`backend` 는 **필수**다 (기본값 없음). 붙을 스택에 맞춰 `panda_mock`(JTC) / `panda_mock_jgpc`(JGPC) 등을 준다.
+`backend` 는 **필수**다 (기본값 없음). 재생 전용 스택(`replay_panda_mock`)은 JTC 라 `panda_mock` 을 준다.
 
 ## 4. 의존성
 

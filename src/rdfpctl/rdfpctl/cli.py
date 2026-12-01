@@ -100,18 +100,18 @@ def describe(inv: Invocation, ws: Path) -> str:
 
 
 def general_help() -> str:
-    lines = [f'usage: {PROG} [--dry-run] <target> [<action>] [args…]', '', 'targets:']
+    lines = [f'사용법: {PROG} [--dry-run] <대상> [<동작>] [인자…]', '', '대상:']
     width = max(len(n) for n in [t.name for t in TARGETS] + list(BUILTINS)) + 2
     for target in TARGETS:
         actions = ' | '.join(target.action_names)
         if target.default is not None:
-            actions = ('(default)' + (' | ' + actions if actions else ''))
+            actions = ('(기본)' + (' | ' + actions if actions else ''))
         lines.append(f'  {target.name:<{width}}{target.summary} — {actions}')
     for name, summary in BUILTINS.items():
         lines.append(f'  {name:<{width}}{summary}')
-    lines += ['', f"'{PROG} <target> --help' lists its actions. "
-              f"'{PROG} <target> <action> --help' is the subcommand's own help.",
-              "Options after the action belong to the subcommand; '--' passes the rest verbatim."]
+    lines += ['', f"'{PROG} <대상> --help' 는 그 대상의 동작을, "
+              f"'{PROG} <대상> <동작> --help' 는 하위 명령의 도움말을 출력한다.",
+              "동작 뒤의 옵션은 하위 명령의 것이다. '--' 뒤의 인자는 해석하지 않고 그대로 전달한다."]
     return '\n'.join(lines)
 
 
@@ -121,7 +121,7 @@ def target_help(target: Target, ws: Optional[Path]) -> str:
     for act in target.actions:
         head = ' '.join([PROG, target.name] + ([act.name] if act.name else [])
                         + [f'<{p.name}>' for p in act.positionals])
-        lines.append(f'  {head} [args…]')
+        lines.append(f'  {head} [인자…]')
         lines.append(f'      {act.summary}')
         sample = {'ws': str(root)}
         for pos in act.positionals:
@@ -131,7 +131,7 @@ def target_help(target: Target, ws: Optional[Path]) -> str:
                 first = next(iter(pos.choices.values()))
                 sample.update({k: f'<{k}>' for k in first})
         lines.append(f"      → {' '.join(_format(part, sample) for part in act.argv)}"
-                     + ('' if act.env == ENV_WS else '   (no env setup)'))
+                     + ('' if act.env == ENV_WS else '   (환경 설정 없음)'))
     return '\n'.join(lines)
 
 

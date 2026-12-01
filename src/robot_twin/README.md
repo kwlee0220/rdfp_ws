@@ -10,7 +10,7 @@ flowchart LR
     Client["클라이언트 / LLM 에이전트"] <-->|REST API| Twin["robot_twin"]
     Config["트윈 YAML 설정"] --> Twin
     Twin <-->|상태 조회 · 동작 요청| Control["robot_control / MoveIt"]
-    Control <--> Backend["mock / Isaac Sim / FunctionBay"]
+    Control <--> Backend["Isaac Sim / FunctionBay"]
     Twin <-->|세션 · 에피소드 서비스| Collection["rdfp 수집 계층 (선택 사항)"]
 ```
 
@@ -21,14 +21,12 @@ ROS 토픽·서비스·액션을 사용한다. 수집 계층은 `robot_twin.back
 ## 실행 및 상태 확인
 
 ROS 2와 워크스페이스의 설치 환경을 불러오고, 사용할 백엔드의 제어 스택을 실행한다.
-**워크스페이스 루트에서** 사용할 트윈을 ID로 실행한다. `--twin`은 필수다 — 빠뜨리면 오류로 끝난다
-(예전처럼 mock 으로 뜨지 않는다).
+**워크스페이스 루트에서** 사용할 트윈을 ID로 실행한다. `--twin`은 필수다 — 빠뜨리면 오류로 끝난다.
 
 ```bash
 source install/setup.bash
 ./scripts/run_robot_twin.sh --twin rdfp01          # FunctionBay
 ./scripts/run_robot_twin.sh --twin panda01   # Isaac Sim
-./scripts/run_robot_twin.sh --twin mock01          # mock (쓰지 않을 계획)
 ```
 
 `--twin <ID>`는 설치본의 `install/robot_twin/share/robot_twin/config/twins/<ID>.yaml`을 바로 연다
@@ -120,14 +118,13 @@ HTTP 상태 코드만으로 성공을 판단하지 않는다.
 ## 백엔드 설정
 
 출하 트윈은 **환경마다 ID가 다르고 ID가 곧 파일 이름**이다(`config/twins/<ID>.yaml`, 2026-10-25). 노드 이름은 ID를
-따른다(`robot_twin_<ID>`). HTTP 포트(8801)는 셋이 같아 동시에 띄우지 않는다 — 실수로 둘을 띄우면 두 번째가 포트 충돌로 뜨지 않는다. 실행 모드는 `twin.backend`가
+따른다(`robot_twin_<ID>`). HTTP 포트(8801)는 둘이 같아 동시에 띄우지 않는다 — 실수로 둘을 띄우면 두 번째가 포트 충돌로 뜨지 않는다. 실행 모드는 `twin.backend`가
 참조하는 백엔드 프로파일에서 결정한다.
 
 | 설정 파일 | `twin.backend` | 실행 모드 | `use_sim_time` |
 |---|---|---|---|
 | [rdfp01.yaml](config/twins/rdfp01.yaml) | `panda_functionbay` | `jgpc` | `false` |
 | [panda01.yaml](config/twins/panda01.yaml) | `panda_isaac` | `jtc` | `true` |
-| [mock01.yaml](config/twins/mock01.yaml) (쓰지 않을 계획) | `panda_mock` | `jtc` | `false` |
 
 백엔드는 `twin` 아래에 둔다 — 팔 명령 채널만이 아니라 시계·고정물·중력 보상도 이 이름에서 나오기 때문이다.
 옛 자리(`moveit.backend`)는 받지 않고 기동 시 오류로 새 자리를 알려 준다. 예를 들어 Isaac 설정은 다음과 같다.
@@ -144,19 +141,16 @@ moveit:
 실행 모드, 명령 채널, 속도, 프레임 등 해당 프로파일에 정의된 기본값을 적용하며,
 트윈의 `moveit` 블록에 명시한 값이 프로파일보다 우선한다.
 `ros.use_sim_time`도 프로파일의 `use_sim_time`으로 채운다(트윈 YAML 의 `ros` 블록에 적으면 그 값이 우선한다).
-JGPC 기반 mock 스택(`panda_mock_jgpc`)을 사용하는 경우에는 `twin.backend: panda_mock_jgpc`로
-변경한다.
 
 백엔드별로 제공 기능과 입력 조건에도 차이가 있다.
 
-| 항목 | mock | Isaac Sim | FunctionBay |
-|---|---|---|---|
-| `reset_scene` | 계획 장면의 물체 재구성 | 기존 물체의 위치·자세 재설정 | 제공하지 않음 |
-| 장면 레시피 | `one_cube`, `cube_and_ball` | `two_objects`, `one_block`, `initial` | 해당 없음 |
-| `fixtures` 변수 | 없음 | 없음 | 고정물 정보 제공 |
-| `move_linear` 목표 프레임 | MoveIt 끝 링크 기준 | MoveIt 끝 링크 기준 | 기본 `grasp_center`; `frame` 입력으로 `panda_link8` 지정 가능 |
+| 항목 | Isaac Sim | FunctionBay |
+|---|---|---|
+| `reset_scene` | 기존 물체의 위치·자세 재설정 | 제공하지 않음 |
+| 장면 레시피 | `two_objects`, `one_block`, `initial` | 해당 없음 |
+| `fixtures` 변수 | 없음 | 고정물 정보 제공 |
+| `move_linear` 목표 프레임 | MoveIt 끝 링크 기준 | 기본 `grasp_center`; `frame` 입력으로 `panda_link8` 지정 가능 |
 
-mock과 Isaac의 연산 이름 목록은 같지만 장면 레시피와 동작 조건은 다르다.
 클라이언트는 접속한 트윈의 변수·연산 목록과 입력 스키마를 조회해 사용해야 한다.
 
 **자유 경로 계획(`move_to_pose`)과 임의 폭 그리퍼(`move_gripper`) 연산은 두지 않는다.**
@@ -249,8 +243,7 @@ Isaac의 `isaacsim.ros2.sim_control` 확장과 관련 서비스가 실행 중이
 오류 코드는 실패 단계에 따라 달라지므로 `INVALID_MOTION_PLAN`(`-2`)이나
 `START_STATE_INVALID`(`-26`) 하나로 충돌 원인을 단정하지 않는다.
 
-mock의 장면 초기화는 MoveIt 계획 장면에 물체를 배치한다. 반면 현재 Isaac 구성은
-`/scene/objects`의 조작 대상을 계획 장면에 동기화하지 않는다. 따라서 시뮬레이터의 물체가
+현재 Isaac 구성은 `/scene/objects`의 조작 대상을 계획 장면에 동기화하지 않는다. 따라서 시뮬레이터의 물체가
 물리적으로 존재한다는 사실과 MoveIt의 장애물 등록 여부를 구분해야 한다.
 
 | 백엔드 | 계획을 거치지 않는 복귀 경로 | 한계 |

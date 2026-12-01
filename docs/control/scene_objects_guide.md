@@ -323,7 +323,7 @@ Robot Twin REST API 는 물체 배열을 **물체 이름이 키인 JSON 객체**
 
 ### 5.2 scene 초기화와 배치 레시피 — 연산 `reset_scene`
 
-`mock01` · `panda01` 트윈에만 있다(펑션베이 트윈 `rdfp01` 에는 없다 — §4.5).
+`panda01`(Isaac) 트윈에만 있다(펑션베이 트윈 `rdfp01` 에는 없다 — §4.5).
 
 | 속성 | 설정값 및 설명 |
 |---|---|
@@ -336,19 +336,26 @@ Robot Twin REST API 는 물체 배열을 **물체 이름이 키인 JSON 객체**
 - **자원 락에 `arm`을 포함한 이유**: `scene`만 잠그면 리셋 실행 중에 팔이 작업 공간으로 진입할 수 있다. “팔이 멈춰 있는지”를 사전조건으로 검사하는 방식도 검사와 자원 점유 사이에 팔이 움직일 수 있는 TOCTOU 경쟁 조건을 남긴다. 따라서 리셋이 `scene`과 `arm`을 함께 점유하도록 한다.
 - **레시피 무작위 추출**: [`backends.py`](../../src/robot_twin/robot_twin/backends.py)의 `_sample_scene`이 `random.Random(seed)`로 값을 추출한다. 각 축의 좌표는 고정값 또는 `[최솟값, 최댓값]` 범위로 지정하며, 범위를 지정하면 그 구간의 균등분포에서 값을 추출한다. `yaw`(도 단위, z축 회전)도 같은 규칙을 따르며, 생략하면 회전 없음 `(0,0,0,1)`을 사용한다.
 
-다음은 트윈의 `reset_scene` 설정에 들어가는 `scenes` 부분의 예제다. 전체 설정에서의 위치는 [`mock01.yaml`](../../src/robot_twin/config/twins/mock01.yaml)을 참고한다.
+다음은 트윈의 `reset_scene` 설정에 들어가는 `scenes` 부분의 예제다. 전체 설정에서의 위치는 [`panda01.yaml`](../../src/robot_twin/config/twins/panda01.yaml)을 참고한다.
 
 ```yaml
 scenes:
-  one_cube:
+  one_block:
+    min_separation: 0.10           # 물체 쌍의 x·y 중심 거리 하한 (m, 선택)
     objects:
-      - name: cube_0
+      - name: block_a
         type: box
         size: [0.05, 0.05, 0.05]   # 메시지의 dimensions로 전달 (m)
-        x: [0.35, 0.55]            # 범위에서 균등 추출 (m)
-        y: [-0.15, 0.15]
-        z: 0.025                   # 고정값 (m)
+        x: [0.35, 0.52]            # 범위에서 균등 추출 (m)
+        y: [-0.14, 0.14]
+        z: 0.325                   # 고정값 (m)
         yaw: [0, 90]               # z축 회전 범위 (도); 생략 시 회전 없음
+      - name: cylinder_a
+        type: cylinder
+        size: [0.06, 0.03]         # [높이, 반지름]
+        x: 0.42
+        y: 0.10
+        z: 0.33
 ```
 
 현재 배치 레시피는 물체 위쪽에서 접근하는 파지 동작을 전제로 하므로 yaw 회전만 지정하고 roll 과 pitch 는 지정하지 않는다. 정육면체는 회전 대칭을 고려해 `[0, 90]`으로 범위를 잡고, 축대칭인 실린더는 yaw를 생략할 수 있다. 이는 레시피 작성 기준이며 샘플러가 대칭 범위를 자동으로 제한한다는 뜻은 아니다.
@@ -430,7 +437,7 @@ ORDER BY s.stamp_ts DESC;
 | 백엔드별 씬 설정 및 고정물 | `config/isaac_scene.json` · `config/functionbay_scene.json` · [`fixtures.py`](../../src/robot_control/robot_control/scene/fixtures.py) + `config/functionbay_fixtures.json` |
 | pose 합성 (ROS 비의존) | [`pose_math.py`](../../src/robot_control/robot_control/scene/pose_math.py) |
 | launch 헬퍼 | [`launch_helpers/scene.py`](../../src/robot_control/robot_control/launch_helpers/scene.py) |
-| Robot Twin 설정 및 핸들러 | `src/robot_twin/config/twins/` (`mock01.yaml`, `panda01.yaml`, `rdfp01.yaml`) · [`backends.py`](../../src/robot_twin/robot_twin/backends.py) (`_sample_scene`, `_reset_scene`) |
+| Robot Twin 설정 및 핸들러 | `src/robot_twin/config/twins/` (`panda01.yaml`, `rdfp01.yaml`) · [`backends.py`](../../src/robot_twin/robot_twin/backends.py) (`_sample_scene`, `_reset_scene`) |
 | 녹화 목록 · DB 적재 | [`recording_topics.list`](../../config/recording_topics.list) · [`writers/scene_objects.py`](../../src/rdfp/rdfp/dataset/db/writers/scene_objects.py) · [`readers/scene_objects.py`](../../src/rdfp/rdfp/dataset/db/readers/scene_objects.py) · [`schema.sql`](../../src/rdfp/rdfp/dataset/sql/schema.sql) |
 | 테스트 | `src/robot_control/robot_control/scene/tests/`, `isaac/tests/test_scene_state_node.py`, `functionbay/tests/test_scene_state.py` |
 

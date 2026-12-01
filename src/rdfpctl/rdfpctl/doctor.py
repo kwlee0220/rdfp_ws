@@ -241,7 +241,7 @@ def render(check: Check) -> str:
 
 def run_doctor(args: list[str], ws: Optional[Path]) -> int:
     parser = argparse.ArgumentParser(prog='rdfpctl doctor', description='환경 점검')
-    parser.add_argument('--db', action='store_true', help='DB 접속까지 시험한다')
+    parser.add_argument('--db', action='store_true', help='DB 접속까지 점검한다')
     opts = parser.parse_args(args)
     if ws is None:
         print(render(Check(FAIL, 'workspace', 'not found', 'run scripts/rdfpctl from the rdfp workspace')))

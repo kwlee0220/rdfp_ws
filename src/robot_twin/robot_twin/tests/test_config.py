@@ -18,7 +18,7 @@ MINIMAL: dict[str, Any] = {
     'moveit': {'move_group_mode': 'jtc'}
 }
 
-# 배포 설정(`config/twins/mock01.yaml`)의 그리퍼 연산과 같은 모양이다.
+# 배포 설정(`config/twins/panda01.yaml`)의 그리퍼 연산과 같은 모양이다.
 GRIPPER_BACKEND: dict[str, Any] = {'topic': '/gripper_cmds',
                                    'topic_type': 'rdfp_msgs/msg/GripperCommand',
                                    'result_variable': 'gripper_last_command_result'}
@@ -195,7 +195,7 @@ def test_shipped_config_derives_gripper_labels() -> None:
 
     단위 테스트가 전부 인라인 dict 라 실제 YAML 의 오타를 잡을 그물이 없었다.
     """
-    path = Path(__file__).resolve().parents[2] / 'config' / 'twins' / 'mock01.yaml'
+    path = Path(__file__).resolve().parents[2] / 'config' / 'twins' / 'panda01.yaml'
     if not path.exists():
         pytest.skip(f'shipped config not found: {path}')
 

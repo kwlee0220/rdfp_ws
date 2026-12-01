@@ -3,7 +3,7 @@
 Franka Emika Panda 로봇용 ROS 2 (Humble) 워크스페이스. 두 계층으로 나뉜다.
 
 - **제어 계층** — MoveIt2 계획 · 실행(JTC / JGPC), 그리퍼 · 카메라 · scene 상태, 백엔드
-  (mock · Isaac Sim · 펑션베이)별 스택, 그리고 제어 계층을 REST 로 노출하는 로봇 트윈.
+  (Isaac Sim · 펑션베이)별 스택, 그리고 제어 계층을 REST 로 노출하는 로봇 트윈.
   학습 데이터 수집 없이 **단독으로** 쓸 수 있다.
 - **수집 계층** — 위 스택 위에 얹어 모방 학습 데이터를 만든다. 세션 · 에피소드 생명주기,
   세션 구동 녹화(mp4), rosbag2 → PostgreSQL 적재, 학습 샘플 export, 재생 CLI · GUI, 텔레오퍼레이션.
@@ -99,8 +99,6 @@ source install/setup.bash        # 또는 rdfp_env
 
 ```bash
 # 제어 스택 — 백엔드마다 하나 (robot_control)
-ros2 launch robot_control panda_mock.launch.py         # mock hardware (JTC)
-ros2 launch robot_control panda_mock_jgpc.launch.py    # 위의 JGPC 판
 ros2 launch robot_control panda_isaac.launch.py        # Isaac Sim (topic_based_ros2_control)
 ros2 launch robot_control panda_functionbay.launch.py  # 펑션베이
 ros2 launch robot_control panda_gazebo.launch.py       # Gazebo (미검증 · 보류)
@@ -108,7 +106,7 @@ ros2 launch robot_control panda_gazebo.launch.py       # Gazebo (미검증 · �
 # 수집 계층 — 제어 스택 **위에** 다른 터미널에서 얹는다 (rdfp)
 ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac        # 또는 functionbay
 
-ros2 launch rdfp replay_panda_mock.launch.py           # 재생 모드 스택
+ros2 launch rdfp replay_panda_mock.launch.py           # 재생 전용 스택
 ```
 
 배선과 인자는 [제어 계열](src/robot_control/launch/README.md) · [수집 계열](src/rdfp/launch/README.md)
@@ -120,12 +118,12 @@ launch README, 얹는 절차는 [수집_계층_얹기_절차서.md](docs/collect
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `run_panda_mock.sh` · `run_panda_isaac.sh` · `run_panda_functionbay.sh` | 백엔드별 제어 스택 |
+| `run_panda_isaac.sh` · `run_panda_functionbay.sh` | 백엔드별 제어 스택 |
 | `run_isaac_sim.sh` | Isaac Sim 을 ROS 브리지가 살아 있는 환경으로 띄운다 |
-| `run_robot_twin.sh --twin <rdfp01\|panda01\|mock01>` | 로봇 트윈 :8801 — `config/twins/<id>.yaml` 을 연다. `--twin`(또는 `--config`)은 필수 |
+| `run_robot_twin.sh --twin <rdfp01\|panda01>` | 로봇 트윈 :8801 — `config/twins/<id>.yaml` 을 연다. `--twin`(또는 `--config`)은 필수 |
 | `run_collect_isaac.sh` · `run_collect_functionbay.sh` | 수집 계층 + rosbag 녹화 (`--with-stack` 이면 제어 스택 · 트윈까지). 에피소드 구동은 `robot-twin-collect` 가 따로 한다 |
 | `run_rdfp_panda_functionbay.sh` | 펑션베이 제어 스택 위에 **수집 계층만** 얹는다(녹화 없음) — 확인용 |
-| `run_replay_mock.sh` · `run_replay_gui.sh` | 재생 모드 스택(`replay_panda_mock`) · 재생 GUI |
+| `run_replay_mock.sh` · `run_replay_gui.sh` | 재생 전용 스택(`replay_panda_mock`) · 재생 GUI |
 | `run_dataset_gui.sh` | `rdfp_gui` 데이터셋 관리 GUI — 매핑 선 · stamp 진단 · 에피소드 점검 · Import · Export(npz). ROS 를 소싱한 셸에서 ([README](src/rdfp_gui/README.md)) |
 | `run_teleop_keyboard.sh` | 키보드 텔레오퍼레이션 |
 | `rosbag.sh <record\|list-episodes\|import\|export\|delete\|clear …>` | rosbag 녹화 · 조회 · 적재 · 삭제 통합 진입점 ([가이드](docs/collect/rosbag_명령_가이드.md)). 녹화 구현은 `record_rosbag.sh`(환경변수로만 설정을 받는다) |
@@ -146,7 +144,7 @@ ROS 패키지 · **설치본이 src 와 같은가** · robot-twin-client venv)�
 2026-10-25). `run_robot_twin.sh --twin <id>` 가 설치본의 그 파일을 바로 연다(**필수** — 기본값이 없다). 트윈을 더하거나
 뺄 때 스크립트는 고치지 않는다 — 파일을 넣거나 빼고 빌드한다. 파일 이름과 `twin.id` 가 다르면 기동을 거부하고, 없는
 id 를 주면 설치된 id 와 백엔드를 보여 준다. 클라이언트는 붙을 트윈의 id 를 넘긴다(Isaac 전용 CLI ·
-`run_collect_isaac.sh` 는 `panda01`, 펑션베이용은 `rdfp01` 이 기본값이다). 포트(8801)는 셋이 같아 동시에
+`run_collect_isaac.sh` 는 `panda01`, 펑션베이용은 `rdfp01` 이 기본값이다). 포트(8801)는 둘이 같아 동시에
 띄우지 않는다(실수로 둘을 띄우면 두 번째가 포트 충돌로 못 뜬다). 어느 환경인지는 `twin.backend` 가 정하고 트윈 메타(`GET /api/v1/robot_twins/<id>`)의
 `backend` 로 보인다 — 환경 전용 클라이언트(`robot-twin-stack` · `robot-twin-collect` · 수집 스크립트)가 이것을 확인한다.
 
@@ -154,17 +152,16 @@ id 를 주면 설치된 id 와 백엔드를 보여 준다. 클라이언트는 �
 |---|---|---|---|---|
 | `rdfp01.yaml` | `--twin rdfp01` | `panda_functionbay` | false | **없음** |
 | `panda01.yaml` | `--twin panda01` | `panda_isaac` | true | 있음 |
-| `mock01.yaml` (쓰지 않을 계획) | `--twin mock01` | `panda_mock` | false | 있음 |
 
 임의의 설정 파일은 `--config <path>` 로 주고, 그때는 `--twin` 을 함께 주지 않는다(그 파일의 `twin.id` ·
 `twin.backend` 가 정한다). `--backend` 와 옛 옵션 `--isaac` · `--functionbay` · `--fb` · `--mock` 은 없앴다(주면
 `--twin` 을 쓰라며 거부한다).
-세 파일 모두 `ros.domain_id: 31` 이다. **다른 로봇**(예: `panda02`)의 트윈을 함께 띄우려면 id · 노드 이름 · 포트에
+두 파일 모두 `ros.domain_id: 31` 이다. **다른 로봇**(예: `panda02`)의 트윈을 함께 띄우려면 id · 노드 이름 · 포트에
 더해 `ros.domain_id` 도 바꾸고 그 로봇의 스택도 같은 도메인으로 띄운다 — 토픽 이름이 절대 이름이라 같은 도메인의
 두 스택은 섞인다. **시계(`use_sim_time`)는 트윈 YAML 에 적지 않는다** — `twin.backend` 의 프로파일이 채우므로
 launch · 수집 계층과 늘 같은 값이다.
 
-`rdfp01.yaml`(펑션베이)은 펑션베이의 성질 때문에 mock · Isaac 과 네 가지가 다르다.
+`rdfp01.yaml`(펑션베이)은 펑션베이의 성질 때문에 Isaac 과 네 가지가 다르다.
 
 - **`reset_scene` 이 없다.** 펑션베이가 `/scene/reset` 을 제공하지 않아서다. 물체를 잃으면
   시뮬레이터를 재시작해야 한다.
@@ -222,7 +219,7 @@ ros2 run rdfp_gui dataset-gui --config config/dataset_config.yaml    # 또는 ./
 | `config/recording_topics.list` | 워크스페이스 루트 | rosbag 녹화 목록 — **모든 백엔드 공용**이고 `dataset_config.yaml` 의 `topics_file` 도 이것을 가리킨다 |
 | `config/backends/<이름>.yaml` | `robot_control` | 백엔드 프로파일 — arm 명령 채널 · servo · 카메라 · scene · `use_sim_time`. 펑션베이는 `sim_scene`(`r2` · `t1`) 한 줄이 솔버 · 그리퍼 규약 · 중력 보상을 함께 고른다 |
 | `config/image_pipeline.yaml` | `robot_control` | 카메라 · 뷰어 · 레코더 설정의 단일 출처 (해상도 · fps · 인코딩) |
-| `config/twins/<id>.yaml` (`rdfp01` · `panda01` · `mock01`) | `robot_twin` | 트윈이 노출할 변수 · 연산 선언 (mock · Isaac · 펑션베이). 차이는 [로봇 트윈](#로봇-트윈) |
+| `config/twins/<id>.yaml` (`rdfp01` · `panda01`) | `robot_twin` | 트윈이 노출할 변수 · 연산 선언 (Isaac · 펑션베이). 차이는 [로봇 트윈](#로봇-트윈) |
 
 워크스페이스 루트의 `config/` 는 패키지 share 에 **설치되지 않는다.** `dataset_config.yaml` 을
 다른 디렉터리로 복사하면 상대 경로인 `topics_file` 이 깨지므로 절대 경로로 바꾼다. 전체 대응표는
@@ -272,7 +269,7 @@ rdfp_ws/
 │   ├── control/  collect/  learning/  twin/  teleop/  backends/
 │   └── archive/                     # 이력 (갱신하지 않는다)
 ├── checklist_results/           # 펑션베이 인수 체크리스트 회차별 결과
-├── docker/                      # Gazebo · 재생 mock · 재생 GUI 컨테이너
+├── docker/                      # Gazebo · 재생 전용 스택 · 재생 GUI 컨테이너
 ├── data/                        # 검증 · 재생용 데이터 (설치되지 않는다)
 ├── build/  install/  log/       # colcon 산출물 (gitignored)
 ├── .mcp.json  .mcp_{isaac,functionbay}.json   # 트윈 MCP 서버 설정 (인자 없음 — 환경별 사본은 주석만 다르다)

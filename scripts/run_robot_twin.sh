@@ -4,7 +4,6 @@
 #
 #   ./scripts/run_robot_twin.sh --twin panda01          # Isaac 스택
 #   ./scripts/run_robot_twin.sh --twin rdfp01                 # 펑션베이
-#   ./scripts/run_robot_twin.sh --twin mock01                 # mock 스택 (쓰지 않을 계획이다)
 #   ./scripts/run_robot_twin.sh --twin panda01 --log-level debug   # 나머지 인자는 그대로 전달된다
 #   ./scripts/run_robot_twin.sh --config <path>                # 임의의 설정 파일
 #
@@ -59,7 +58,7 @@
 #     **펑션베이에는 `reset_scene` 이 없다** (`/scene/reset` 을 제공하지 않는다). 대신
 #     고정물 위치를 `fixtures` 변수로 낸다.
 #
-# 출하 트윈은 **환경마다 id 가 다르다** (2026-10-25) — `mock01` · `panda01` · `rdfp01`(펑션베이).
+# 출하 트윈은 **환경마다 id 가 다르다** (2026-10-25) — `panda01`(Isaac) · `rdfp01`(펑션베이).
 # 노드 이름은 id 를 따르고(`robot_twin_<id>`), 클라이언트는 붙을 트윈의 id 를 넘긴다(틀리면 404).
 # `http.port`(8801) 는 셋이 같아 동시에 띄우지 않는다 — 실수로 둘을 띄우면 두 번째가 포트 충돌로
 # 못 뜬다. 어느 환경인지는 `twin.backend` 가 말하고, 클라이언트는 트윈 메타

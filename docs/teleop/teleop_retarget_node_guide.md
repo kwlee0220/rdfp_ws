@@ -477,8 +477,8 @@ ros2 topic hz /leader/ee_pose
 ros2 topic hz /ee_pose            # 팔로워 — 스택이 ee_pose_node 를 띄웠는지
 ```
 
-팔로워 pose 는 `panda_mock` / `panda_mock_jgpc` 이 기동하는
-`ee_pose_publisher` 가 공급한다. `replay_panda_mock` 에는 **없으므로** 그 스택에서는
+팔로워 pose 는 제어 스택(`panda_isaac` / `panda_functionbay`)이 기동하는
+`ee_pose_publisher` 가 공급한다. 재생 전용 스택 `replay_panda_mock` 에는 **없으므로** 그 스택에서는
 retarget 을 쓸 수 없다.
 
 ### 7-3. engage 직후 팔이 튄다

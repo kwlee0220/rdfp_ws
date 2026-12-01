@@ -53,7 +53,7 @@ def test_implemented_operations_have_real_handlers() -> None:
         assert handler.__name__ != '_handler', f"'{name}' is still wired to _not_wired()"
 
 
-@pytest.mark.parametrize('twin', ['panda01', 'rdfp01', 'mock01'])
+@pytest.mark.parametrize('twin', ['panda01', 'rdfp01'])
 def test_shipped_twins_declare_only_operations_with_a_handler(twin: str) -> None:
     """선언만 하고 핸들러가 없는 연산은 카탈로그에 보이지만 부르면 실패한다 — 출하 설정에 두지 않는다.
 

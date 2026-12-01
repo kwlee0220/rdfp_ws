@@ -134,8 +134,8 @@ def test_shipped_isaac_config_loads():
     assert config.ros.use_sim_time is True
 
 
-def test_shipped_isaac_config_exposes_the_same_operations_as_mock():
-    """오퍼레이션 목록이 백엔드마다 갈리면 상위가 백엔드를 알아야 한다.
+def test_shipped_isaac_config_exposes_reset_scene():
+    """Isaac 트윈은 `reset_scene` 을 연다.
 
     `reset_scene` 은 한동안 Isaac 에서 빠져 있었다 — scene 이 USD 스테이지에 있어
     ROS 노드가 못 고친다고 봤기 때문이다. Isaac 6.0 이 표준
@@ -146,15 +146,10 @@ def test_shipped_isaac_config_exposes_the_same_operations_as_mock():
     from robot_twin.config import load_config
 
     isaac_path = _config_dir() / 'panda01.yaml'
-    mock_path = _config_dir() / 'mock01.yaml'
-    if not isaac_path.is_file() or not mock_path.is_file():
+    if not isaac_path.is_file():
         pytest.skip('배포 설정이 없는 트리 (installed)')
 
-    isaac = {op.name for op in load_config(str(isaac_path)).operations}
-    mock = {op.name for op in load_config(str(mock_path)).operations}
-    assert 'reset_scene' in isaac
-    assert isaac == mock, (
-        f'only in mock: {sorted(mock - isaac)}; only in isaac: {sorted(isaac - mock)}')
+    assert 'reset_scene' in {op.name for op in load_config(str(isaac_path)).operations}
 
 
 # ----- backend — 프로파일로 채우기 (`twin.backend` 가 내려보낸 값) ----------------
@@ -368,7 +363,7 @@ def test_sim_time_defaults_to_false_without_a_backend():
     assert cfg.ros.use_sim_time is False
 
 
-@pytest.mark.parametrize('name', ['mock01.yaml', 'panda01.yaml', 'rdfp01.yaml'])
+@pytest.mark.parametrize('name', ['panda01.yaml', 'rdfp01.yaml'])
 def test_shipped_configs_leave_sim_time_to_the_profile(name):
     """출하 설정은 시계를 적지 않는다 — 적으면 프로파일과 두 곳이 되어 다시 어긋날 수 있다."""
     import yaml
@@ -396,7 +391,7 @@ def test_twin_config_maps_a_legacy_backend_name():
 # ----- `twin.backend` 의 자리 ------------------------------------------------
 #
 # 백엔드는 트윈 전체의 속성이라 `twin` 아래에 둔다 — 팔 명령 채널만이 아니라 시계 · 고정물 ·
-# 중력 보상도 이 이름에서 나온다. 출하 트윈은 환경마다 id 가 다르지만(`mock01` · `panda01` ·
+# 중력 보상도 이 이름에서 나온다. 출하 트윈은 환경마다 id 가 다르지만(`panda01` ·
 # `rdfp01`) id 는 사용자가 바꿀 수 있으므로, 클라이언트는 트윈 메타의 `backend` 로 환경을 안다.
 
 def test_twin_backend_fills_the_moveit_section():
@@ -431,12 +426,11 @@ def test_unknown_twin_backend_is_rejected():
 
 
 @pytest.mark.parametrize('twin_id, backend', [
-    ('mock01', 'panda_mock'),
     ('panda01', 'panda_isaac'),
     ('rdfp01', 'panda_functionbay')
 ])
 def test_shipped_configs_share_one_port(twin_id, backend):
-    """출하 설정 셋은 **포트(8801)가 같다** — 동시에 띄우지 않는다.
+    """출하 설정 둘은 **포트(8801)가 같다** — 동시에 띄우지 않는다.
 
     실수로 둘을 띄우면 두 번째가 포트 충돌로 못 뜬다. id 는 환경마다 다르고(2026-10-25) 파일
     이름이 곧 id 이며, 노드 이름은 id 를 따른다.

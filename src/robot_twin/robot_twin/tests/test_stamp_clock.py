@@ -82,7 +82,7 @@ def test_catalog_reports_the_clock_and_null_for_no_stamp() -> None:
     assert catalog['named_targets']['stamp_clock'] is None
 
 
-@pytest.mark.parametrize('twin, expected', [('panda01', 'sim'), ('rdfp01', 'wall'), ('mock01', 'wall')])
+@pytest.mark.parametrize('twin, expected', [('panda01', 'sim'), ('rdfp01', 'wall')])
 def test_shipped_twins_resolve_topic_clocks(twin: str, expected: str) -> None:
     """출하 트윈은 예외 선언 없이 백엔드 시계를 따른다 — Isaac 은 발행 노드가 전부 `use_sim_time` 을 받는다."""
     pytest.importorskip('robot_control.backend_profiles')

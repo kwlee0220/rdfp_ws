@@ -30,7 +30,7 @@
 twin:
   # **id 가 곧 파일 이름이다** (2026-10-25) — 출하 설정은 `config/twins/<id>.yaml` 이고
   # `run_robot_twin.sh --twin <id>` 가 이 파일을 바로 연다. 파일 이름과 다르면 기동을 거부한다.
-  # 출하 트윈 셋(`mock01` · `panda01` · `rdfp01`)은 id 가 모두 다르고 포트(8801)는 같다 —
+  # 출하 트윈 둘(`panda01` · `rdfp01`)은 id 가 다르고 포트(8801)는 같다 —
   # 동시에 띄우지 않으며, 실수로 둘을 띄우면 두 번째가 포트 충돌로 못 뜬다. 노드 이름은 id 를
   # 따른다(`robot_twin_rdfp01`). 환경은 아래 `backend` 가 말하며, 클라이언트는 트윈 메타
   # (`GET /robot_twins/rdfp01`)의 `backend` 로 확인한다.
