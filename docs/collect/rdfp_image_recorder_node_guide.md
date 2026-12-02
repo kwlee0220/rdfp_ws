@@ -129,6 +129,8 @@ ls /data/rdfp/recordings/*.mp4
 | `encoder_mode` | `"auto"` | `auto`/`cpu`/`gpu` |
 | `queue_size` | `120` | FFMpegMp4Recorder 내부 프레임 큐 크기 |
 | `pending_queue_length` | `60` | 타임스탬프 경계 보상 큐 크기 (프레임 수) |
+| `image_reliability` | `auto` | 이미지 구독의 reliability. `auto` 는 발행자를 따른다 — 발행자가 모두 RELIABLE 이면 RELIABLE, 아니면 BEST_EFFORT. `reliable` · `best_effort` 로 고정할 수 있다 (§8) |
+| `image_queue_depth` | `50` | 이미지 구독 큐 깊이(KEEP_LAST). 콜백이 이 길이만큼 밀리면 RELIABLE 이어도 오래된 프레임이 덮인다 — 10 Hz 에서 50 은 5초 분량이다 (§8) |
 | `lossless` | `false` | 받은 이미지를 **추가 손실 없이** 담는다 — raw 는 `libx264rgb -qp 0`(RGB 무손실), `mjpeg` 는 JPEG 바이트 그대로(`-c:v copy`). 켜면 `bitrate` 와 하드웨어 인코더 선택은 쓰이지 않는다. `rdfp_collect` 는 `image_pipeline.yaml` 의 값(`true`)을 넘긴다 — [영상_무손실_보관.md](영상_무손실_보관.md) |
 | `bitrate` | `"4M"` | ffmpeg `-b:v`. `lossless` 가 꺼져 있을 때만 쓴다 |
 | `gop_size` | `0` | `0`이면 `fps*2` 적용. `mjpeg` 무손실에서는 쓰지 않는다 |
@@ -310,6 +312,7 @@ JSON Lines 파일. mp4 의 N번째 프레임과 sidecar 의 N번째 라인이 1:
 | `encoding` | string | `pixel_format`, mjpeg 이면 **압축 형식** | `bgr8`/`rgb8`/`jpeg` 등 |
 | `pixel_format` | string | 파라미터 | ffmpeg 에 넘긴 픽셀 포맷. `encoding` 과 갈릴 수 있다 |
 | `frame_id` | string | 첫 유효 이미지의 `header.frame_id` | TF 좌표계 이름 |
+| `qos_reliability` | string | 이미지를 구독한 reliability | `reliable` / `best_effort`. `best_effort` 면 큰 프레임이 빠졌을 수 있다 |
 | `is_bigendian` | bool | 첫 유효 이미지의 `is_bigendian` | 8-bit encoding 에서는 거의 항상 `false` |
 | `nframe` | int | 실제 기록된 프레임 수 | sidecar 라인 수와 동일 |
 | `start_ts` | object | **첫 프레임** stamp | `{sec, nanosec}`. **에피소드 시작이 아니다** — 그것은 `episode_key` 다. 프레임 0 개면 생략 |
@@ -335,8 +338,17 @@ JSON Lines 파일. mp4 의 N번째 프레임과 sidecar 의 N번째 라인이 1:
 
 | 토픽 | 타입 | QoS | 연결 방법 |
 |------|------|-----|-----------|
-| `image_topic` (기본 `camera/image_raw`) | `sensor_msgs/Image` **또는** `sensor_msgs/CompressedImage` | `sensor_data` (BEST_EFFORT, KEEP_LAST 5) | **`-p image_topic:=/<topic>`** — remap 이 아니다 |
+| `image_topic` (기본 `camera/image_raw`) | `sensor_msgs/Image` **또는** `sensor_msgs/CompressedImage` | KEEP_LAST(`image_queue_depth`, 기본 50) · VOLATILE, reliability 는 `image_reliability`(기본: 발행자를 따른다) | **`-p image_topic:=/<topic>`** — remap 이 아니다 |
 | `session` | `rdfp_msgs/SessionCommand` | `TRANSIENT_LOCAL / RELIABLE / KEEP_LAST(1)` | 기본 `/session` (remap 필요 시 `-r session:=/<topic>`) |
+
+### 이미지 구독의 reliability 는 발행자를 따른다
+
+`image_reliability: auto`(기본)면 구독을 걸 때 발행자의 QoS 를 보고 정한다. 발행자가 모두 RELIABLE 이면 RELIABLE 로, 하나라도 BEST_EFFORT 이거나 알 수 없으면 BEST_EFFORT 로 받는다. 고른 값은 기동 로그(`reliability=reliable (auto; publishers: reliable)`)와 metadata 의 `qos_reliability` 에 남는다.
+
+- **큰 raw 이미지를 BEST_EFFORT 로 받으면 프레임이 통째로 사라진다.** 640×480 RGB 한 장(0.9 MB)은 같은 호스트의 FastDDS 공유 메모리 세그먼트(약 0.5 MB)보다 커서, BEST_EFFORT 로는 전송 중 빠지는 조각을 되찾지 못한다. UDP 로 강제해도 수신 버퍼 넘침으로 비슷하게 잃는다(실측). Isaac 카메라(RELIABLE 발행, 10 Hz)를 같은 30초 동안 두 레코더로 받았을 때 BEST_EFFORT 는 20 %(최대 공백 1.9 초), RELIABLE 은 100 %(공백 없음)를 담았다. 버려진 프레임은 레코더에 도착하지 않으므로 `frames_dropped` 는 0 이고, 증상은 sidecar 의 timestamp 간격이 100 ms 의 배수로 벌어지는 것뿐이다.
+- **RELIABLE 이어도 큐가 짧으면 빠진다.** 구독 큐는 KEEP_LAST 라, 레코더 콜백이 큐 길이만큼 밀리면 RELIABLE 에서도 오래된 프레임이 덮여 사라진다. 큐가 5(10 Hz 에서 0.5초)였을 때 시스템 부하가 겹친 회차에서 수신률이 77 % 까지 떨어졌다(최대 공백 0.6초). 그래서 기본 깊이를 50(5초 분량, 640×480 RGB 로 약 45 MB)으로 둔다. 수집 중에는 영상 재생 같은 무거운 작업을 피한다.
+- 조사 경위와 실측 전체: [isaac_카메라_프레임_손실_조사.md](../backends/isaac/isaac_카메라_프레임_손실_조사.md).
+- **RELIABLE 로 일괄 고정하지 않는 이유** — BEST_EFFORT 로 발행하는 카메라(`camera_node` · `rdfp_camera_node`)에 RELIABLE 로 구독하면 QoS 가 맞지 않아 연결 자체가 되지 않는다. 오류 없이 0 프레임이 된다.
 
 ### 이미지 타입은 발행자가 정한다
 

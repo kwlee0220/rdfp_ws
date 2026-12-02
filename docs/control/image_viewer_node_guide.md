@@ -82,6 +82,8 @@ ros2 run robot_control image_viewer_node --ros-args -r image:=/camera_node/image
 | 파라미터 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `resolution` | string | (없음) | `"WIDTHxHEIGHT"` 형식. 표시할 윈도우 크기. 미지정 시 첫 수신 이미지 크기 사용 |
+| `image_reliability` | string | `auto` | 이미지 구독의 reliability. `auto` 는 발행자가 모두 RELIABLE 이면 RELIABLE, 아니면 BEST_EFFORT 로 받고, 발행자가 나타날 때까지 구독을 미룬다. `reliable` · `best_effort` 로 고정할 수 있다 |
+| `image_queue_depth` | int | `1` | 이미지 구독 큐 깊이(KEEP_LAST). 화면은 최신 한 장이면 된다 |
 
 ### `resolution` 동작 방식
 
@@ -98,7 +100,9 @@ ros2 run robot_control image_viewer_node --ros-args -r image:=/camera_node/image
 
 | 토픽 | 타입 | QoS | 연결 방법 |
 |------|------|-----|-----------|
-| `image` | `sensor_msgs/Image` | `sensor_data` (BEST_EFFORT, KEEP_LAST 5) | `-r image:=/<publisher_topic>` |
+| `image` | `sensor_msgs/Image` | KEEP_LAST(`image_queue_depth`, 기본 1) · VOLATILE, reliability 는 `image_reliability`(기본: 발행자를 따른다) | `-r image:=/<publisher_topic>` |
+
+**큰 raw 이미지는 BEST_EFFORT 로 받으면 화면이 끊긴다.** Isaac 카메라(640×480 RGB, 0.9 MB)를 BEST_EFFORT 로 받으면 절반 넘게 사라져 초당 2~5 장으로 보이고 1~2 초씩 멈췄다. 그래서 발행자를 따른다 — 반대로 RELIABLE 로 고정하면 BEST_EFFORT 로 발행하는 카메라 노드와 연결 자체가 안 된다. 경위: [isaac_카메라_프레임_손실_조사.md](../backends/isaac/isaac_카메라_프레임_손실_조사.md).
 
 이 노드는 이미지 토픽 하나만 구독하며, 서비스·퍼블리셔는 제공하지 않는다.
 

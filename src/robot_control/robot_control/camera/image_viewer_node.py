@@ -20,10 +20,11 @@ from cv_bridge import CvBridge, CvBridgeError
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
-from ..ros2_utils import get_optional_parameter, log_periodic
+from ..ros2_utils import get_optional_parameter, get_parameter, log_periodic, parse_int, parse_stripped_str
+from .qos import (RELIABILITY_AUTO, choose_reliability, image_qos, publisher_reliabilities,
+                  validate_setting)
 from ..types import Resolution
 
 
@@ -31,6 +32,10 @@ _DEFAULT_INPUT_TOPIC = 'image'
 _DEFAULT_WINDOW_NAME = 'image_viewer'
 # GUI 런타임 에러(cv2.error) 로그 rate-limit 간격 (초)
 _DISPLAY_FAIL_LOG_INTERVAL_SEC = 5.0
+
+
+# `auto` 일 때 발행자를 다시 확인하는 주기.
+_QOS_PROBE_PERIOD_SEC = 0.5
 
 
 class ImageViewerNode(Node):
@@ -59,6 +64,17 @@ class ImageViewerNode(Node):
                                descriptor=ParameterDescriptor(dynamic_typing=True))
         self._resolution: Optional[Resolution] = get_optional_parameter(
             self, 'resolution', Resolution.parse)
+        # 이미지 구독 QoS. `auto` 는 발행자를 따른다 — Isaac raw(0.9 MB)를 BEST_EFFORT 로 받으면
+        # 절반 넘게 사라져 화면이 1~2 초씩 멈췄다(2026-12-02). 화면은 최신 한 장이면 되므로 큐는 1 이다.
+        self.declare_parameter('image_reliability', RELIABILITY_AUTO)
+        self.declare_parameter('image_queue_depth', 1)
+        self._reliability_setting = validate_setting(
+            get_parameter(self, 'image_reliability', parse_stripped_str))
+        self._image_queue_depth = get_parameter(self, 'image_queue_depth', parse_int)
+        if self._image_queue_depth < 1:
+            raise ValueError(f'image_queue_depth must be >= 1, got {self._image_queue_depth}')
+        self._image_sub = None
+        self._qos_probe_timer = None
 
         # 내부 상태
         self._bridge = CvBridge()
@@ -74,12 +90,36 @@ class ImageViewerNode(Node):
         # GUI 백엔드 사전 점검 (headless/X 미설정 환경에서 fail-fast)
         self._create_window()
 
-        # 이미지 구독자
-        self._image_sub = self.create_subscription(Image, _DEFAULT_INPUT_TOPIC, self._on_image,
-                                                   qos_profile_sensor_data,)
+        # 이미지 구독자 — `auto` 면 발행자가 나타난 뒤 그 QoS 를 보고 건다 (`_subscribe_image`).
+        self._subscribe_image()
 
         self.get_logger().info(f'ImageViewerNode initialized: topic={_DEFAULT_INPUT_TOPIC} '
                                f'resolution={self._resolution}')
+
+    def _subscribe_image(self) -> None:
+        """이미지를 구독한다. `auto` 인데 발행자가 아직 없으면 타이머로 다시 본다.
+
+        뷰어가 카메라보다 먼저 뜰 수 있다 — 발행자 없이 정하면 BEST_EFFORT 로 굳어 버린다.
+        """
+        publishers = publisher_reliabilities(self, _DEFAULT_INPUT_TOPIC)
+        if self._reliability_setting == RELIABILITY_AUTO and not publishers:
+            if self._qos_probe_timer is None:
+                self._qos_probe_timer = self.create_timer(_QOS_PROBE_PERIOD_SEC, self._subscribe_image)
+                self.get_logger().info(
+                    f'waiting for a publisher on {_DEFAULT_INPUT_TOPIC!r} to match its reliability')
+            return
+        if self._qos_probe_timer is not None:
+            self._qos_probe_timer.cancel()
+            self.destroy_timer(self._qos_probe_timer)
+            self._qos_probe_timer = None
+        reliability = choose_reliability(self._reliability_setting, publishers)
+        self._image_sub = self.create_subscription(
+            Image, _DEFAULT_INPUT_TOPIC, self._on_image, image_qos(reliability, self._image_queue_depth))
+        self._qos_reliability = reliability
+        self.get_logger().info(
+            f'subscribed to {self._image_sub.topic_name} (depth={self._image_queue_depth}, '
+            f'reliability={reliability} ({self._reliability_setting}; '
+            f'publishers: {", ".join(publishers) or "none"}))')
 
     def _create_window(self) -> None:
         """OpenCV 윈도우를 생성하고 GUI 백엔드를 사전 점검한다.

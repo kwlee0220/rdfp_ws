@@ -15,7 +15,8 @@
 
 구독 토픽
     - ``image`` (``sensor_msgs/msg/Image``) — 부모 :class:`ImageViewerNode` 에서
-      상속. QoS: ``qos_profile_sensor_data`` (``BEST_EFFORT / KEEP_LAST(5)``).
+      상속. QoS: 발행자의 reliability 를 따른다(``image_reliability``, 기본 ``auto``) ·
+      ``KEEP_LAST(image_queue_depth=1)`` — :mod:`robot_control.camera.qos`.
     - ``session`` (``rdfp_msgs/msg/SessionCommand``) — 세션 상태.
       QoS: ``TRANSIENT_LOCAL / RELIABLE / KEEP_LAST(depth=1)``
       (``SessionControlNode`` 발행 QoS 와 동일).

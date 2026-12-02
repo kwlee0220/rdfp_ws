@@ -53,6 +53,7 @@ metadata 가 담는 것:
 ``encoding``         mjpeg 이면 압축 형식, 아니면 픽셀 포맷
 ``pixel_format``     ffmpeg 에 넘긴 픽셀 포맷
 ``frame_id``         첫 유효 이미지의 ``header.frame_id``
+``qos_reliability``  이미지를 구독한 reliability (``reliable`` / ``best_effort``)
 ``nframe``           총 프레임 수 (sidecar 줄 수와 같아야 한다)
 ``start_ts``         **첫 프레임**의 stamp (에피소드 시작이 아니다)
 ``end_ts``           마지막 프레임의 stamp
@@ -78,12 +79,16 @@ import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile
 from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import CompressedImage, Image
 
 from rdfp_msgs.msg import SessionCommand
 
+from robot_control.camera.qos import (  # noqa: F401 — 재수출: 시험 · 하위 호환
+    RELIABILITY_AUTO, RELIABILITY_BEST_EFFORT, RELIABILITY_RELIABLE, RELIABILITY_SETTINGS,
+    choose_reliability, publisher_reliabilities, validate_setting)
+from robot_control.camera.qos import image_qos as _image_qos
 from robot_control.types import Fps, Resolution
 from robot_control.ros2_utils import (
     SYSTEM_QOS, get_parameter, parse_bool, parse_int, parse_str, parse_stripped_str)
@@ -111,6 +116,15 @@ _STOP_TIMEOUT_SEC: float = 5.0
 # 녹화 FPS 기본값. 카메라 퍼블리셔와 반드시 일치시켜야 한다
 # (CFR 기반이므로 불일치 시 재생 속도가 어긋나거나 프레임이 drop 될 수 있다).
 _DEFAULT_FPS: int = 10
+
+
+# 이미지 구독 큐 깊이 기본값 — 10 Hz 에서 5 초 분량 (`image_queue_depth`).
+DEFAULT_IMAGE_QUEUE_DEPTH = 50
+
+
+def image_qos(reliability: str, depth: int = DEFAULT_IMAGE_QUEUE_DEPTH) -> QoSProfile:
+    """레코더 기본 깊이를 쓰는 `robot_control.camera.qos.image_qos`."""
+    return _image_qos(reliability, depth)
 
 
 def _validate_file_prefix(prefix: str) -> str:
@@ -200,6 +214,8 @@ class RdfpImageRecorderNode(Node):
         # 구독 전이면 파라미터 값을 그대로 쓴다.
         self._resolved_topic: str = ''
         self._image_type_name: str = ''
+        # 구독이 걸린 뒤 정해진다 — `choose_reliability`.
+        self._qos_reliability: str = ''
         # mjpeg 모드에서 metadata 의 encoding 으로 쓰는 압축 형식 (첫 유효 프레임에서 캡처)
         self._compressed_format: str = 'jpeg'
         # metadata 에 기록되는 Image 메시지 메타 필드 (첫 유효 이미지에서 캡처)
@@ -297,6 +313,17 @@ class RdfpImageRecorderNode(Node):
         # Pending queue 설정
         self.declare_parameter('pending_queue_length', 60)
 
+        # 이미지 구독의 reliability — `auto` 는 발행자를 따른다 (`choose_reliability`).
+        # BEST_EFFORT 로 큰 raw 이미지를 받으면 조각 하나만 잃어도 프레임이 통째로 사라진다:
+        # Isaac 640x480 RGB(0.9 MB) 를 BEST_EFFORT 로 받으니 16 %, RELIABLE 로 받으니 100 %
+        # 였다(2026-12-01 실측). 반대로 BEST_EFFORT 발행자에 RELIABLE 로 구독하면 연결이
+        # **아예 안 되어** 조용히 0 프레임이 되므로 RELIABLE 로 일괄 바꾸지 않는다.
+        self.declare_parameter('image_reliability', RELIABILITY_AUTO)
+        # 이미지 구독 큐 깊이(KEEP_LAST). RELIABLE 이어도 콜백이 이 길이만큼 밀리면 오래된
+        # 프레임이 덮여 사라진다 — 10 Hz 에서 5 는 0.5 초뿐이라 부하가 겹친 회차에서 77 % 까지
+        # 떨어졌다(2026-12-01). 50 은 5 초 분량이고 640x480 RGB 로 약 45 MB 다.
+        self.declare_parameter('image_queue_depth', DEFAULT_IMAGE_QUEUE_DEPTH)
+
     def _load_parameters(self) -> None:
         """파라미터 값을 인스턴스 속성으로 로드한다.
 
@@ -334,6 +361,12 @@ class RdfpImageRecorderNode(Node):
 
         # Pending queue 설정
         self._pending_queue_length = get_parameter(self, 'pending_queue_length', parse_int)
+
+        self._reliability_setting = get_parameter(self, 'image_reliability', parse_stripped_str)
+        self._image_queue_depth = get_parameter(self, 'image_queue_depth', parse_int)
+        if self._image_queue_depth < 1:
+            raise ValueError(f'image_queue_depth must be >= 1, got {self._image_queue_depth}')
+        validate_setting(self._reliability_setting)
 
     # ---------- Output directory --------------------------------------------
 
@@ -385,6 +418,10 @@ class RdfpImageRecorderNode(Node):
 
     # ---------- 이미지 구독 (타입 판별) ---------------------------------------
 
+    def _publisher_reliabilities(self) -> list:
+        """이 토픽 발행자들의 reliability 이름(`reliable` / `best_effort` / `unknown`)."""
+        return publisher_reliabilities(self, self._image_topic)
+
     def _resolve_image_type(self) -> Optional[type]:
         """이 토픽이 `Image` 인지 `CompressedImage` 인지 정한다. 모르면 ``None``.
 
@@ -430,10 +467,12 @@ class RdfpImageRecorderNode(Node):
             self._type_probe_timer = None
 
         compressed = msg_type is CompressedImage
+        publishers = self._publisher_reliabilities()
+        self._qos_reliability = choose_reliability(self._reliability_setting, publishers)
         self._image_sub = self.create_subscription(
             msg_type, self._image_topic,
             self._on_compressed_image if compressed else self._on_image,
-            qos_profile_sensor_data,
+            image_qos(self._qos_reliability, self._image_queue_depth),
         )
         # **metadata 에는 해석된 이름과 타입을 남긴다.** 파라미터 값은 상대 이름이라
         # 네임스페이스 아래에서는 실제 토픽과 다르고, 적재가 그것으로 `topic_id` 를
@@ -444,7 +483,9 @@ class RdfpImageRecorderNode(Node):
         self.get_logger().info(
             f'subscribed to image topic (effective name={self._image_sub.topic_name}, '
             f'type=sensor_msgs/{msg_type.__name__}'
-            f'{", " + how if compressed else ""}, input_format={self._input_format!r})')
+            f'{", " + how if compressed else ""}, input_format={self._input_format!r}, '
+            f'depth={self._image_queue_depth}, reliability={self._qos_reliability} ({self._reliability_setting}; '
+            f'publishers: {", ".join(publishers) or "none yet"}))')
 
     # ---------- Image callback ----------------------------------------------
 
@@ -960,6 +1001,8 @@ class RdfpImageRecorderNode(Node):
             # ffmpeg 에 넘긴 픽셀 포맷. `encoding` 과 갈릴 수 있어 따로 둔다.
             'pixel_format': self._pixel_format,
             'frame_id': self._frame_id,
+            # 이미지를 어떤 reliability 로 받았는가 — BEST_EFFORT 면 큰 프레임이 빠질 수 있다.
+            'qos_reliability': self._qos_reliability,
             'is_bigendian': self._is_bigendian,
             'nframe': self._frame_index,
         }

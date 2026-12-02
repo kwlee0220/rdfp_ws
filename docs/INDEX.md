@@ -123,6 +123,7 @@
 | [backends/isaac/isaac_backend.md](backends/isaac/isaac_backend.md) | 설계 | Isaac 백엔드 — 결정(D1″ `TopicBasedSystem`), 배포, 골격 · 토픽 계약, 운용 근거, 함정 사전(§7), 열린 결정 |
 | [backends/isaac/isaac_windows_setup.md](backends/isaac/isaac_windows_setup.md) | 절차 | 새 Windows 11 + WSL2 머신 구축 8단계, DDS 프로파일(부록) |
 | [backends/isaac/isaac_scene_reset.md](backends/isaac/isaac_scene_reset.md) | 사양 | Isaac 의 `/scene/reset` — `simulation_interfaces` 경유, `result=1` 함정, 선행 조건 |
+| [backends/isaac/isaac_카메라_프레임_손실_조사.md](backends/isaac/isaac_카메라_프레임_손실_조사.md) | 조사 | 카메라 프레임 37 % 손실 — 원인(레코더의 BEST_EFFORT 구독 · 0.9 MB raw), 조치(`image_reliability` · `image_queue_depth`), 실측 검증, 절전 복귀 뒤 CUDA 고장 (2026-12-01) |
 | [backends/functionbay/펑션베이_백엔드_설계.md](backends/functionbay/펑션베이_백엔드_설계.md) | 설계 | 토픽 연동형 백엔드 — `joint_state_fusion` · `readiness_gate` · `publish_rate` · 그리퍼 채널(씬별 규약) |
 | [backends/functionbay/펑션베이_시뮬레이터_사용법.md](backends/functionbay/펑션베이_시뮬레이터_사용법.md) | 절차 | 띄우는 순서 — 솔버 → 시뮬레이터(`-Scene LAB_ETRI -Model <씬>_ms`) → `ros_tcp_endpoint` → **`/scene/start`**(저절로 시작하지 않는다) → 로봇 스택 → **차트 종료 대기**(`fb_wait_chart`), 정지 토픽, 씬 바꾸기 |
 | [backends/functionbay/functionbay_twin_bringup_summary.md](backends/functionbay/functionbay_twin_bringup_summary.md) | 절차 | 펑션베이 + 스택 + 트윈을 띄우고 robot-twin-client 로 peg-in-hole 왕복까지 시험 (수집 없음) |

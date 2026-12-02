@@ -30,6 +30,7 @@ cv2 = pytest.importorskip('cv2', reason='decode path needs OpenCV')
 
 import rclpy                                                            # noqa: E402
 from rclpy.parameter import Parameter                                   # noqa: E402
+from rclpy.qos import QoSProfile, ReliabilityPolicy                     # noqa: E402
 from sensor_msgs.msg import CompressedImage, Image                      # noqa: E402
 
 from rdfp.recorder import rdfp_image_recorder_node as node_module       # noqa: E402
@@ -207,3 +208,96 @@ def test_publisher_type_selects_the_subscription(tmp_path) -> None:
             helper.destroy_publisher(pub)
             helper.destroy_node()
             n.destroy_node()
+
+
+# ---------- 이미지 구독 reliability (2026-12-01) ----------
+#
+# Isaac raw 이미지(0.9 MB)를 BEST_EFFORT 로 받으니 16 %, RELIABLE 로 받으니 100 % 였다.
+# 반대로 BEST_EFFORT 발행자에 RELIABLE 로 구독하면 연결 자체가 안 된다 — 그래서 발행자를 따른다.
+
+
+@pytest.mark.parametrize('setting, publishers, expected', [
+    ('auto', ['reliable'], 'reliable'),
+    ('auto', ['reliable', 'reliable'], 'reliable'),
+    ('auto', ['reliable', 'best_effort'], 'best_effort'),
+    ('auto', ['unknown'], 'best_effort'),
+    ('auto', [], 'best_effort'),
+    ('reliable', ['best_effort'], 'reliable'),
+    ('best_effort', ['reliable'], 'best_effort'),
+])
+def test_choose_reliability(setting, publishers, expected) -> None:
+    assert node_module.choose_reliability(setting, publishers) == expected
+
+
+def test_image_qos_sets_depth_and_reliability() -> None:
+    qos = node_module.image_qos('reliable')
+    assert qos.reliability == ReliabilityPolicy.RELIABLE
+    assert qos.depth == node_module.DEFAULT_IMAGE_QUEUE_DEPTH == 50
+    assert node_module.image_qos('reliable', 7).depth == 7
+    assert node_module.image_qos('best_effort').reliability == ReliabilityPolicy.BEST_EFFORT
+
+
+def _subscribe_against(tmp_path, publisher_reliability, **params):
+    """`publisher_reliability` 로 발행하는 토픽에 레코더를 붙이고 구독 QoS 를 돌려준다."""
+    with patch.object(node_module, 'FFMpegMp4Recorder') as cls:
+        cls.return_value.state = 'STOPPED'
+        n = _make_node(tmp_path, image_topic='qos/image_raw', **params)
+        helper = rclpy.create_node('qos_publisher_probe')
+        pub = helper.create_publisher(Image, '/qos/image_raw',
+                                      QoSProfile(depth=1, reliability=publisher_reliability))
+        try:
+            for _ in range(50):
+                if n._resolve_image_type() is Image:
+                    break
+                rclpy.spin_once(n, timeout_sec=0.05)
+            n._subscribe_image()
+            return n._image_sub.qos_profile.reliability, n._qos_reliability
+        finally:
+            helper.destroy_publisher(pub)
+            helper.destroy_node()
+            n.destroy_node()
+
+
+def test_reliable_publisher_gets_a_reliable_subscription(tmp_path) -> None:
+    assert _subscribe_against(tmp_path, ReliabilityPolicy.RELIABLE) == (ReliabilityPolicy.RELIABLE, 'reliable')
+
+
+def test_best_effort_publisher_keeps_best_effort(tmp_path) -> None:
+    """RELIABLE 로 구독하면 BEST_EFFORT 발행자와 연결되지 않는다 — 조용한 0 프레임."""
+    assert _subscribe_against(tmp_path, ReliabilityPolicy.BEST_EFFORT) == (
+        ReliabilityPolicy.BEST_EFFORT, 'best_effort')
+
+
+def test_explicit_setting_wins(tmp_path) -> None:
+    assert _subscribe_against(tmp_path, ReliabilityPolicy.RELIABLE, image_reliability='best_effort') == (
+        ReliabilityPolicy.BEST_EFFORT, 'best_effort')
+
+
+def test_unknown_setting_is_rejected(tmp_path) -> None:
+    with patch.object(node_module, 'FFMpegMp4Recorder'), pytest.raises(ValueError, match='image_reliability'):
+        _make_node(tmp_path, image_reliability='sometimes')
+
+
+def test_queue_depth_parameter_reaches_the_subscription(tmp_path) -> None:
+    """RELIABLE 이어도 콜백이 큐 깊이만큼 밀리면 프레임이 덮인다 — 깊이가 실제 구독에 실려야 한다."""
+    with patch.object(node_module, 'FFMpegMp4Recorder') as cls:
+        cls.return_value.state = 'STOPPED'
+        n = _make_node(tmp_path, image_topic='depth/image_raw', image_queue_depth=33)
+        helper = rclpy.create_node('depth_publisher_probe')
+        pub = helper.create_publisher(Image, '/depth/image_raw', 1)
+        try:
+            for _ in range(50):
+                if n._resolve_image_type() is Image:
+                    break
+                rclpy.spin_once(n, timeout_sec=0.05)
+            n._subscribe_image()
+            assert n._image_sub.qos_profile.depth == 33
+        finally:
+            helper.destroy_publisher(pub)
+            helper.destroy_node()
+            n.destroy_node()
+
+
+def test_zero_queue_depth_is_rejected(tmp_path) -> None:
+    with patch.object(node_module, 'FFMpegMp4Recorder'), pytest.raises(ValueError, match='image_queue_depth'):
+        _make_node(tmp_path, image_queue_depth=0)

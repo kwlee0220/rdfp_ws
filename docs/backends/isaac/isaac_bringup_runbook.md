@@ -386,6 +386,31 @@ unattended-upgrade 가 10-11 새벽에 595.91 → 595.99 로 올린 것이 원�
 `/etc/apt/apt.conf.d/50unattended-upgrades` 의 `Unattended-Upgrade::Package-Blacklist` 에 `"nvidia-";` ·
 `"libnvidia-";` 를 넣는다. `./scripts/isaac/is_check_prereq.sh` 가 이 상태를 실패로 잡는다.
 
+### 카메라 토픽이 안 뜬다 — **절전(suspend)에서 복귀한 뒤 CUDA 가 깨졌다**
+
+Isaac 은 떠 있는데 `/isaac/camera/image_raw` 가 나오지 않고, 기동 직후부터 로그에 같은 오류가 쉬지 않고 쌓인다(2026-12-01 에는 6분에 230 MB 를 넘었다).
+
+```text
+[Error] [omni.rtx] CUDA error 999: cudaErrorUnknown - unknown error)
+[Error] [carb.cudainterop.plugin] Failed to set the CUDA device: 0
+```
+
+`nvidia-smi` 는 GPU 를 정상으로 보여 주므로 위 드라이버 불일치와 구분된다. Isaac 만의 문제가 아니라 시스템의 CUDA 가 깨진 것이며, 다른 프로그램에서도 CUDA 가 안 잡힌다. 절전에서 복귀한 뒤 `nvidia_uvm` 모듈이 깨지는 경우다 — 커널 로그에 `PM: suspend exit` 가 있으면 이것이다.
+
+```bash
+journalctl -k --since '-3 days' | grep 'PM: suspend'                       # 절전 복귀 기록
+~/development/rdfp/rdfp-train/.venv/bin/python -c "import torch; print(torch.cuda.is_available())"   # False 면 깨진 것
+```
+
+**`nvidia_uvm` 을 다시 올리면 풀린다.** 먼저 오류만 내고 있는 Isaac 을 `rdfpctl stack down --isaac` 으로 내리고, `nvidia_uvm` 을 쓰는 프로세스가 없는 상태에서 실행한다(`lsmod | grep nvidia_uvm` 의 사용 수가 0).
+
+```bash
+sudo rmmod nvidia_uvm && sudo modprobe nvidia_uvm
+~/development/rdfp/rdfp-train/.venv/bin/python -c "import torch; print(torch.cuda.is_available())"   # True 면 복구
+```
+
+`rmmod` 가 사용 중이라 거부하거나 그래도 `False` 면 재부팅한다. 수집 호스트는 절전을 끄는 편이 안전하다.
+
 ### 시뮬레이터를 재시작하면 **ROS 스택도 다시 띄운다**
 
 Isaac 을 다시 띄우면 sim 시계가 0 으로 돌아가는데, 살아남은 스택의 TF 버퍼에는 **더 큰 타임스탬프의 옛 데이터**가 남아 새 데이터가 버려진다.
