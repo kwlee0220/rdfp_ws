@@ -8,9 +8,9 @@
 > 인터페이스 계약을 다루는 최상위 문서다. **학습 데이터를 만드는 전 과정(생성 → 수집 → 적재 → export → 학습)** 은
 > [collect/학습_데이터_파이프라인_개요.md](collect/학습_데이터_파이프라인_개요.md) 가 한 화면에 잇는다.
 
-- **현행 문서 67개** (이 색인 제외) + `archive/` 보관 24개. 경로는 `docs/` 기준이다.
+- **현행 문서 67개** (이 색인 제외). 경로는 `docs/` 기준이다.
 - **종류** — `절차`(사람이 실행하며 읽는다) · `사양`(코드와 1:1 인 계약 · 레퍼런스) · `설계`(왜 그렇게 했나) ·
-  `현황`(무엇이 남았나 · 정하지 않았나) · `설계안`(코드 미반영) · `기록`(작업 기록 · 교훈). `archive/` 는 전부 `이력`(갱신하지 않는다).
+  `현황`(무엇이 남았나 · 정하지 않았나) · `설계안`(코드 미반영) · `기록`(작업 기록 · 교훈).
 - 폴더는 코드 계층을 따른다 — `control/`(robot_control) · `collect/`(rdfp) · `learning/`(학습 데이터) · `twin/`(robot_twin) ·
   `teleop/` · `backends/`(시뮬레이터 · 실기). 링크 검사는 `scripts/check_doc_links.sh`.
 
@@ -25,7 +25,6 @@
 - [twin/ — REST 게이트웨이 · MCP](#twin--rest-게이트웨이--mcp)
 - [teleop/](#teleop)
 - [backends/ — 시뮬레이터 · 실기](#backends--시뮬레이터--실기)
-- [archive/ — 보관](#archive--보관)
 - [코드 옆 문서](#코드-옆-문서)
 - [하고 싶은 것 → 문서](#하고-싶은-것--문서)
 
@@ -137,20 +136,6 @@
 | [backends/gazebo_bringup_guide.md](backends/gazebo_bringup_guide.md) | 절차 | Gazebo Fortress 브링업 — **미검증 · 보류** (`ros_gz_sim` 미설치, 프로파일 없음) |
 | [backends/franka_panda_bringup_prep.md](backends/franka_panda_bringup_prep.md) | 설계안 | 실기 Franka Panda 착수 조건 — 로봇 정보 · franka_ros2 · PREEMPT_RT · 코드 변경 4건 |
 
-## archive/ — 보관
-
-갱신하지 않는 이력 문서다. 목록과 규칙은 [archive/README.md](archive/README.md). 재편 직전 원본 전체(PDF 포함)는
-저장소 밖 `~/development/ros/rdfp_docs_backup_20260921/` 에 있다.
-
-| 무리 | 문서 |
-|---|---|
-| 학습 데이터 설계 원문 (9) | 수집 설계 · MoveIt 명령 체인 · 좌표 공간 비교 · ACT 샘플 구성 · R1 · R2 · R4 · Q13 · R8 |
-| 펑션베이 (5) | 미해결 작업 원문 · 인수 체크리스트 이력 20260917 · 20261001 · 벤더 메일 2 |
-| Isaac (2) | Phase 0~11 단계 계획 · 멀티 시뮬레이터 backend 설계안 |
-| 1차 과제 진척 기록 (1) | isaac 쌓기 과제의 A0~D4 실측 · 경위와 옛 결정 D1~D8 (2026-09-19~20) |
-| 그 밖 (6) | recorder 최초 요구사항 · 후처리기 실환경 검증 runbook · rosbag2 운영 방안 · 리더 트리거 그리퍼 매핑 · 그리퍼 계약 전환 기록 · 제어 계층 분리 기록 |
-| 재편 계획 | [archive/문서_재편_계획.md](archive/문서_재편_계획.md) |
-
 ## 코드 옆 문서
 
 | 문서 | 한 줄 |
@@ -203,4 +188,3 @@
 | 토픽 이름을 정하거나 바꾼다 | [topic_naming_contract.md](topic_naming_contract.md) |
 | `rdfpctl` 명령을 찾거나 쓰는 법을 본다 · 명령을 더한다 | [rdfpctl_사용자_가이드.md](rdfpctl_사용자_가이드.md) |
 | 이상 동작을 디버깅한다 | [../CLAUDE.md](../CLAUDE.md) 「Important non-obvious behaviors」 |
-| 옛 설계 · 실측 원문을 찾는다 | [archive/README.md](archive/README.md) |

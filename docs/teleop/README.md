@@ -13,7 +13,7 @@
 | 게임패드를 `/joy` 까지 연결한다 | [joystick_setup.md](joystick_setup.md) |
 | 키를 누른 동안만 명령이 나가게 한다 (`HoldKeyTracker`, `xset r rate`) | [key_hold_user_guide.md](key_hold_user_guide.md) |
 | OMY-L100 컨테이너를 설치 · 구성한다 | [omy_l100_docker_setup.md](omy_l100_docker_setup.md) |
-| 리더 트리거로 그리퍼를 조작하고 싶다 | [../archive/leader_gripper_mapping_design.md](../archive/leader_gripper_mapping_design.md) — **보관** (전제 무효: `GripperCommand` 가 숫자를 싣지 않는다). 이진 open/close 부터 하려면 인터페이스 결정이 먼저 |
+| 리더 트리거로 그리퍼를 조작하고 싶다 | `leader_gripper_mapping_design.md`(삭제된 보관본) — **보관** (전제 무효: `GripperCommand` 가 숫자를 싣지 않는다). 이진 open/close 부터 하려면 인터페이스 결정이 먼저 |
 
 ## 전체 그림
 
@@ -40,7 +40,7 @@ OMY-L100 ─(omy_leader_bridge)─▶ /leader/ee_pose
 
 **그리퍼는 이 체인에 없다.** 리더가 넘기는 것은 EE pose 하나뿐이라, 그리퍼는 키보드
 (`=`/`-`)나 트윈 연산으로 따로 조작한다. 리더 트리거로 묶는 방안은
-[leader_gripper_mapping_design.md](../archive/leader_gripper_mapping_design.md) 에 있다 (설계안).
+`leader_gripper_mapping_design.md`(삭제된 보관본) 에 있다 (설계안).
 
 ## 문서별 역할
 
@@ -52,7 +52,6 @@ OMY-L100 ─(omy_leader_bridge)─▶ /leader/ee_pose
 | `external_input_adapters` | **경계 계약** | 외부 어댑터 작성자 | 계약이 바뀔 때 (드묾) |
 | `leader_follower_mirroring_design` | 설계 근거·이력 | 구조를 재검토할 때 | 거의 없음 |
 | `omy_l100_docker_setup` | 리더 컨테이너 설치 · 볼륨 구성 | OMY 를 처음 붙일 때 | 컨테이너가 바뀔 때 |
-| `../archive/leader_gripper_mapping_design` | 보관 — 전제 무효 | 그리퍼 연동을 구현할 때 (인터페이스 결정 먼저) | 갱신 안 함 |
 | `servo_vs_planned_motion` | 현상 분석·실측 | 물체를 들고 옮길 때 | 새 실측이 나올 때 |
 | `key_hold_user_guide` | 라이브러리 레퍼런스 | 홀드 입력을 붙일 때 | 클래스가 바뀔 때 |
 

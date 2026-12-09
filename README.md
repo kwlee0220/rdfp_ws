@@ -266,8 +266,7 @@ rdfp_ws/
 ├── scripts/                     # 실행 래퍼 · 정리 · 점검 (functionbay/ · isaac/)
 ├── docs/                        # 문서 (한국어) — INDEX.md 가 색인
 │   ├── rdfp_프레임워크_전체_구조와_설계.md  # 최상위 아키텍처 + 설계서
-│   ├── control/  collect/  learning/  twin/  teleop/  backends/
-│   └── archive/                     # 이력 (갱신하지 않는다)
+│   └── control/  collect/  learning/  twin/  teleop/  backends/
 ├── checklist_results/           # 펑션베이 인수 체크리스트 회차별 결과
 ├── docker/                      # Gazebo · 재생 전용 스택 · 재생 GUI 컨테이너
 ├── data/                        # 검증 · 재생용 데이터 (설치되지 않는다)
@@ -313,7 +312,6 @@ rdfp_ws/
 - [docs/twin/](docs/twin/) — `로봇_트윈_사용자_가이드.md` · `로봇_트윈_설계서.md` · MCP 서버.
 - [docs/teleop/](docs/teleop/) — 텔레오퍼레이션 (진입점 `README.md`).
 - [docs/topic_naming_contract.md](docs/topic_naming_contract.md) — 토픽 이름 규약.
-- [docs/archive/](docs/archive/) — 이력 (갱신하지 않는다).
 
 ## 라이선스
 

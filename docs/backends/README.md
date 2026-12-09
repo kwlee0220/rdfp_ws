@@ -32,7 +32,7 @@
 
 ## 왜 launch 를 하나로 합치지 않았나 (2026-09-08 결정)
 
-옛 설계안([../archive/isaac/multi_simulator_backend_design.md](../archive/isaac/multi_simulator_backend_design.md) §4)은
+옛 설계안(`multi_simulator_backend_design.md`(삭제된 보관본) §4)은
 `backends/backend_*.launch.py` 로 launch 를 재배치해 인자 하나로 백엔드를 고르자는 것이었다. **채택하지 않았다.**
 
 - **문제는 launch 파일의 배치가 아니라 값의 중복이었다.** 같은 사실("Isaac 은 JTC 다", "펑션베이 명령 토픽은

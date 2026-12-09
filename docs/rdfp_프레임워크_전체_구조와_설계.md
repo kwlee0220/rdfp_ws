@@ -176,7 +176,7 @@ flowchart LR
 
 > ⚠️ isaac 에 `frames.ee` 를 넣으려면 `robot-twin-client` 의 `to_arm_command()` 가 곱하는 45° 를 함께 정리해야 한다 — 그대로 넣으면 90° 이중 회전이 된다.
 
-리더–팔로워 조작에서는 `teleop_retarget` 이 팔로워의 목표 자세를 계산해 `/follower/target_pose` 로 발행한다(4.3). 명명 규약에서 이 역할에 지정한 토픽 이름은 `target_ee_pose` 이며([topic_naming_contract.md](topic_naming_contract.md) §2.3 — 현재 설정은 아직 규약 이름을 쓰지 않는다), 목표 자세는 `/ee_pose` 와 같은 TCP 를 기준으로 표현한다. MoveIt 생성 데이터의 데카르트 명령은 채널을 따로 발행하지 않고, 관절 명령과 기구학 모델 스냅샷으로 같은 TCP 정의에 따라 다시 계산한다. 학습 데이터 쪽 설계(책임 분담 · 명령 후보 · 적합성 시험과 그 결과): [archive/learning/학습_데이터의_좌표_공간_비교.md](archive/learning/학습_데이터의_좌표_공간_비교.md) §5.6~§5.8 (보관본 — 데카르트 단계는 보류, [learning/열린_결정.md](learning/열린_결정.md) §2).
+리더–팔로워 조작에서는 `teleop_retarget` 이 팔로워의 목표 자세를 계산해 `/follower/target_pose` 로 발행한다(4.3). 명명 규약에서 이 역할에 지정한 토픽 이름은 `target_ee_pose` 이며([topic_naming_contract.md](topic_naming_contract.md) §2.3 — 현재 설정은 아직 규약 이름을 쓰지 않는다), 목표 자세는 `/ee_pose` 와 같은 TCP 를 기준으로 표현한다. MoveIt 생성 데이터의 데카르트 명령은 채널을 따로 발행하지 않고, 관절 명령과 기구학 모델 스냅샷으로 같은 TCP 정의에 따라 다시 계산한다. 학습 데이터 쪽 설계(책임 분담 · 명령 후보 · 적합성 시험과 그 결과): `학습_데이터의_좌표_공간_비교.md`(삭제된 보관본) §5.6~§5.8 (보관본 — 데카르트 단계는 보류, [learning/열린_결정.md](learning/열린_결정.md) §2).
 
 ### 2.2 action 과 observation 을 함께 남긴다 `현행`
 
@@ -212,7 +212,7 @@ flowchart LR
 
 | 경계 | 계약 내용 | 정의된 곳 |
 |---|---|---|
-| **백엔드** — 로봇 환경 ↔ MoveIt/컨트롤러 | `panda_arm_controller` / `panda_hand_controller` 액션, 관절 이름, TF 트리, `robot_description` (컨트롤러가 없는 펑션베이는 MoveGroup 클라이언트가 명령 채널로 직접 스트리밍한다) | [backends/README.md](backends/README.md) 「백엔드 비교」 (계약 원문은 archive/isaac/multi_simulator_backend_design.md §5) |
+| **백엔드** — 로봇 환경 ↔ MoveIt/컨트롤러 | `panda_arm_controller` / `panda_hand_controller` 액션, 관절 이름, TF 트리, `robot_description` (컨트롤러가 없는 펑션베이는 MoveGroup 클라이언트가 명령 채널로 직접 스트리밍한다) | [backends/README.md](backends/README.md) 「백엔드 비교」 (계약 원문 `multi_simulator_backend_design.md` §5 는 삭제된 보관본) |
 | **데이터 수집** — 에피소드 생성기 ↔ 로봇 환경 · 저장기 | 2.1 의 채널 표 | 이 문서 · 이름은 [topic_naming_contract.md](topic_naming_contract.md) |
 
 백엔드 인터페이스는 **Panda 이름을 그대로 고정**하기로 이미 결정되어 있다. MoveIt 의 `moveit_controllers.yaml` 을 백엔드마다 다시 쓰지 않기 위해서다. mock / Gazebo / Isaac Sim 을 바꾸는 데는 이것으로 충분하다 — **다만 "Panda 가 아닌 로봇"으로 가는 것은 그보다 큰 별개의 단계**라는 뜻이기도 하다.
@@ -275,7 +275,7 @@ flowchart LR
 
 ### 3.3 다른 환경으로 교체할 때 `현행`
 
-**백엔드 계약의 정본은 [backends/README.md](backends/README.md) 와 백엔드 프로파일이다** (계약 원문: archive/isaac/multi_simulator_backend_design.md §5) — 백엔드는 관절 상태 · TF · `robot_description` 을 제공하고, 팔 명령을 전달하는 방식은 백엔드 프로파일(`arm_command`)에 명시한다. `panda_mock` · `panda_isaac` 은 컨트롤러 액션(JTC)을 쓰고, `panda_mock_jgpc` 는 JGPC 의 명령 토픽(`/panda_arm_controller/commands`)으로, `panda_functionbay` 는 시뮬레이터의 입력 토픽(`/input/panda_joint`)으로 관절 위치를 보낸다(3.2). 보장 조건도 거기 있다. 새 백엔드는 먼저 프로파일로 정의한다. 프로파일의 설정값만으로 구현할 수 없는 동작이 있을 때(예: 값 하나가 여러 파라미터를 함께 바꿔야 할 때) `robot_control/backends/` 에 클래스를 추가한다. 여기서는 **데이터 수집 관점에서만** 덧붙인다.
+**백엔드 계약의 정본은 [backends/README.md](backends/README.md) 와 백엔드 프로파일이다** (계약 원문 `multi_simulator_backend_design.md` §5 는 삭제된 보관본) — 백엔드는 관절 상태 · TF · `robot_description` 을 제공하고, 팔 명령을 전달하는 방식은 백엔드 프로파일(`arm_command`)에 명시한다. `panda_mock` · `panda_isaac` 은 컨트롤러 액션(JTC)을 쓰고, `panda_mock_jgpc` 는 JGPC 의 명령 토픽(`/panda_arm_controller/commands`)으로, `panda_functionbay` 는 시뮬레이터의 입력 토픽(`/input/panda_joint`)으로 관절 위치를 보낸다(3.2). 보장 조건도 거기 있다. 새 백엔드는 먼저 프로파일로 정의한다. 프로파일의 설정값만으로 구현할 수 없는 동작이 있을 때(예: 값 하나가 여러 파라미터를 함께 바꿔야 할 때) `robot_control/backends/` 에 클래스를 추가한다. 여기서는 **데이터 수집 관점에서만** 덧붙인다.
 
 1. **타임스탬프에는 에피소드 시작 · 종료 시각과 같은 시계를 쓴다.** 적재기는 메시지의 `header.stamp` 로 에피소드 구간에 속하는지 판정하므로, 타임스탬프가 0 이거나 두 시계의 기준이 다르면(벽시계 ↔ sim time) bag 에 기록된 메시지도 구간을 벗어나 적재 대상에서 빠진다 — 오류는 나지 않는다. 펑션베이는 stamp 기준이 회차마다 달라 스택이 경계에서 벽시계로 정렬한다.
 2. **주기를 유지한다.** `ee_twist` 경로로 재생할 때는 Servo 에 전달되는 속도 명령의 실효 주파수를 확인한다. 현재 설정에서는 10 Hz 미만이면 동작이 끊기고, 10~29 Hz 에서는 움직임이 계단식으로 나타날 수 있다([collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md)).
@@ -329,7 +329,7 @@ flowchart LR
 
 - 리더는 별도 저장소(`omy_leader_bridge`)이며 **ROS 2 Jazzy + zenoh** 라 런타임을 공유하지 않는다. UDP 릴레이로 넘어온다.
 - 클러치를 연결하면 그 순간의 리더 팔 자세와 팔로워 팔 자세가 각각 기준(앵커)이 된다. 이후 리더 팔의 자세 변화량을 팔로워의 기준 자세에 반영해 목표 자세를 계산한다 — 클러치를 풀고 리더 팔만 옮긴 뒤 다시 연결하면 팔로워는 제자리에서 이어 움직인다. 페달을 누르는 동안만 리더 암의 움직임을 전달하려면 페달 노드를 `hold` 모드로 실행한다. `pedal_timeout` 은 페달 신호(하트비트)가 끊겼을 때 추종을 해제하기까지의 시간(초)이며, `teleop_mirror` 런치에서 페달을 켜고 `hold` 모드를 고르면 0.3 초가 기본으로 들어간다. `toggle` 모드는 하트비트를 보내지 않으므로 런치가 타임아웃을 0(감시 안 함)으로 되돌린다 — 이 모드는 데드맨이 아니다.
-- **그리퍼 경로가 아직 없다** — 리더가 넘기는 것은 EE pose 하나뿐이라 그리퍼는 키보드로 조작한다. 리더 트리거를 그리퍼 위치로 옮기는 설계는 심볼 명령(`GripperCommand`)과 맞지 않아 보관 중이다 — [archive/leader_gripper_mapping_design.md](archive/leader_gripper_mapping_design.md).
+- **그리퍼 경로가 아직 없다** — 리더가 넘기는 것은 EE pose 하나뿐이라 그리퍼는 키보드로 조작한다. 리더 트리거를 그리퍼 위치로 옮기는 설계는 심볼 명령(`GripperCommand`)과 맞지 않아 보관 중이다 — `leader_gripper_mapping_design.md`(삭제된 보관본).
 
 ### 4.4 LLM · 스크립트 기반 제어 (robot twin) `현행`
 
@@ -603,7 +603,7 @@ flowchart BT
 
 `export/` 는 ROS 모듈을 불러오지 않으므로 ROS 환경을 설정하지 않은 셸에서도 `python3 -m rdfp.dataset.export_cmd` 로 실행할 수 있다. 마찬가지로 ROS 가 없는 환경에서는 `rdfp` 와 조회에 필요한 파이썬 패키지를 설치한 뒤 `python3 -m rdfp.rosbag.cli list-topics --rosbag-dir <경로>` 로 bag 의 토픽을 조회할 수 있다. `./scripts/rosbag.sh` 로 실행할 때는 ROS 2 환경이 필요하다(내부에서 `ros2 run` 을 부른다).
 
-ROS 를 import 하는 파일 수 같은 측정 수치는 금방 낡으므로 본문에 두지 않는다 — 회차별 측정은 [archive/제어_계층_분리_기록.md](archive/제어_계층_분리_기록.md) §1 에 있고, 이 조건을 계속 만족하는지는 7.5-2 에서 제안하는 자동 테스트로 확인한다.
+ROS 를 import 하는 파일 수 같은 측정 수치는 금방 낡으므로 본문에 두지 않는다 — 회차별 측정은 `제어_계층_분리_기록.md`(삭제된 보관본) §1 에 있고, 이 조건을 계속 만족하는지는 7.5-2 에서 제안하는 자동 테스트로 확인한다.
 
 남은 결합은 두 종류다.
 

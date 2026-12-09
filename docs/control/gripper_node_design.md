@@ -4,7 +4,7 @@
 
 그리퍼를 **백엔드와 무관하게 같은 방식으로** 활용하기 위한 인터페이스와, 그것을 구현하는 노드(`GripperNode`)의 계약을 정의한다. **소비자가 코드에서 쓰는 법은 §5** 에 있고, 실행 방법·파라미터·트러블슈팅은 구현별 가이드가 갖는다 — [GripperActionNode](gripper_action_node_guide.md) / [Robotiq2FGripperNode](robotiq_2f_gripper_node_guide.md).
 
-> **설계안으로 시작해 2026-09-02 에 전부 반영됐다.** 왜 그렇게 정했는지가 이 문서의 내용이다. 전환 전 구현과의 차이 · 반영 범위는 [전환 기록](../archive/control/gripper_node_design_전환_기록_20260902.md)으로 옮겼고, 남은 결정은 §7 에 있다.
+> **설계안으로 시작해 2026-09-02 에 전부 반영됐다.** 왜 그렇게 정했는지가 이 문서의 내용이다. 전환 전 구현과의 차이 · 반영 범위는 전환 기록(삭제된 보관본)으로 옮겼고, 남은 결정은 §7 에 있다.
 
 ---
 
@@ -336,7 +336,7 @@ node.create_subscription(GripperState, '/gripper_states', on_state, 10)
 
 ## 7. 열린 항목
 
-2026-09-02 메시지 · 노드 전환(옛 `label` · `position` · `GripperActionState` 에서 지금 계약으로)이 무엇을 바꿨고 어디에 반영했는지는 [전환 기록](../archive/control/gripper_node_design_전환_기록_20260902.md)에 있다. 남은 것:
+2026-09-02 메시지 · 노드 전환(옛 `label` · `position` · `GripperActionState` 에서 지금 계약으로)이 무엇을 바꿨고 어디에 반영했는지는 전환 기록(삭제된 보관본)에 있다. 남은 것:
 
 - `GripperActionState` 의 `status` 가 갖던 **`CANCELED`(후속 명령에 의한 선점) vs `ABORTED`(실패) 구분**이 사라졌다. `at_goal` 은 둘 다 `false` 로 본다. 선점을 실패로 오독하지 않으려면 어딘가에 남아야 하는지 판단이 필요하다.
 - **트윈의 `move_gripper_to_target grasp` 는 mock 에서 타임아웃한다.** mock 은 `stalled` 판정 수단이 없어 `at_goal` 이 서지 않는다(§4.3). 완료를 정직하게 판정한 대가이며, 대안은 (a) 그대로 두고 mock 에서 grasp 를 쓰지 않기, (b) `sync_timeout_sec` 경과 시 `at_goal=false` 로 성공 반환, (c) mock 에 가짜 stall 을 넣기 — 셋 다 각각의 거짓말이 있어 결정이 필요하다.
