@@ -111,7 +111,7 @@ flowchart LR
 | 입력 | 팔 제어 (EE 속도 — 직선 · 회전) | 토픽 | teleop → `servo_node` | `/servo_node/delta_twist_cmds` · `TwistStamped` (규약의 예외, 2.3) |
 | 입력 | 팔 제어 (관절 속도) | 토픽 | `teleop_keyboard` → `servo_node` | `/servo_node/delta_joint_cmds` · `control_msgs/JointJog` (규약의 예외, 2.3) — 지금은 `panda_joint1` 개별 조작에만 쓴다 |
 | 입력 | 그리퍼 제어 | 토픽 | 트윈 · teleop → 그리퍼 노드 | `/gripper_cmds` · `rdfp_msgs/GripperCommand` (`goal` — 심볼) |
-| 입력 | scene 배치 | 서비스 | 트윈 → scene 노드 | `/scene/reset` · `rdfp_msgs/ResetScene` — 펑션베이에는 없다 |
+| 입력 | scene 배치 | 서비스 | 트윈 → scene 노드 | `/scene/reset` · `rdfp_msgs/ResetScene` — 펑션베이는 설정 파일을 고치고 씬을 다시 시작한다(트윈 연산은 아직 없다) |
 | **관측** | 팔·그리퍼 관절 상태 | 토픽 | 환경 → 트윈 · 저장기 | `/joint_states` · `sensor_msgs/JointState` |
 | 관측 | 엔드이펙터 자세 (`panda_link0` 기준 — 자세를 재는 지점은 백엔드마다 다르다, 아래 TCP 절) | 토픽 | `ee_pose` 노드 → 트윈 · 저장기 | `/ee_pose` · `geometry_msgs/PoseStamped` |
 | 관측 | 그리퍼 상태 | 토픽 | 그리퍼 노드 → 트윈 · 저장기 | `/gripper_states` · `rdfp_msgs/GripperState` (`width`/`stalled`/`at_goal`) |
@@ -356,7 +356,7 @@ flowchart LR
 | 상태 변수 | `joint_states` / `ee_pose` / `gripper_state` / `scene_objects` / `session_state` / `named_targets`, 펑션베이는 `fixtures`(고정물 기하) |
 | 연산 (arm) | `move_to_named_target` / `move_to_joints` / `move_linear` |
 | 연산 (gripper) | `move_gripper_to_target` (`open`/`close`/`grasp`) |
-| 연산 (scene) | `reset_scene` — `/scene/reset` 이 있는 백엔드만 (펑션베이 제외) |
+| 연산 (scene) | `reset_scene` — `/scene/reset` 서비스 (펑션베이는 설정 파일을 고치고 씬을 다시 시작한다) |
 | 연산 (수집 경계) | `start_session` / `stop_session` / `start_episode` / `stop_episode` — 수집 계층이 entry point 로 제공 (7.1) |
 | 안전 | 자원 배타 락, E-stop, 연산 시간 제한 — 연산이 제한 시간을 넘으면 감시기가 그 연산을 시간 초과(`FAILED` · `TIMEOUT`)로 실패 처리한다. MoveGroup 을 쓰는 연산이면 실패 처리에 앞서 팔 컨트롤러에 정지를 요청한다(요청이라 정지를 보장하지는 않는다. 정지 요청을 전달하지 못하면 연산 오류에 팔이 계속 움직일 수 있음을 표시하고, 서버 로그에 비상 정지 안내를 남긴다) |
 

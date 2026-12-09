@@ -1,0 +1,4 @@
+/camera_image/compressed     수신   9.15 Hz · sim   9.15 Hz · stamp 간격 중앙  108.3 ms · 최빈 [(108.3, 452), (116.7, 79), (100.0, 17)]
+/camera_image_2/compressed   수신   9.15 Hz · sim   9.15 Hz · stamp 간격 중앙  108.3 ms · 최빈 [(108.3, 452), (116.7, 79), (100.0, 17)]
+/output/panda_joint          수신  50.02 Hz · sim  50.03 Hz · stamp 간격 중앙   20.0 ms · 최빈 [(20.0, 2967), (19.0, 33)]
+/clock                       수신  48.48 Hz · sim  48.48 Hz · stamp 간격 중앙   16.7 ms · 최빈 [(16.7, 1521), (25.0, 1380), (16.6, 6), (33.3, 1)]

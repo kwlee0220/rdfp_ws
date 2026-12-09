@@ -2,32 +2,45 @@
 
 """고정물 정의 — **값과 그 합성이 맞는가.**
 
-이 값들은 시뮬레이터 XML 과 메시에서 손으로 옮겨 온 것이라, 틀려도 에러가 아니라
-"팔이 엉뚱한 데로 간다"로 나타난다. 특히 **`geometry` 는 부품 원점 기준 상대값**이고
-절대 좌표는 `pose` 와 합성해서 얻는데, 그 비대칭이 조용히 틀리기 쉽다.
+형상은 메시에서 손으로 옮겨 온 값이고 위치는 시뮬레이터 설정 DB 에서 읽는다. 틀려도
+에러가 아니라 "팔이 엉뚱한 데로 간다"로 나타난다. 특히 **`geometry` 는 부품 원점 기준
+상대값**이고 절대 좌표는 위치와 합성해서 얻는데, 그 비대칭이 조용히 틀리기 쉽다.
+
+**시험은 가짜 설정 DB 를 본다**(`FB_MMR_DATABASE`) — 실제 DB(`/mnt/d/...`)는 개발 기계에만
+있다. 가짜 DB 의 배치는 2026-12-06 의 `MMR-Build_261002` · `t1` 과 같다.
 """
 
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
+from robot_control.functionbay import sim_db
+from robot_control.functionbay.tests.fake_sim_db import make_database
 from robot_control.scene.fixtures import (
     Fixture, as_payload, describe, fixtures_path, load_fixtures, load_fixtures_file)
 
 PEG_DIAMETER = 0.016        # functionbay_scene.json 의 peg (반지름 0.008)
 
 
+@pytest.fixture(scope='module', autouse=True)
+def fake_database(tmp_path_factory):
+    """모듈의 모든 시험이 가짜 설정 DB 를 보게 한다."""
+    root = make_database(str(tmp_path_factory.mktemp('sim') / 'MMR_Database'))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(sim_db.DATABASE_ENV, root)
+        yield root
+
+
 @pytest.fixture(scope='module')
-def fixtures():
+def fixtures(fake_database):
     return load_fixtures('panda_functionbay')
 
 
 def test_the_file_is_reachable():
     """프로파일의 `scene.fixtures_file` 이 실재하는 파일을 가리키는가."""
-    import os
-
     path = fixtures_path('panda_functionbay')
     assert path and os.path.isfile(path), path
 
@@ -37,13 +50,82 @@ def test_frame_is_the_robot_base(fixtures):
     assert fixtures.frame == 'panda_link0'
 
 
-def test_hole_pose_matches_the_simulator_xml(fixtures):
+def test_hole_pose_comes_from_the_simulator_xml(fixtures):
     """`t1__floating_1_vm.xml` 의 `<origin xyz="0.5 0 0.003" rpy="0 0 0"/>`."""
     hole = fixtures['peg_hole']
 
     assert hole.xyz == (0.5, 0.0, 0.003)
     assert hole.rpy == (0.0, 0.0, 0.0)
     assert hole.source_body == 'peg_hole_round_16'
+    assert fixtures['peg_tray'].xyz == (0.5, -0.1, 0.003)
+
+
+def test_the_shipped_file_carries_no_pose():
+    """**위치의 정본은 시뮬레이터 설정 DB 하나다.** JSON 에 위치를 다시 적으면 두 출처가
+    생기고, 한쪽만 고쳐졌을 때 팔이 옛 자리로 간다 (2026-12-06 — peg 를 탁자에 놓았다)."""
+    with open(fixtures_path('panda_functionbay'), encoding='utf-8') as handle:
+        raw = json.load(handle)
+
+    assert [f['name'] for f in raw['fixtures'] if 'pose' in f] == []
+    assert all(f.get('source_body') for f in raw['fixtures'])
+
+
+def test_a_moved_fixture_is_seen_on_the_next_load(tmp_path, monkeypatch):
+    """**회귀 시험 (2026-12-06).** 시뮬레이터 배치를 바꾸면 다음 `load_fixtures()` 가 새
+    위치를 낸다 — 기억해 둔 옛 위치를 내면 팔이 구멍이 없는 탁자에 peg 를 꽂는다."""
+    root = make_database(str(tmp_path / 'db'))
+    monkeypatch.setenv(sim_db.DATABASE_ENV, root)
+    assert load_fixtures('panda_functionbay')['peg_hole'].xyz == (0.5, 0.0, 0.003)
+
+    joint = sim_db.read_floating_joints(root, 't1')['peg_hole_round_16']
+    sim_db.write_floating_origin(joint, (0.45, 0.1, 0.003))
+
+    moved = load_fixtures('panda_functionbay')['peg_hole']
+    assert moved.xyz == (0.45, 0.1, 0.003)
+    assert moved.entry_point() == pytest.approx((0.45, 0.1, 0.028))
+
+
+def test_a_pose_left_in_the_definition_is_refused(tmp_path):
+    """출처가 둘이면 어느 쪽이 낡았는지 알 수 없다 — 로더가 받지 않는다."""
+    path = tmp_path / 'with_pose.json'
+    path.write_text(json.dumps({'fixtures': [
+        {'name': 'peg_hole', 'source_body': 'peg_hole_round_16',
+         'pose': {'xyz': [0.5, 0.0, 0.003]}, 'geometry': {'entry_z': 0.025}}]}),
+        encoding='utf-8')
+
+    with pytest.raises(ValueError, match='pose'):
+        load_fixtures_file(str(path), poses={'peg_hole': ((0.5, 0.0, 0.003), (0.0, 0.0, 0.0))})
+
+
+def test_a_body_missing_from_the_scene_is_refused(tmp_path, monkeypatch):
+    """씬에 그 물체가 없으면 위치를 지어내지 않는다."""
+    root = make_database(str(tmp_path / 'db'), floating={
+        2: ('peg_round_16', '0.5 -0.1 0.028001', False),
+        3: ('peg_tray_round_16', '0.5 -0.1 0.003', True)})
+    monkeypatch.setenv(sim_db.DATABASE_ENV, root)
+
+    with pytest.raises(ValueError, match='peg_hole_round_16'):
+        load_fixtures('panda_functionbay')
+
+
+def test_a_moving_body_cannot_be_a_fixture(tmp_path, monkeypatch):
+    """`static="false"` 면 시뮬레이터가 움직인다 — 파일의 위치는 시작 자리일 뿐이다."""
+    root = make_database(str(tmp_path / 'db'), floating={
+        1: ('peg_hole_round_16', '0.5 0 0.003', False),
+        3: ('peg_tray_round_16', '0.5 -0.1 0.003', True)})
+    monkeypatch.setenv(sim_db.DATABASE_ENV, root)
+
+    with pytest.raises(ValueError, match='static'):
+        load_fixtures('panda_functionbay')
+
+
+def test_a_different_active_scene_is_refused(tmp_path, monkeypatch):
+    """솔버가 다른 씬을 돌리고 있으면 우리 씬 파일의 배치는 실제 배치가 아니다."""
+    root = make_database(str(tmp_path / 'db'), active='r2')
+    monkeypatch.setenv(sim_db.DATABASE_ENV, root)
+
+    with pytest.raises(ValueError, match="'r2'"):
+        load_fixtures('panda_functionbay')
 
 
 def test_geometry_is_relative_not_absolute(fixtures):

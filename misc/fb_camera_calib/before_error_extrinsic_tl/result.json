@@ -1,0 +1,60 @@
+{
+ "real_image": "ETRI-Sim2Real_tools/data/251124_checkerboard/extrinsic_tl.png",
+ "sim_image": "misc/fb_camera_calib/images/I2_t1_baseline_20261202_141337.jpg",
+ "fit": "crop",
+ "names": [
+  "left plate, middle screw",
+  "left plate, right screw",
+  "right plate, left screw",
+  "right plate, middle screw"
+ ],
+ "real": [
+  [
+   236.5,
+   549.5
+  ],
+  [
+   386.5,
+   549.5
+  ],
+  [
+   947.5,
+   555.5
+  ],
+  [
+   1096.5,
+   558.5
+  ]
+ ],
+ "before": [
+  [
+   251.0,
+   444.20000000000005
+  ],
+  [
+   363.2,
+   443.6
+  ],
+  [
+   871.8,
+   410.79999999999995
+  ],
+  [
+   980.4,
+   411.79999999999995
+  ]
+ ],
+ "metrics": {
+  "points": {
+   "count": 4,
+   "mean": 141.27872236963447,
+   "median": 135.8690515107126,
+   "max": 187.08313659974814
+  },
+  "points_mean_px": 141.27872236963447,
+  "edge_distance_px": 87.70522689819336,
+  "edge_iou": 0.003420241098962714,
+  "ssim": 0.6890547009232749,
+  "mae": 55.35187530517578
+ }
+}

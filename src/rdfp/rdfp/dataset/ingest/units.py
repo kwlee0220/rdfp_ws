@@ -40,10 +40,6 @@ from rdfp.dataset.episode_key import join_ns
 from .episode.detector import Episode
 from .exceptions import PostProcError
 
-#: 이 구조 이전 DB 에는 메타 테이블이 없다. `import` 는 그때 init-db 안내와 함께 멈춘다.
-META_HINT = ('run `ros2 run rdfp init-db` once to add the ingest metadata tables '
-             '(idempotent — existing rows are kept)')
-
 
 @dataclass(frozen=True)
 class Origin:
@@ -273,6 +269,6 @@ def finish_units(conn: psycopg.Connection, opening: Opening, written: Mapping[st
         opening.unit_counts[topic] = rows
 
 
-__all__ = ['META_HINT', 'Opening', 'Origin', 'complete_unit', 'delete_unit',
+__all__ = ['Opening', 'Origin', 'complete_unit', 'delete_unit',
            'finish_units', 'loaded_topics', 'make_writer', 'open_episode', 'record_source',
            'register_recordings', 'source_of']

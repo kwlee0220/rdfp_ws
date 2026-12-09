@@ -100,7 +100,7 @@ if target is None:
 
 그래서 상태는 전적으로 `/joint_states` 에서 만든다.
 
-> `status` 가 `CANCELED` 면 실패가 아니라 **후속 명령에 의한 선점**이다. 다만 그 구분은 이제 로그에만 있다 — 싣고 다니던 `GripperActionState` 토픽은 2026-09-02 에 삭제됐다 ([설계서](gripper_node_design.md) §7 미결).
+> `status` 가 `CANCELED` 면 실패가 아니라 **후속 명령에 의한 선점**이다. 다만 그 구분은 이제 로그에만 있다 — 싣고 다니던 `GripperActionState` 토픽은 2026-09-02 에 삭제됐다 ([설계서](gripper_node_design.md) §7 열린 항목).
 
 ---
 
@@ -115,7 +115,7 @@ self._width = float(msg.position[idx]) * self._width_scale
 
 관절이 없거나 인덱스가 범위를 벗어나면 **갱신하지 않는다.** 초기값은 `NaN` 이므로 `/joint_states` 가 오기 전이나 손가락 관절이 실리지 않는 스택에서는 계속 `NaN` 이다.
 
-**`0` 을 넣지 않는 것이 핵심이다.** 0 은 "닫혀 있다"는 거짓말이 되고, 펑션베이가 `/joint_states` 에 고정값을 주입해 만드는 오염과 같은 종류다. `NaN` 은 "모른다"가 사실대로 남는다.
+`0` 을 넣지 않는 이유는 [설계서](gripper_node_design.md) §2.2 `width` — 0 은 "닫혀 있다"는 거짓말이 된다.
 
 ### 4.2 `at_goal` — 단위를 맞춰 비교한다
 
@@ -135,21 +135,15 @@ def _target_width(self, goal):
 | `grasp` | `stalled` |
 | `targets` 에 없는 심볼 | `false` — 애초에 명령이 거부됐어야 한다 |
 
-**폭으로 재는 것은 계약이 아니라 이 구현의 선택이다.** [설계서](gripper_node_design.md)
-§2.3 이 요구하는 것은 "목표 **자세** 도달"이고, 무엇으로 재는지는 구현이 정한다. 이
-노드가 폭을 쓰는 이유는 관측이 `/joint_states` 의 손가락 관절 하나뿐이기 때문이다.
+**폭으로 재는 것은 계약이 아니라 이 구현의 선택이다.** [설계서](gripper_node_design.md) §2.3 이 요구하는 것은 "목표 **자세** 도달"이고, 무엇으로 재는지는 구현이 정한다. 이 노드가 폭을 쓰는 이유는 관측이 `/joint_states` 의 손가락 관절 하나뿐이기 때문이다.
 
-그래서 위 표의 둘째 줄 — **`width` 가 `NaN` 이면 `at_goal` 도 `false`** — 은 **이 구현
-한정**이다. 지령과 보고가 같은 관절 공간인 백엔드(펑션베이)는 관절 잔차로 재므로
-`width=NaN` 이어도 `at_goal` 을 정확히 판정한다.
+그래서 위 표의 둘째 줄 — **`width` 가 `NaN` 이면 `at_goal` 도 `false`** — 은 **이 구현 한정**이다. 지령과 보고가 같은 관절 공간인 백엔드(펑션베이)는 관절 잔차로 재므로 `width=NaN` 이어도 `at_goal` 을 정확히 판정한다.
 
 ---
 
 ## 5. `stalled` — 파라미터로 켠다
 
-`stall_effort` 가 **0 이면 판정하지 않고** 항상 `False` 다. 그때의 `False` 는
-**"물지 않았다"가 아니라 "모른다"** 는 뜻이며, `grasp` 의 판정식이 곧 `stalled` 이므로
-**`grasp` 의 `at_goal` 도 항상 `False`** 가 된다.
+`stall_effort` 가 **0 이면 판정하지 않고** 항상 `False` 다. 그때의 `False` 는 **"물지 않았다"가 아니라 "모른다"** 는 뜻이며, `grasp` 의 판정식이 곧 `stalled` 이므로 **`grasp` 의 `at_goal` 도 항상 `False`** 가 된다.
 
 | 백엔드 | 설정 | 왜 |
 |---|---|---|
@@ -165,8 +159,7 @@ def _target_width(self, goal):
 | 빈손 폐쇄 + **팔을 흔듦** | **0.126** (정착 과도 0.503) |
 | **블록 파지 유지** | **22.4** |
 
-임계 `1.0` 은 거짓 양성 최악값(0.503)의 **2배**, 파지의 **1/22** 지점이다. 펑션베이가
-쓰는 값과 같다.
+임계 `1.0` 은 거짓 양성 최악값(0.503)의 **2배**, 파지의 **1/22** 지점이다. 펑션베이가 쓰는 값과 같다.
 
 ### 5.2 ⚠️ 속도 조건은 Isaac 에서 끈다
 
@@ -177,9 +170,7 @@ def _target_width(self, goal):
   0.002 rad/s 를 넘는 샘플이 96.5%
 ```
 
-펑션베이는 링키지가 멎어 속도가 0 이 되므로 "힘을 내는데 안 움직인다"가 그대로
-성립하지만, **Isaac 에서 같은 조건을 걸면 파지의 96.5% 를 놓친다.** 그래서
-`stall_velocity` 는 기본 0(미사용)이고 필요한 스택만 켠다.
+펑션베이는 링키지가 멎어 속도가 0 이 되므로 "힘을 내는데 안 움직인다"가 그대로 성립하지만, **Isaac 에서 같은 조건을 걸면 파지의 96.5% 를 놓친다.** 그래서 `stall_velocity` 는 기본 0(미사용)이고 필요한 스택만 켠다.
 
 ### 5.3 계약 케이스 검증 (실기, 2026-09-02)
 
@@ -282,7 +273,7 @@ Isaac   /gripper_cmds → GripperActionNode → gripper_cmd 액션 → panda_han
 | 노드가 뜨지 않는다 | `targets.<goal>` 길이 ≠ 2, 또는 `publish_rate <= 0` | 기동 로그의 `ValueError` |
 | 상태 조회가 잠깐 비어 있다 | `TRANSIENT_LOCAL` 이 아니다 (§1) | 다음 발행까지 최대 `1/publish_rate` 초 |
 
-**그리퍼가 안 움직일 때 계층부터 가른다.** 명령 토픽(`/gripper_cmds`) → 이 노드 → 액션(`/panda_hand_controller/gripper_cmd`) → 컨트롤러 순이며, 액션 계층 자체의 함정은 [gripper_action_node_guide.md](gripper_action_node_guide.md) 가 다룬다.
+**그리퍼가 안 움직일 때 계층부터 가른다.** 명령 토픽(`/gripper_cmds`) → 이 노드 → 액션(`/panda_hand_controller/gripper_cmd`) → 컨트롤러 순이며, 액션 계층 자체의 함정은 [§9](#9-액션-서버-계층--panda_hand_controllergripper_cmd-동작-노트) 가 다룬다.
 
 ---
 
@@ -290,10 +281,7 @@ Isaac   /gripper_cmds → GripperActionNode → gripper_cmd 액션 → panda_han
 
 Panda gripper 를 실제로 구동하는 **ros2_control 액션 서버** 계층의 동작 정리. 그 위에 얹힌 인터페이스(`GripperCommand`/`GripperState`)와 노드 계약은 [gripper_node_design.md](gripper_node_design.md) 를 본다.
 
-> 본 문서의 실측값은 `panda_mock.launch.py` (hardware_type = `mock_components`)
-> 환경에서 확인한 것이다. 실물 하드웨어에서 달라질 수 있는 항목은 그때그때
-> 표시했다 — 다만 [feedback 미발행](#2-feedback-은-발행되지-않는다) 은 컨트롤러
-> 구현에서 오는 것이므로 하드웨어와 무관하다.
+> 본 문서의 실측값은 `panda_mock.launch.py` (hardware_type = `mock_components`) 환경에서 확인한 것이다. 실물 하드웨어에서 달라질 수 있는 항목은 그때그때 표시했다 — 다만 [feedback 미발행](#2-feedback-은-발행되지-않는다) 은 컨트롤러 구현에서 오는 것이므로 하드웨어와 무관하다.
 
 ### 계층 구조
 
@@ -320,8 +308,7 @@ MoveIt 도 같은 액션 서버를 쓴다 — [클라이언트가 둘이다](#�
 
 ### 누가 제공하나
 
-`panda_hand_controller` 컨트롤러가 띄운다. 타입은
-`moveit_resources_panda_moveit_config/config/ros2_controllers.yaml` 에 선언된다.
+`panda_hand_controller` 컨트롤러가 띄운다. 타입은 `moveit_resources_panda_moveit_config/config/ros2_controllers.yaml` 에 선언된다.
 
 ```yaml
 controller_manager:
@@ -338,10 +325,7 @@ panda_hand_controller:
 
 기동은 [controller_startup_launch_helper.py](../../src/robot_control/robot_control/launch_helpers/controller_startup.py) 의 순차 체인 마지막 단계(`panda_hand_controller` spawner)에서 이뤄진다.
 
-> **JGPC 스택에서도 그대로 동작한다.** `panda_mock_jgpc.launch.py` 는 arm
-> 컨트롤러 타입만 바꾸고 `panda_hand_controller` 는 건드리지 않으므로, arm 과
-> 달리 그리퍼는 `FollowJointTrajectory` 문제의 영향을 받지 않는다.
-> ([move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) 참고)
+> **JGPC 스택에서도 그대로 동작한다.** `panda_mock_jgpc.launch.py` 는 arm 컨트롤러 타입만 바꾸고 `panda_hand_controller` 는 건드리지 않으므로, arm 과 달리 그리퍼는 `FollowJointTrajectory` 문제의 영향을 받지 않는다. ([move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) 참고)
 
 ---
 
@@ -361,12 +345,9 @@ bool    stalled       # max_effort 를 내면서도 움직이지 못하는 중
 bool    reached_goal  # 목표 도달
 ```
 
-`GripperActionNode` 는 `targets.<심볼>` 파라미터가 주는 `[position, max_effort]` 를 그대로
-싣는다 (기본 `open = [0.035, 10.0]`, `close = [0.0, 10.0]`, `grasp = [0.0, 30.0]`).
+`GripperActionNode` 는 `targets.<심볼>` 파라미터가 주는 `[position, max_effort]` 를 그대로 싣는다 (기본 `open = [0.035, 10.0]`, `close = [0.0, 10.0]`, `grasp = [0.0, 30.0]`).
 
-⚠️ **여기의 `position` 은 관절값이지 개구 폭이 아니다.** 관측 채널
-(`GripperState.width`)은 폭이라 Panda 에서 **2배** 차이가 난다 — 두 단위를 직접
-비교하면 `at_goal` 이 어긋난다.
+⚠️ **여기의 `position` 은 관절값이지 개구 폭이 아니다.** 관측 채널 (`GripperState.width`)은 폭이라 Panda 에서 **2배** 차이가 난다 — 두 단위를 직접 비교하면 `at_goal` 이 어긋난다.
 
 ---
 
@@ -471,13 +452,7 @@ if (fabs(error_position) < params_.goal_tolerance) {
 
 따라서 `reached_goal` 과 `stalled` 는 **항상 배타적**이다. 둘 다 `true` 인 Result 는 나오지 않는다.
 
-> **⚠️ `status` 는 더 이상 토픽으로 나가지 않는다 (2026-09-02).** 예전에는
-> `GripperControlNode` 가 Result 를 `~/gripper_action_states`
-> (`rdfp_msgs/GripperActionState`) 로 재발행하며 `status` 를 그대로 실었다. 그 메시지와
-> 토픽은 삭제됐고, 지금 `GripperActionNode` 는 **status 를 로그로만 남긴다.**
-> `/gripper_states` 가 싣는 것은 `at_goal` 이며, `CANCELED`(선점)와 `ABORTED`(실패)는
-> 둘 다 `at_goal=false` 로 뭉개진다 — 구분이 필요해지면 되살릴 방법을 정해야 한다
-> ([gripper_node_design.md](gripper_node_design.md) §8 미결).
+> **⚠️ `status` 는 더 이상 토픽으로 나가지 않는다 (2026-09-02).** 예전에는 `GripperControlNode` 가 Result 를 `~/gripper_action_states` (`rdfp_msgs/GripperActionState`) 로 재발행하며 `status` 를 그대로 실었다. 그 메시지와 토픽은 삭제됐고, 지금 `GripperActionNode` 는 **status 를 로그로만 남긴다.** `/gripper_states` 가 싣는 것은 `at_goal` 이며, `CANCELED`(선점)와 `ABORTED`(실패)는 둘 다 `at_goal=false` 로 뭉개진다 — 구분이 필요해지면 되살릴 방법을 정해야 한다 ([gripper_node_design.md](gripper_node_design.md) §7 열린 항목).
 
 ---
 
@@ -548,8 +523,7 @@ $ grep -rn "setFeedback" /opt/ros/humble/include/gripper_action_controller/
 /gripper_cmds  수신: ['open', 'close']   ← 의도 토픽은 정상
 ```
 
-> 측정 당시 토픽 이름은 `/gripper_control/gripper_cmds` 였다. 액션 계층의 관찰은
-> 그대로 유효하다.
+> 측정 당시 토픽 이름은 `/gripper_control/gripper_cmds` 였다. 액션 계층의 관찰은 그대로 유효하다.
 
 **파급 효과**
 
@@ -558,17 +532,11 @@ $ grep -rn "setFeedback" /opt/ros/humble/include/gripper_action_controller/
 | `/panda_hand_controller/gripper_cmd/_action/feedback` | 항상 비어 있음 |
 | `/gripper_states` | **액션과 무관하게 주기 발행** (기본 10 Hz) |
 
-**이것이 `GripperActionNode` 가 액션 결과로 상태를 만들지 않는 이유다.** 결과는 명령당
-1 건이라 "지금 어떤 상태인가"에 답할 수 없고, `at_goal` 은 매 주기 재평가여야 한다
-(물체를 놓쳐 손이 벌어지면 다시 `false` 가 되어야 한다). 그래서 노드는 액션 결과를
-**로그로만** 남기고, 상태는 `/joint_states` 의 손가락 관절에서 만든다.
+**이것이 `GripperActionNode` 가 액션 결과로 상태를 만들지 않는 이유다.** 결과는 명령당 1 건이라 "지금 어떤 상태인가"에 답할 수 없고, `at_goal` 은 매 주기 재평가여야 한다 (물체를 놓쳐 손이 벌어지면 다시 `false` 가 되어야 한다). 그래서 노드는 액션 결과를 **로그로만** 남기고, 상태는 `/joint_states` 의 손가락 관절에서 만든다.
 
-→ 진행 중 폭이 필요하면 `/gripper_states` 의 `width` 를 본다. **`/joint_states` 를
-직접 읽지 않는다** — 백엔드마다 믿을 수 없고(펑션베이는 고정값을 주입한다), 관절값은
-개구 폭의 절반이다.
+→ 진행 중 폭이 필요하면 `/gripper_states` 의 `width` 를 본다. **`/joint_states` 를 직접 읽지 않는다** — 백엔드마다 믿을 수 없고(펑션베이는 고정값을 주입한다), 관절값은 개구 폭의 절반이다.
 
-→ feedback 이 꼭 필요하면 gripper 컨트롤러를 feedback 지원 구현으로 교체한다. 지금
-구현은 feedback 을 구독조차 하지 않으므로 그 자체로는 아무 영향이 없다.
+→ feedback 이 꼭 필요하면 gripper 컨트롤러를 feedback 지원 구현으로 교체한다. 지금 구현은 feedback 을 구독조차 하지 않으므로 그 자체로는 아무 영향이 없다.
 
 #### 3. 연속 명령은 서로를 선점(preempt)한다
 
@@ -582,10 +550,7 @@ status 분포:  CANCELED 9 건 / SUCCEEDED 3 건   (총 12 건)
 [gripper] close result: status=SUCCEEDED position=0.0000  reached_goal=True
 ```
 
-`reached_goal=False` 만 보고 "실패" 로 판정하면 안 된다. 선점은 정상적인 취소다.
-**명령을 겹쳐 보내지 않는 것이 원칙**이며, 지금은 그 원칙에 기대는 수밖에 없다 —
-`status` 를 싣던 토픽이 사라져 `at_goal=false` 만으로는 선점과 실패를 가릴 수 없다
-(위 경고 상자 참조).
+`reached_goal=False` 만 보고 "실패" 로 판정하면 안 된다. 선점은 정상적인 취소다. **명령을 겹쳐 보내지 않는 것이 원칙**이며, 지금은 그 원칙에 기대는 수밖에 없다 — `status` 를 싣던 토픽이 사라져 `at_goal=false` 만으로는 선점과 실패를 가릴 수 없다 (위 경고 상자 참조).
 
 MoveIt 과 `GripperActionNode` 가 동시에 goal 을 보내는 경우도 마찬가지다 ([클라이언트가 둘이다](#클라이언트가-둘이다) 참고).
 
@@ -600,22 +565,15 @@ send_future.add_done_callback(lambda fut: self._on_goal_response(fut, goal))
 self._goal = goal      # ← 상태에 목표만 실린다; 결과를 기다리지 않는다
 ```
 
-즉 `/gripper_cmds` 에 발행이 끝났다는 것은 **"의도를 보냈다"** 는 뜻이지 **"그리퍼가 다
-움직였다"** 는 뜻이 아니다. goal 이 거절되거나 abort 되어도 발행 쪽은 이미 돌아온 뒤다.
+즉 `/gripper_cmds` 에 발행이 끝났다는 것은 **"의도를 보냈다"** 는 뜻이지 **"그리퍼가 다 움직였다"** 는 뜻이 아니다. goal 이 거절되거나 abort 되어도 발행 쪽은 이미 돌아온 뒤다.
 
-→ 완료를 확인하려면 `/gripper_states` 의 `at_goal` 을 본다. 판정식은 `goal` 마다 다르며
-노드가 이미 적용했으므로 **이 값 하나만 보면 된다**
-([gripper_node_design.md](gripper_node_design.md) §2.3).
-→ ⚠️ mock 은 `stalled` 관측 수단이 없어 **`grasp` 의 `at_goal` 이 영영 서지 않는다.**
+→ 완료를 확인하려면 `/gripper_states` 의 `at_goal` 을 본다. 판정식은 `goal` 마다 다르며 노드가 이미 적용했으므로 **이 값 하나만 보면 된다** ([gripper_node_design.md](gripper_node_design.md) §2.3). → ⚠️ mock 은 `stalled` 관측 수단이 없어 **`grasp` 의 `at_goal` 이 영영 서지 않는다.**
 
 > **로거 주의** — Result 처리에서 status 에 따라 로그 severity 를 바꿀 때, 삼항 연산자로 `self.get_logger().info` / `.warning` 을 골라 **같은 줄에서** 호출하면 안 된다. rclpy 로거는 호출 지점 단위로 severity 를 캐시하며 `ValueError: Logger severity cannot be changed between calls.` 를 던져 **노드가 죽는다**. `if/else` 로 호출 지점을 분리해야 한다.
 
 #### 5. goal 거절은 응답에 반영되지 않는다
 
-위와 같은 이유로, `_dispatch` 가 확인하는 것은 `server_is_ready()` 뿐이다.
-서버가 떠 있기만 하면 `success=True` 다. 컨트롤러가 `inactive` 상태라면 액션
-서버 자체가 없으므로 이때는 `success=False` 와 함께
-`"gripper action server ... not ready"` 메시지가 온다.
+위와 같은 이유로, `_dispatch` 가 확인하는 것은 `server_is_ready()` 뿐이다. 서버가 떠 있기만 하면 `success=True` 다. 컨트롤러가 `inactive` 상태라면 액션 서버 자체가 없으므로 이때는 `success=False` 와 함께 `"gripper action server ... not ready"` 메시지가 온다.
 
 ---
 
@@ -654,11 +612,9 @@ ros2 topic echo /panda_hand_controller/gripper_cmd/_action/feedback
 
 ## 10. 관련 문서
 
+- [gripper_node_design.md](gripper_node_design.md) — **계약 정본.** 이 액션을 감싼 `GripperNode` 인터페이스 설계 (메시지 계약, `at_goal` 판정식, 백엔드별 실현 가능성)
 - [robotiq_2f_gripper_node_guide.md](robotiq_2f_gripper_node_guide.md) — 관절 지령 기반 자매 구현 (펑션베이)
-- [gripper_node_design.md](gripper_node_design.md) — **계약 정본.** 메시지 필드의 뜻,
 - **§9 액션 서버 계층** — 그 아래 `/panda_hand_controller/gripper_cmd` 액션 서버의 동작 노트 (옛 `gripper_action_server_notes.md`)
-- [../topic_naming_contract.md](../topic_naming_contract.md) §2.2 — 채널 이름이 `~/`
-- [../../src/robot_control/launch/README.md](../../src/robot_control/launch/README.md)
-- [gripper_node_design.md](gripper_node_design.md) — 이 액션을 감싼 `GripperNode` 인터페이스 설계 (메시지 계약, `at_goal` 판정식, 백엔드별 실현 가능성)
+- [../topic_naming_contract.md](../topic_naming_contract.md) §2.2 — 채널 이름이 `~/` 가 아니라 루트 상대인 이유
 - [move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) — JGPC 스택에서 arm 은 왜 다른가 (그리퍼는 영향 없음)
 - [../../src/robot_control/launch/README.md](../../src/robot_control/launch/README.md) — 컨트롤러 순차 기동 순서

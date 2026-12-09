@@ -35,6 +35,17 @@ def choose_reliability(setting: str, publishers: list) -> str:
     return RELIABILITY_BEST_EFFORT
 
 
+def ready_to_subscribe(setting: str, publishers: list) -> bool:
+    """지금 구독을 걸어도 되는가.
+
+    명시값(`reliable` · `best_effort`)은 발행자와 무관하므로 바로 건다. `auto` 는 **발행자가 보일
+    때까지** 미룬다 — 발행자 없이 정하면 `choose_reliability` 가 BEST_EFFORT 를 골라 그대로 굳는다.
+    구독 뒤에 RELIABLE 발행자가 나타나도 다시 정하지 않기 때문이다(2026-12-07, 레코더가 타입을
+    미리 아는 `mjpeg` 경로에서 실제로 그렇게 BEST_EFFORT 로 굳었다).
+    """
+    return setting != RELIABILITY_AUTO or bool(publishers)
+
+
 def image_qos(reliability: str, depth: int) -> QoSProfile:
     """KEEP_LAST(`depth`) · VOLATILE 에 reliability 를 정한 이미지 구독 프로파일."""
     profile = QoSProfile(depth=depth)
@@ -67,4 +78,5 @@ def validate_setting(setting: str) -> str:
 
 
 __all__ = ['RELIABILITY_AUTO', 'RELIABILITY_BEST_EFFORT', 'RELIABILITY_RELIABLE', 'RELIABILITY_SETTINGS',
-           'choose_reliability', 'image_qos', 'publisher_reliabilities', 'validate_setting']
+           'choose_reliability', 'image_qos', 'publisher_reliabilities', 'ready_to_subscribe',
+           'validate_setting']

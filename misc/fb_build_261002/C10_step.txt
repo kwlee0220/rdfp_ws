@@ -1,0 +1,36 @@
+[gripper] 규약 t1/Crisp 6축 (라디안, 위치만)
+[gripper] s 0.0000 → 0.0000, 2.0초 램프
+[gripper] 이동 전 최대 |effort| = 0.01 N·m (접촉 없음)
+[gripper] 도착 s=0.0000, 최대 |effort| = 0.01 N·m (접촉 없음)
+[gripper] 관절: [0.0001, 0.0, -0.0, -0.0, -0.0, 0.0]
+[gripper] effort: [-0.01, -0.005, 0.0, 0.01, 0.005, -0.0]
+[ready] 이동 전 관절 변화량 (rad):
+[ready]   panda_joint1: -0.0000 → +0.0000  (+0.0000)
+[ready]   panda_joint2: -0.7850 → -0.7850  (+0.0000)
+[ready]   panda_joint3: +0.0000 → +0.0000  (-0.0000)
+[ready]   panda_joint4: -2.3560 → -2.3560  (-0.0000)
+[ready]   panda_joint5: +0.0000 → +0.0000  (-0.0000)
+[ready]   panda_joint6: +1.5710 → +1.5710  (+0.0000)
+[ready]   panda_joint7: +0.7850 → +0.7850  (-0.0000)
+[ready] 최대 변화 0.0000 rad, 5.0초에 걸쳐 이동한다
+[ready] 도착. 최대 정착 오차 panda_joint4 +0.0000 rad (중력 보상을 얹으므로 0 근처가 정상)
+
+계단 응답 — panda_joint7, ±0.05 rad, 12회, 유지 1.5s
+기준 자세값 +0.7850 rad
+   1  +  dead   81.7 ms  tau  207.3 ms  도달 +0.0500 rad
+   2  -  dead   79.4 ms  tau  206.2 ms  도달 -0.0998 rad
+   3  +  dead   78.9 ms  tau  206.1 ms  도달 +0.0998 rad
+   4  -  dead   59.9 ms  tau  221.0 ms  도달 -0.0998 rad
+   5  +  dead   59.4 ms  tau  221.2 ms  도달 +0.0998 rad
+   6  -  dead   57.4 ms  tau  225.1 ms  도달 -0.0998 rad
+   7  +  dead   82.5 ms  tau  179.8 ms  도달 +0.0998 rad
+   8  -  dead   80.9 ms  tau  200.2 ms  도달 -0.0998 rad
+   9  +  dead   74.5 ms  tau  206.5 ms  도달 +0.0998 rad
+  10  -  dead   79.5 ms  tau  202.1 ms  도달 -0.0998 rad
+  11  +  dead   80.9 ms  tau  200.4 ms  도달 +0.0998 rad
+  12  -  dead   60.4 ms  tau  199.7 ms  도달 -0.0998 rad
+
+유효 12회 / 버림 0회
+dead time  중앙   79.1 ms  범위 57.4 ~ 82.5   기준선 43 ~ 58 ms
+시정수 tau 중앙  206.2 ms  범위 179.8 ~ 225.1   기준선 252 ~ 259 ms
+* 보고 주기 30 Hz = 표본 간격 33 ms — dead time 은 이보다 잘 못 가른다.

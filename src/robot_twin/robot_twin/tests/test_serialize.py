@@ -274,9 +274,11 @@ def test_projection_table_covers_every_configurable_value() -> None:
     from typing import get_args
 
     from robot_twin.config import VariableConfig
-    from robot_twin.variables import PROJECTIONS
+    from robot_twin.variables import CONTEXT_PROJECTIONS, PROJECTIONS
 
     field = VariableConfig.model_fields['projection']
     allowed = {v for arg in get_args(field.annotation) for v in get_args(arg)}
 
-    assert allowed == set(PROJECTIONS)
+    # 설정 값이 필요한 것(`fixture_map`)은 런타임이 넣는다 — 두 표가 겹치면 어느 쪽이 쓰일지 모호하다.
+    assert not set(PROJECTIONS) & CONTEXT_PROJECTIONS
+    assert allowed == set(PROJECTIONS) | CONTEXT_PROJECTIONS

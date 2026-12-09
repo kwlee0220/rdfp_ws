@@ -53,6 +53,9 @@ TOPICS = {'/output/panda_joint': JointState, '/output/gripper_joint': JointState
 # 멈춘다) 그 관측은 ``fb_checkup.py`` 가 낸다.
 REFERENCE_TOPIC = '/output/panda_joint'
 
+# 구독 전에 토픽이 그래프에 나타나기를 기다리는 최대 시간(초).
+DISCOVERY_SEC = 5.0
+
 
 def _qos() -> QoSProfile:
     return QoSProfile(history=QoSHistoryPolicy.KEEP_LAST, depth=200,
@@ -66,7 +69,14 @@ class StampProbe(Node):
     def __init__(self):
         super().__init__('fb_stamp')
         self.rows: dict[str, list[tuple[float, float]]] = {t: [] for t in TOPICS}
+        # 노드를 만든 직후의 그래프는 비어 있을 수 있다 — endpoint 가 내는 토픽(카메라)은 같은
+        # 머신의 노드(어댑터가 내는 `/output/*`)보다 늦게 발견된다. `fb_checkup` 처럼 최대
+        # DISCOVERY_SEC 동안 기다린다(2026-12-07, 카메라만 두 번 연속 빠졌다).
+        deadline = time.time() + DISCOVERY_SEC
         graph = dict(self.get_topic_names_and_types())
+        while any(t not in graph for t in TOPICS) and time.time() < deadline:
+            rclpy.spin_once(self, timeout_sec=0.1)
+            graph = dict(self.get_topic_names_and_types())
         self.missing: list[str] = []
         for topic, msg_type in TOPICS.items():
             # 그래프에 없으면 구독해도 안 붙으므로 기록만 남기고 넘어간다.

@@ -8,13 +8,14 @@
 |---|---|
 | 트윈 | id `rdfp01` · 포트 8801 · 백엔드 `panda_functionbay` |
 | 클라이언트 | `~/development/mdtpy/robot-twin-client` — `robot-twin-peg` 의 기본 접속 대상이 이 트윈이다 |
-| 띄우는 순서 · 함정 상세 | [펑션베이_시뮬레이터_사용법.md](펑션베이_시뮬레이터_사용법.md) §2 · §6 |
+| 띄우는 순서 · 함정 상세 | [펑션베이_시뮬레이터_사용법.md](펑션베이_시뮬레이터_사용법.md) §2 · §7 |
 | Isaac 판 | [../isaac/isaac_twin_bringup_summary.md](../isaac/isaac_twin_bringup_summary.md) |
 
 **Isaac 과 다른 점 셋** — 먼저 알아 둔다.
 
-- **씬 리셋이 없다.** 펑션베이는 `/scene/reset` 을 제공하지 않아 트윈의 `reset_scene` · `robot-twin-reset` 이
-  실패한다. 처음 배치로 되돌리는 방법은 시뮬레이션 정지 → 시작(`/scene/stop` → `/scene/start`)이다.
+- **씬 리셋은 씬을 다시 시작한다.** 트윈의 `reset_scene` 이 설정 파일(vm.xml)을 고치고 `/scene/stop` →
+  `/scene/start` 를 한 뒤 시작 차트가 끝나고 peg 가 앉을 때까지 기다린다(약 10 초, 팔은 `ready`). 레시피는
+  `initial`(처음 배치) · `peg_layout`(무작위) 둘이고, peg 는 고정물에 꽂힌 채로만 놓는다.
 - **탁자에 내려놓을 수 없다.** 씬에 `peg ↔ 탁자` 접촉이 없어 고정물(`peg_hole` · `peg_tray`) 밖에서 놓으면
   peg 가 탁자를 통과해 떨어지고, 복구는 시뮬레이터 재시작뿐이다. 그래서 동작 시험은 **고정물 사이를 오가는
   peg-in-hole** 이다.
@@ -34,7 +35,7 @@ grep -n '^sim_scene:' src/robot_control/config/backends/panda_functionbay.yaml  
 - **씬과 솔버는 짝이다** — `r2` 는 RecurDyn(`SolverTCPServer.exe`), `t1` 은 Crisp(`CrispSolver.exe`).
   어긋나면 에러 없이 팔만 안 움직인다.
 - **새 빌드를 받았으면** 빌드 폴더 경로 · 우리 차트 설치 · 게인 대조가 먼저다 —
-  [펑션베이_시뮬레이터_사용법.md](펑션베이_시뮬레이터_사용법.md) §0 · §2 ⑥.
+  [펑션베이_시뮬레이터_사용법.md](펑션베이_시뮬레이터_사용법.md) §0 · §5 (옛 vm.xml 빌드는 §8).
 - src 에서 지운 파일이 설치본에 남으면 재빌드로 안 치워진다 — 그 패키지의 `install/<pkg>` · `build/<pkg>` 를
   지우고 빌드한다.
 
@@ -44,17 +45,17 @@ grep -n '^sim_scene:' src/robot_control/config/backends/panda_functionbay.yaml  
 
 ```bat
 :: r2 씬
-cd /d D:\MMR-Build_260929\solver\RecurDyn
+cd /d D:\MMR-Build_261002\solver\RecurDyn
 SolverTCPServer.exe
 :: t1 씬
-cd /d D:\MMR-Build_260929\solver\Crisp
+cd /d D:\MMR-Build_261002\solver\Crisp
 CrispSolver.exe
 ```
 
 **② 시뮬레이터 (Windows)** — 모델까지 로드하고 기다린다(저절로 시작하지 않는다).
 
 ```bat
-cd /d D:\MMR-Build_260929\sim\build_0929
+cd /d D:\MMR-Build_261002\sim\build_1002
 MetaMotionRobot.exe -Scene LAB_ETRI -Model r2_ms      :: t1 이면 -Model t1_ms
 ```
 

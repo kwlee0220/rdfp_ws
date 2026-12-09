@@ -1,0 +1,53 @@
+{
+ "real": "data/251124_checkerboard/extrinsic_tl.png",
+ "before": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/I2_t1_baseline_20261202_141337.jpg",
+ "after": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/I3_t1_estimate_extrinsic_tl.jpg",
+ "calib": null,
+ "fit": "crop",
+ "points_source": "file",
+ "canny": [
+  100,
+  200
+ ],
+ "metrics": {
+  "points_mean_px": {
+   "before": 141.27872236963447,
+   "after": 38.738571016366876,
+   "improvement_percent": 72.58003868762825
+  },
+  "edge_distance_px": {
+   "before": 87.70522689819336,
+   "after": 112.822265625,
+   "improvement_percent": -28.638018069278864
+  },
+  "edge_iou": {
+   "before": 0.003420241098962714,
+   "after": 0.003764799128151781,
+   "improvement_percent": 0.03457405452113767
+  },
+  "ssim": {
+   "before": 0.6890547009232749,
+   "after": 0.6867172361298143,
+   "improvement_percent": -0.7517286160624276
+  },
+  "mae": {
+   "before": 55.35187530517578,
+   "after": 49.65130615234375,
+   "improvement_percent": 10.298782329239328
+  },
+  "points_detail": {
+   "before": {
+    "count": 4,
+    "mean": 141.27872236963447,
+    "median": 135.8690515107126,
+    "max": 187.08313659974814
+   },
+   "after": {
+    "count": 4,
+    "mean": 38.738571016366876,
+    "median": 39.30232756881574,
+    "max": 47.7728720026619
+   }
+  }
+ }
+}

@@ -30,6 +30,8 @@ from typing import Any, Iterator, Optional, Sequence
 import bisect
 import importlib.metadata
 import math
+import os
+import tempfile
 
 import numpy as np
 
@@ -130,8 +132,13 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                       camera_topic: str = '', joint_topic: str = DEFAULT_JOINT_TOPIC,
                       command_topic: str = DEFAULT_COMMAND_TOPIC,
                       media_roots: Sequence[str] = (), repo_id: str = 'local/rdfp',
-                      skip_untrustworthy: bool = True) -> dict:
+                      skip_untrustworthy: bool = True, media_filter: Optional[Any] = None) -> dict:
     """에피소드들을 LeRobot v3 데이터셋으로 쓴다 (원자적 게시 · 재읽기 검증).
+
+    `media_filter`(예: :class:`~.sim2real.FloorMedia`)를 주면 에피소드 mp4 를 변환한 사본을
+    **트리 밖** 임시 디렉터리에 만들고 거기서 프레임을 디코드한다 — 사본은 그 에피소드를 다 쓰면
+    지운다. 격자에 쓰이지 않는 프레임까지 변환하지만, 그래야 npz 와 같은 함수 · 같은 시드로
+    같은 프레임이 같은 값이 된다. `manifest.sim2real` 에 변환 내용이 남는다.
 
     Returns:
         요약 — `kept` · `excluded` · `frames` · 에피소드별 대응(`episodes`).
@@ -149,11 +156,18 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
     camera = camera_topic or first.stream.topic
     arm = default_arm_joints(conn, ids[0], label=label, command_topic=command_topic)
     backend = episode_backend(conn, ids[0])
+    # 폭을 **하나도** 모르는 데이터셋이면 상태에서 그리퍼 차원을 뺀다(결정 O-7, 펑션베이). 일부만
+    # NaN 이면 그대로 두어 아래 유한값 검사가 멈춘다 — 차원이 에피소드마다 달라지면 안 된다.
+    with_width = gripper_width_known(conn, ids)
+    state_names = [*arm, 'gripper_width_m'] if with_width else list(arm)
 
     kept: list = []
     excluded: list = []
     mapping: list = []
-    with staged_output(out_dir) as staging:
+    # 변환본(무손실이면 에피소드당 수백 MB)은 /tmp 가 아니라 출력과 같은 파일시스템에 둔다.
+    scratch_parent = os.path.dirname(os.path.abspath(out_dir))
+    with staged_output(out_dir) as staging, \
+            tempfile.TemporaryDirectory(prefix='.rdfp-sim2real-', dir=scratch_parent) as scratch:
         root = f'{staging}/dataset'   # LeRobotDataset.create 는 없는 디렉터리를 요구한다
         dataset = None
         for ep_id in ids:
@@ -185,8 +199,8 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                 dataset = LeRobotDataset.create(
                     repo_id, fps=int(fps), root=root, robot_type='panda', use_videos=True,
                     features={
-                        'observation.state': {'dtype': 'float32', 'shape': (len(arm) + 1,),
-                                              'names': [*arm, 'gripper_width_m']},
+                        'observation.state': {'dtype': 'float32', 'shape': (len(state_names),),
+                                              'names': state_names},
                         'action': {'dtype': 'float32', 'shape': (len(arm) + 3,),
                                    'names': [*arm, *GRIPPER_SYMBOLS]},
                         CAMERA_KEY: {'dtype': 'video',
@@ -194,13 +208,18 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                                      'names': ['height', 'width', 'channels']}})
             task = _task_label(conn, ep_id)
             video = resolve_media(clock.stream.mp4_path, media_roots)
+            if media_filter is not None:
+                converted = os.path.join(scratch, f'{ep_id}.mp4')
+                media_filter.apply(video, converted, ep_id)
+                video = converted
             decoder = _ForwardDecoder(video)
             first_index = dataset.meta.total_frames
             count, repeats, max_skew, previous, origin = 0, 0, 0.0, None, None
             try:
                 for stamp, frame_index, skew in grid:
                     t = stamp / NS
-                    state = np.asarray(qpos(joints, widths, t), dtype=np.float32)
+                    sample = qpos(joints, widths, t)
+                    state = np.asarray(sample if with_width else sample[:-1], dtype=np.float32)
                     action = np.asarray((*label_fn.at(t), *grip.one_hot(t)), dtype=np.float32)
                     if not (np.isfinite(state).all() and np.isfinite(action).all()):
                         raise ExportError(f'episode {ep_id}: non-finite state/action at '
@@ -214,6 +233,8 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                     max_skew = max(max_skew, skew)
             finally:
                 decoder.close()
+                if media_filter is not None and os.path.exists(video):
+                    os.remove(video)   # 변환본은 에피소드마다 지운다 — 디스크에 한 편만 남는다
             if not count:
                 raise ExportError(f'episode {ep_id}: no frames on the {fps} fps grid')
             dataset.save_episode()
@@ -238,14 +259,35 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                            'dataset_dir': 'dataset', 'fps': int(fps),
                            'max_skew_sec': max_skew_sec, 'label': label,
                            'camera_topic': camera, 'arm_joints': list(arm),
+                           'state_names': state_names,
+                           **({} if with_width else {'state_notes': [
+                               'gripper_width_m omitted: no exported episode has a finite '
+                               'gripper width (the gripper node reports NaN = unknown)']}),
                            'gripper_symbols': list(GRIPPER_SYMBOLS),
                            'action_meaning': 'a(t) on the fps grid; chunks are built by the '
                                              'loader (delta_timestamps), not precomputed',
                            'resampling': 'video: latest frame at or before t (causal); '
-                                         'state: qpos(t) linear joints + nearest gripper width',
-                           'episodes': mapping})
+                                         'state: qpos(t) linear joints'
+                                         + (' + nearest gripper width' if with_width else ''),
+                           'episodes': mapping,
+                           **({'sim2real': media_filter.describe()} if media_filter is not None else {})})
     return {'output': out_dir, 'kept': kept, 'excluded': excluded,
             'frames': sum(m['frames'] for m in mapping)}
+
+
+def gripper_width_known(conn: Any, episode_ids: Sequence[int]) -> bool:
+    """에피소드들 중 유한한 그리퍼 폭이 **하나라도** 있는가.
+
+    펑션베이 2F-85 노드는 폭을 늘 `NaN`(모른다)으로 낸다 — 링키지 제원이 없어서다. LeRobot 은
+    유한값만 받으므로 그 데이터셋은 상태에서 폭 차원을 빼야 쓸 수 있다. PostgreSQL 은 `NaN` 을
+    자신과 같다고 보므로 `width = width` 로는 못 거른다 — `'NaN'` 과 직접 비교한다.
+    """
+    with conn.cursor() as cur:
+        cur.execute("SELECT EXISTS (SELECT 1 FROM gripper_states WHERE episode_id = ANY(%s) "
+                    "AND width IS NOT NULL AND width <> 'NaN'::float8 "
+                    "AND width <> 'Infinity'::float8 AND width <> '-Infinity'::float8)",
+                    (list(episode_ids),))
+        return bool(cur.fetchone()[0])
 
 
 def _task_label(conn: Any, episode_id: int) -> str:
@@ -255,4 +297,4 @@ def _task_label(conn: Any, episode_id: int) -> str:
     return (row[0] if row else None) or 'unspecified'
 
 
-__all__ = ['CAMERA_KEY', 'ImageGapError', 'export_lerobot_v3', 'grid_frames']
+__all__ = ['CAMERA_KEY', 'ImageGapError', 'export_lerobot_v3', 'gripper_width_known', 'grid_frames']

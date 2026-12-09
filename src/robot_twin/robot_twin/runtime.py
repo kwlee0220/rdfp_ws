@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+import functools
 import inspect
 import threading
 import time
@@ -28,6 +29,7 @@ from robot_twin.config import OperationConfig, TwinConfig
 from robot_twin.errors import (
     ErrorCode, cancel_unsupported, invalid_input, precondition_failed
 )
+from robot_twin.serialize import project_fixture_map
 from robot_twin.session import Phase, Session, SessionStore, Status
 from robot_twin.variables import StaticSourceUnavailable, VariableCache
 
@@ -49,32 +51,17 @@ _ORPHAN_CANCEL_WAIT_SEC = 3.0
 _NAMED_TARGET_LOOKUP_TIMEOUT_SEC = 2.0
 
 
-def _fetch_fixtures(runtime: 'RobotTwinRuntime') -> dict:
-    """고정물 정의를 백엔드 프로파일에서 읽어 싣는다.
+def _context_projections(config: TwinConfig) -> dict[str, Callable[[dict], Any]]:
+    """설정 값이 필요한 projection 의 구현 (`variables.CONTEXT_PROJECTIONS`).
 
-    구멍·트레이는 `/tf` 에도 `/scene/objects` 에도 없다 — 벤더가 `static="false"` 인
-    body 만 내보내고, 그 채널은 조작 대상 전용이기 때문이다. 그래서 **조회할 프레임이
-    아예 없어** 에이전트가 *"다른 hole"* 을 고를 근거가 없었다.
-
-    값이 런타임 불변이라 정적 소스가 맞고, **MoveIt 과 무관한 파일 읽기**라
-    `_STATIC_PROVIDERS` 로 빠진다.
+    `fixture_map` — `/scene/fixtures` 의 위치에 `twin.backend` 정의 json 의 형상을 합친다.
+    예전에는 `fixtures` 가 정적 소스라 **첫 읽기 값을 기동 동안 붙들었고**, 배치를 옮긴 뒤
+    팔이 옛 자리로 가 peg 를 탁자에 놓았다(2026-12-06). 이제 위치는 토픽이 정본이다.
     """
-    backend = runtime.config.twin.backend
+    backend = config.twin.backend
     if not backend:
-        # 설정 오류다 — 시간이 지나도 안 고쳐지므로 `StaticSourceUnavailable` 이 아니다.
-        raise ValueError('fixtures require twin.backend to name a backend profile')
-
-    from robot_control.scene.fixtures import as_payload, load_fixtures
-
-    return as_payload(load_fixtures(backend))
-
-
-# 정적 소스 중 **MoveGroup 클라이언트가 아닌 곳에서 오는 것**. `backend.method` 의
-# 이름으로 고른다 — 설정 문법을 늘리지 않으려고 같은 키를 쓴다.
-#
-# ⚠️ **여기 이름을 `MoveGroupClient` 의 메서드 이름과 같게 두면 안 된다.** 이쪽을
-# 먼저 보므로 같은 이름이면 클라이언트 메서드가 **조용히 가려진다.**
-_STATIC_PROVIDERS = {'get_fixtures': _fetch_fixtures}
+        return {}
+    return {'fixture_map': functools.partial(project_fixture_map, backend=backend)}
 
 
 def _time_limit(session: Session, op: OperationConfig) -> float:
@@ -138,7 +125,8 @@ class RobotTwinRuntime:
                 {name for op in config.operations for name in op.resource_names}))
         )
         self.variables = VariableCache(node, config.variables, clock=clock,
-                                       static_resolver=self._fetch_static)
+                                       static_resolver=self._fetch_static,
+                                       projections=_context_projections(config))
 
         # 명령 토픽 퍼블리셔. `backend.topic` 을 선언한 연산마다 기동 시 하나씩
         # 만들어 둔다 (`_start_command_publishers`).
@@ -396,8 +384,7 @@ class RobotTwinRuntime:
         spin 중이므로, 백엔드가 자체 spin 을 하면 이중 spin 이 된다 (설계서 2.3).
 
         Args:
-            method: 무엇을 가져올지. ``_STATIC_PROVIDERS`` 에 있으면 그쪽이 처리하고,
-                없으면 ``MoveGroupClient`` 의 메서드 이름으로 본다.
+            method: 무엇을 가져올지 — ``MoveGroupClient`` 의 메서드 이름.
             timeout: 호출 상한(초). 제공자가 안 받으면 무시된다.
 
         Returns:
@@ -408,12 +395,6 @@ class RobotTwinRuntime:
                 이를 일시적 상황으로 보고 나중에 다시 시도한다.
             ValueError: 설정에 적힌 메서드가 클라이언트에 없을 때.
         """
-        provider = _STATIC_PROVIDERS.get(method)
-        if provider is not None:
-            # **MoveGroup 보다 먼저 본다.** 아래에서 클라이언트가 없으면 거절하는데,
-            # 파일만 읽으면 되는 값까지 MoveIt 기동을 기다리게 할 이유가 없다.
-            return provider(self)
-
         with self._mg_lock:
             client = self._move_group
         if client is None:

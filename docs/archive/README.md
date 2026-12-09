@@ -33,6 +33,7 @@
 | `recorder_initial_requirements.md` | MP4 recorder 노드 최초 요구사항 | [../collect/rdfp_image_recorder_node_guide.md](../collect/rdfp_image_recorder_node_guide.md) |
 | `dataset_postproc_verification_runbook.md` | 후처리기 Phase 1~3 실환경 검증 runbook (구 CLI · 구 경로) | [../collect/데이터셋_적재_운영_가이드.md](../collect/데이터셋_적재_운영_가이드.md) |
 | `rosbag2_operation_report.md` | rosbag2 장기 저장 운영 방안 보고서 (systemd · 인덱스 · retention 은 미구현) | [../collect/데이터셋_적재_시스템_설계서.md](../collect/데이터셋_적재_시스템_설계서.md) §0 |
+| `control/gripper_node_design_전환_기록_20260902.md` | 그리퍼 계약 전환(옛 `label` · `position` · `GripperActionState` → `goal` · `width` · `at_goal`)의 비교표와 반영 범위 — 정본 §7 · §8 에서 옮김 (2026-12-09) | [../control/gripper_node_design.md](../control/gripper_node_design.md) |
 | `leader_gripper_mapping_design.md` | 리더 트리거 → 그리퍼 연속 매핑 — `GripperCommand` 가 숫자를 안 실어 전제 무효 | [../control/gripper_node_design.md](../control/gripper_node_design.md) |
 | `제어_계층_분리_기록.md` | 최상위 설계서 §7 에서 떼어 낸 분리 과정(역행 의존 조사 · 걸림돌과 해법)과 저장/관리기 ROS 결합도 측정 두 회차 (2026-10-18) | [../rdfp_프레임워크_전체_구조와_설계.md](../rdfp_프레임워크_전체_구조와_설계.md) §7 |
 | `문서_재편_계획.md` | 이 재편의 계획서 | — |

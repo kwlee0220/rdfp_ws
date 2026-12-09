@@ -386,7 +386,8 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                    recordings_dir: Optional[str] = None,
                    skip_untrustworthy: bool = True,
                    copy_media: bool = False,
-                   media_roots: Sequence[str] = ()) -> tuple:
+                   media_roots: Sequence[str] = (),
+                   media_filter: Optional[Any] = None) -> tuple:
     """에피소드 여러 개를 하나의 데이터셋 트리로 내보낸다.
 
     **`skip_untrustworthy` 는 파일을 안 쓰는 것이 아니라 통계와 목록에서 뺀다** —
@@ -397,6 +398,11 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
     복사하고 `episodes.jsonl` 의 `mp4` 가 트리 기준이 된다(`manifest.media_root = 'dataset'`) —
     학습 기계로 옮길 때 recordings 디렉터리를 따로 챙기지 않아도 된다.
 
+    `media_filter`(예: :class:`~.sim2real.FloorMedia`)를 주면 mp4 를 복사하는 대신 그것으로
+    변환한 사본을 `videos/` 에 쓴다 — 그래서 `copy_media` 를 켠 것과 같고, `manifest.sim2real` 에
+    변환 내용(`media_filter.describe()`)이 남는다. 변환본은 프레임 수가 원본과 같아야 한다
+    (`frame_index` 가 그대로 쓰인다).
+
     Returns:
         `(DatasetMetadata, [EpisodeExport])`. 뒤엣것은 **뺀 것까지 전부**이고 각
         줄의 `trustworthy` 로 구분한다.
@@ -405,6 +411,7 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
     if not ids:
         raise ExportError('no episodes to export')
     roots = [r for r in (*media_roots, recordings_dir) if r]
+    copy_media = copy_media or media_filter is not None
     with staged_output(out_dir) as staging:
         meta, lines = _export_into(conn, ids, staging, label=label, delta_sec=delta_sec,
                                    step_sec=step_sec, chunk_len=chunk_len,
@@ -412,20 +419,23 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                                    joint_topic=joint_topic, command_topic=command_topic,
                                    recordings_dir=recordings_dir,
                                    skip_untrustworthy=skip_untrustworthy,
-                                   copy_media=copy_media, media_roots=roots)
+                                   copy_media=copy_media, media_roots=roots,
+                                   media_filter=media_filter)
         write_manifest(staging, fmt='rdfp_npz',
                        media_root=MEDIA_ROOT_DATASET if copy_media else MEDIA_ROOT_RECORDINGS,
                        requested=ids, kept=meta.episodes,
                        excluded=[{'episode_id': e.episode_id,
                                   'reason': 'assumed_full_duration'}
-                                 for e in lines if e.episode_id not in meta.episodes])
+                                 for e in lines if e.episode_id not in meta.episodes],
+                       extra={'sim2real': media_filter.describe()} if media_filter is not None else None)
     return meta, lines
 
 
 def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: float,
                  step_sec: float, chunk_len: int, arm_joints: Sequence[str], camera_topic: str,
                  joint_topic: str, command_topic: str, recordings_dir: Optional[str],
-                 skip_untrustworthy: bool, copy_media: bool, media_roots: Sequence[str]) -> tuple:
+                 skip_untrustworthy: bool, copy_media: bool, media_roots: Sequence[str],
+                 media_filter: Optional[Any] = None) -> tuple:
     """`export_dataset` 의 본문 — `out_dir` 는 임시 디렉터리다."""
 
     first = load_frame_clock(conn, ids[0], topic=camera_topic or None)
@@ -455,7 +465,10 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
             src = resolve_media(_stream_path(conn, episode_id, spec.camera_topic), media_roots)
             rel = os.path.join('videos', f'{episode_id}.mp4')
             os.makedirs(os.path.join(out_dir, 'videos'), exist_ok=True)
-            shutil.copyfile(src, os.path.join(out_dir, rel))
+            if media_filter is not None:
+                media_filter.apply(src, os.path.join(out_dir, rel), episode_id)
+            else:
+                shutil.copyfile(src, os.path.join(out_dir, rel))
             line = dataclasses.replace(line, mp4=rel)
         lines.append(line)
         if line.trustworthy or not skip_untrustworthy:

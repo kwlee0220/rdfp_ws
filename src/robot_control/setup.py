@@ -65,6 +65,7 @@ setup(
             'fb_joint_state_fusion = robot_control.functionbay.joint_state_fusion_node:main',
             'fb_camera_restamp = robot_control.functionbay.camera_restamp_node:main',
             'fb_readiness_gate = robot_control.functionbay.readiness_gate_node:main',
+            'fb_topic_adapter = robot_control.functionbay.topic_adapter_node:main',
         ],
     },
 )

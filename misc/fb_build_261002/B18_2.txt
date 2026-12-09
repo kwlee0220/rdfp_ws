@@ -1,0 +1,66 @@
+[0m[INFO] [1796393935.979733262] [fb_move_peg]: Using MoveGroupJgpcClient (forward command streaming)[0m
+[0m[INFO] [1796393935.983602346] [fb_move_peg]: Gravity compensation enabled: Kp=20000, 7 joints (/home/kwlee/development/ros/rdfp_ws/install/panda_ftsensor_robotiq/share/panda_ftsensor_robotiq/urdf/panda_ftsensor_robotiq.urdf)[0m
+[0m[INFO] [1796393953.555250223] [fb_move_peg]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393953.555935254] [fb_move_peg]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393953.562278845] [fb_move_peg]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393953.566060126] [fb_move_peg]: Streaming 464 command(s) from 15 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393962.816867004] [fb_move_peg]: Trajectory streaming done: 464 command(s)[0m
+[0m[INFO] [1796393962.818348103] [fb_move_peg]: Cartesian path streaming done: 464 command(s)[0m
+[0m[INFO] [1796393965.319005930] [fb_move_peg]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393965.319270751] [fb_move_peg]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393965.320910310] [fb_move_peg]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393965.321524128] [fb_move_peg]: Streaming 88 command(s) from 6 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393967.053567557] [fb_move_peg]: Trajectory streaming done: 88 command(s)[0m
+[0m[INFO] [1796393967.053995831] [fb_move_peg]: Cartesian path streaming done: 88 command(s)[0m
+[0m[INFO] [1796393976.586242457] [fb_move_peg]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393976.586536801] [fb_move_peg]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393976.588194086] [fb_move_peg]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393976.589568900] [fb_move_peg]: Streaming 235 command(s) from 7 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393981.271138828] [fb_move_peg]: Trajectory streaming done: 235 command(s)[0m
+[0m[INFO] [1796393981.271567111] [fb_move_peg]: Cartesian path streaming done: 235 command(s)[0m
+[0m[INFO] [1796393984.281054889] [fb_move_peg]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393984.281443247] [fb_move_peg]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393984.284987904] [fb_move_peg]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393984.285698145] [fb_move_peg]: Streaming 138 command(s) from 6 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393987.014936212] [fb_move_peg]: Trajectory streaming done: 138 command(s)[0m
+[0m[INFO] [1796393987.015357933] [fb_move_peg]: Cartesian path streaming done: 138 command(s)[0m
+[0m[INFO] [1796393990.519252325] [fb_move_peg]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393990.519531538] [fb_move_peg]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393990.521298496] [fb_move_peg]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393990.522412415] [fb_move_peg]: Streaming 352 command(s) from 7 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393997.534576171] [fb_move_peg]: Trajectory streaming done: 352 command(s)[0m
+[0m[INFO] [1796393997.534997057] [fb_move_peg]: Cartesian path streaming done: 352 command(s)[0m
+[0m[INFO] [1796394012.584680284] [fb_move_peg]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796394012.584996690] [fb_move_peg]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796394012.586649077] [fb_move_peg]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796394012.587383230] [fb_move_peg]: Streaming 144 command(s) from 6 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796394015.431569417] [fb_move_peg]: Trajectory streaming done: 144 command(s)[0m
+[0m[INFO] [1796394015.431993403] [fb_move_peg]: Cartesian path streaming done: 144 command(s)[0m
+peg (+0.5000, +0.0000, +0.0280) 기울기 0.0°  peg_hole → peg_tray
+  시작                   peg=(+0.5000,+0.0000,+0.0280)  tcp z=+0.4410  간격=-0.4130  |eff|=0.010
+
+=== 1. 집기 ===
+  출발 고정물 peg_hole (바닥 +0.0280) → grasp_center 0.0820
+  접근 오차 수평 0.00 mm  z -0.00 mm
+  파지                   peg=(+0.5004,-0.0000,+0.0281)  tcp z=+0.0827  간격=-0.0547  |eff|=13.582
+
+=== 2. 기하 확인 ===
+  간격 -54.65 mm → 완전 삽입 시 tcp 0.0827, 손끝 +0.0387
+  peg_tray 상면 +0.0280 → 여유 +10.7 mm
+
+=== 3. 이송 → peg_tray ===
+  파지 오프셋 (+0.01, +0.07) mm — 반경 여유 0.5 mm 라 무시하면 안 들어간다
+  정렬 후 peg 수평 오차 (-0.08, -0.01) mm
+
+=== 4. 하강 (한 번에, 0.150 → 0.0827) ===
+  11.0s  tcp +0.0827 (오차 +0.04 mm)  밀림 -0.01 mm
+  하강 완료                peg=(+0.5000,-0.1000,+0.0280)  tcp z=+0.0827  간격=-0.0547  |eff|=13.530
+
+=== 5. 앉음 확인 ===
+  peg z=+0.0280 (목표 0.0280 ± 3 mm), 밀림 -0.01 mm → 앉음 — 개방한다
+  개방 t≈0s              peg=(+0.4998,-0.1000,+0.0280)  tcp z=+0.0827  간격=-0.0547  |eff|=0.010
+  개방 t≈3s              peg=(+0.4998,-0.1000,+0.0280)  tcp z=+0.0827  간격=-0.0547  |eff|=0.010
+  개방 t≈7s              peg=(+0.4998,-0.1000,+0.0280)  tcp z=+0.0827  간격=-0.0547  |eff|=0.010
+  복귀                   peg=(+0.4998,-0.1000,+0.0280)  tcp z=+0.4410  간격=-0.4130  |eff|=0.010
+
+삽입 오차 (-0.18, +0.05, -0.00) mm

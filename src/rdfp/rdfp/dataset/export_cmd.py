@@ -19,6 +19,11 @@ ros2 run rdfp export --config dataset_config.yaml --out /data/rdfp/datasets/v2_o
 종료 코드가 이어진다. 변수가 없거나, 다시 실행한 쪽에서도 lerobot 이 없으면 이유를 말하고 멈춘다
 (무한 재실행을 막으려고 `RDFP_LEROBOT_REEXEC=1` 을 표시로 남긴다).
 
+**Sim2Real 바닥 보정(`--floor-ref <실영상>`)** 은 영상을 보정한 사본으로 내보낸다 — npz 는 트리 안
+`videos/`(= `--copy-media`), LeRobot v3 는 보정본에서 디코드한다. 알고리즘은 ETRI-Sim2Real_transfer
+저장소(`RDFP_SIM2REAL_TRANSFER`)에서 불러오며, 쓴 설정은 `manifest.json` 의 `sim2real` 에 남는다
+(`export/sim2real.py`).
+
 **ROS 없이도 돈다** — DB 와 numpy 만 쓴다. 다른 dataset CLI 와 같은 `*_cmd.py`
 형제 모듈이며 `dataset <sub>` 디스패처를 되살리지 않는다.
 """
@@ -37,6 +42,9 @@ import sys
 from .cli_common import (add_common_args, add_config_arg,
                          configure_logging, load_dataset_or_fail, resolve_config_path)
 from .db.connection import open_connection
+from .export.sim2real import CODECS as FLOOR_CODECS
+from .export.sim2real import GRAIN_MODES as FLOOR_GRAIN_MODES
+from .export.sim2real import SIM2REAL_ENV, FloorMedia, FloorOptions
 from .export.writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, LABEL_COMMAND,
                             LABEL_PLAN, ExportError, export_dataset)
 
@@ -113,7 +121,39 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--fps', type=int, default=10, help='lerobot_v3: 격자 fps (실측 주기를 보고 고른다)')
     p.add_argument('--max-skew-sec', type=float, default=0.2,
                    help='lerobot_v3: 격자 시각과 영상 프레임의 최대 시차 — 넘는 에피소드는 제외하고 manifest 의 excluded 에 남긴다')
+    floor = p.add_argument_group(
+        'Sim2Real 바닥 보정 (floor)',
+        f'--floor-ref 를 주면 영상에 바닥 색상 보정을 적용한다. 알고리즘은 ETRI-Sim2Real_transfer 저장소에서 '
+        f'불러온다 — {SIM2REAL_ENV} 에 그 저장소 경로가 있어야 한다. npz 는 보정본을 videos/ 에 넣는다'
+        f'(--copy-media 를 켠 것과 같다)')
+    floor.add_argument('--floor-ref', metavar='IMAGE',
+                       help='실영상 참조 이미지 — 주면 바닥 보정을 켠다')
+    floor.add_argument('--floor-config', metavar='JSON',
+                       help='바닥 보정 설정 (ETRI-Sim2Real_transfer 의 configs/floor.json 형식)')
+    floor.add_argument('--floor-seed', type=int,
+                       help='노이즈 시드 (생략하면 --floor-config 의 seed, 그것도 없으면 42). '
+                            '에피소드마다 seed + episode_id × 1e6 에서 시작한다')
+    floor.add_argument('--floor-grain-mode', choices=FLOOR_GRAIN_MODES, default='per-frame',
+                       help='per-frame: 프레임마다 다른 노이즈(기본) · fixed: 에피소드 안에서 같은 노이즈')
+    floor.add_argument('--floor-codec', choices=FLOOR_CODECS, default='lossless',
+                       help='보정본 인코딩 — lossless(libx264rgb -qp 0, 기본) 또는 h264(crf 18). '
+                            '무손실은 노이즈 때문에 원본보다 훨씬 크다')
+    floor.add_argument('--floor-jobs', type=int, default=0,
+                       help='프레임을 나눠 처리할 프로세스 수 (0 = CPU 수, 최대 8). 결과는 이 값과 무관하다')
     return p
+
+
+def floor_options(args: argparse.Namespace) -> Optional[FloorOptions]:
+    """`--floor-*` 를 :class:`FloorOptions` 로. `--floor-ref` 없이 다른 `--floor-*` 를 주면 거부한다."""
+    if not args.floor_ref:
+        defaults = (('--floor-config', None), ('--floor-seed', None), ('--floor-grain-mode', 'per-frame'),
+                    ('--floor-codec', 'lossless'), ('--floor-jobs', 0))
+        given = [name for name, default in defaults if getattr(args, name[2:].replace('-', '_')) != default]
+        if given:
+            raise ExportError(f'{", ".join(given)} needs --floor-ref')
+        return None
+    return FloorOptions(reference=args.floor_ref, config_file=args.floor_config, seed=args.floor_seed,
+                        grain_mode=args.floor_grain_mode, codec=args.floor_codec, jobs=args.floor_jobs)
 
 
 #: LeRobot v3 export 를 돌릴 파이썬(명령 접두) — 데이터셋 GUI(`rdfp_gui.jobs`)와 같은 변수다.
@@ -181,6 +221,18 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
     if cfg is None:
         return 2
     try:
+        # DB 를 열기 전에 확인한다 — 참조 이미지 · 저장소 경로가 틀렸으면 아무것도 읽지 않고 멈춘다.
+        floor = floor_options(args)
+        media_filter = FloorMedia(floor) if floor is not None else None
+    except ExportError as exc:
+        LOG.error('%s', exc)
+        return 2
+    if media_filter is not None:
+        LOG.info('floor correction on: reference %s, seed %d, %s, %s', floor.reference, media_filter.seed,
+                 floor.grain_mode, floor.codec)
+        if args.format == 'npz' and not args.copy_media:
+            LOG.info('--floor-ref implies --copy-media: corrected videos go to videos/ in the dataset')
+    try:
         with open_connection(cfg.db) as conn:
             ids = _parse_episodes(args.episodes) or _all_episodes(conn)
             if not ids:
@@ -203,7 +255,8 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                     label=args.label, camera_topic=args.camera_topic,
                     joint_topic=args.joint_topic, command_topic=args.command_topic,
                     media_roots=cfg.mp4_roots(),
-                    skip_untrustworthy=not args.keep_untrustworthy)
+                    skip_untrustworthy=not args.keep_untrustworthy,
+                    media_filter=media_filter)
                 conn.rollback()
                 print(f'{len(result["kept"])} episode(s), {result["frames"]} frame(s) '
                       f'-> {args.out} (LeRobot v3 @ {args.fps} fps)')
@@ -219,7 +272,8 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                 command_topic=args.command_topic,
                 recordings_dir=cfg.recordings_dir,
                 skip_untrustworthy=not args.keep_untrustworthy,
-                copy_media=args.copy_media, media_roots=cfg.mp4_roots())
+                copy_media=args.copy_media, media_roots=cfg.mp4_roots(),
+                media_filter=media_filter)
             conn.rollback()   # 읽기만 했다
     except ExportError as exc:
         LOG.error('%s', exc)
@@ -240,7 +294,8 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
     return 0
 
 
-__all__ = ['LEROBOT_PYTHON_ENV', 'build_parser', 'cmd_export', 'filter_by_result', 'main', 'reexec_for_lerobot']
+__all__ = ['LEROBOT_PYTHON_ENV', 'build_parser', 'cmd_export', 'filter_by_result', 'floor_options', 'main',
+           'reexec_for_lerobot']
 
 
 if __name__ == '__main__':

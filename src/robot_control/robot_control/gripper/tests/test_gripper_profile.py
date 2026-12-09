@@ -181,3 +181,57 @@ def test_describe_shows_the_convention():
     assert active.command_units in text
     assert active.command_packing in text
     assert active.solver in text
+
+
+# ── 합본 관절 토픽의 그리퍼 이름 (`fb_topic_adapter` 에 launch 가 넘긴다) ─────────────
+
+def test_crisp_names_match_the_adapter_default_order(crisp_profile):
+    """t1 이름 순서는 어댑터 기본값과 같아야 한다 — 그 순서로 261125 인수가 통과했다.
+
+    `axis_signs` 가 이 순서에 붙어 있으므로 순서가 바뀌면 손가락이 반대로 움직인다.
+    """
+    pytest.importorskip('rclpy')
+    from robot_control.functionbay import topic_adapter_node
+
+    assert crisp_profile.native_joint_names == topic_adapter_node._GRIPPER
+
+
+def test_label_map_stays_within_its_own_scene(profile, crisp_profile):
+    """이름표 보정은 t1 에만 있고, r2 이름에는 걸리지 않는다.
+
+    예전에는 백엔드 공통 블록에 있어 `sim_scene: r2` 로 바꾸면 r2 의 `right_inner_knuckle_joint`
+    까지 `right_inner_finger_joint` 로 바꿔 그리퍼 보고가 사라졌을 것이다.
+    """
+    assert crisp_profile.native_label_map
+    assert profile.native_label_map == []
+    assert profile.native_joint_names == ['left_inner_knuckle_joint', 'right_inner_knuckle_joint']
+
+
+def _write(tmp_path, **extra):
+    raw = {'axis_signs': [1.0, -1.0], 'targets': {'open': 0.0}}
+    raw.update(extra)
+    path = tmp_path / 'g.json'
+    path.write_text(json.dumps(raw))
+    return str(path)
+
+
+def test_native_names_must_match_the_axis_count(tmp_path):
+    with pytest.raises(ValueError, match='axis_count'):
+        load_gripper_profile_file(_write(tmp_path, native_joint_names=['a']))
+
+
+def test_label_map_with_a_foreign_name_is_refused(tmp_path):
+    with pytest.raises(ValueError, match='right_outer'):
+        load_gripper_profile_file(_write(
+            tmp_path, native_joint_names=['a', 'b'],
+            native_label_map=['a=b', 'b=a', 'right_outer_knuckle_joint=a']))
+
+
+def test_label_map_needs_the_names(tmp_path):
+    with pytest.raises(ValueError, match='native_joint_names'):
+        load_gripper_profile_file(_write(tmp_path, native_label_map=['a=b', 'b=a']))
+
+
+def test_names_are_optional(tmp_path):
+    loaded = load_gripper_profile_file(_write(tmp_path))
+    assert loaded.native_joint_names is None and loaded.native_label_map == []

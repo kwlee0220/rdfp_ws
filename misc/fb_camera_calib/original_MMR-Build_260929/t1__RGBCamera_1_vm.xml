@@ -1,0 +1,12 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Sensor name="RGBCamera_1" type="RGB">
+  <Attached Body="ground" />
+  <Physical Enable="true">
+    <Aperture_Shape Anamorphism="0.0" Barrel_Clipping="0.25" Curvature="2.0 11.0" Blade_Count="5" />
+    <Camera_Body Gate_Fit="Horizontal" ISO="20" Sensor_Size="36.0 24.0" Shutter_Speed="0.005" />
+    <Lens Focal_Length="20.78461" Shift="0 0" Aperture_f="16.0" Focus_Distance="10.0" />
+  </Physical>
+  <ROS2 Frame_Id="camera_link" Topic_Name="/camera image" Publish_Frequency="10" />
+  <camera Resolution="640 480" Frequency="10" />
+  <projection Near="0.05" Size="5" Field_of_View="60.0" Field_of_View_Axis="Vertical" Type="Perspective" Far="1.5" />
+</Sensor>

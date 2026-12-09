@@ -8,7 +8,7 @@
 > 인터페이스 계약을 다루는 최상위 문서다. **학습 데이터를 만드는 전 과정(생성 → 수집 → 적재 → export → 학습)** 은
 > [collect/학습_데이터_파이프라인_개요.md](collect/학습_데이터_파이프라인_개요.md) 가 한 화면에 잇는다.
 
-- **현행 문서 68개** (이 색인 제외) + `archive/` 보관 25개. 경로는 `docs/` 기준이다.
+- **현행 문서 67개** (이 색인 제외) + `archive/` 보관 24개. 경로는 `docs/` 기준이다.
 - **종류** — `절차`(사람이 실행하며 읽는다) · `사양`(코드와 1:1 인 계약 · 레퍼런스) · `설계`(왜 그렇게 했나) ·
   `현황`(무엇이 남았나 · 정하지 않았나) · `설계안`(코드 미반영) · `기록`(작업 기록 · 교훈). `archive/` 는 전부 `이력`(갱신하지 않는다).
 - 폴더는 코드 계층을 따른다 — `control/`(robot_control) · `collect/`(rdfp) · `learning/`(학습 데이터) · `twin/`(robot_twin) ·
@@ -51,9 +51,8 @@
 | [control/gripper_node_design.md](control/gripper_node_design.md) | 사양 | ⭐ 그리퍼 계약 — 명령은 심볼 · 관측은 물리량, `at_goal` 판정식, 백엔드별 실현 가능성 |
 | [control/gripper_action_node_guide.md](control/gripper_action_node_guide.md) | 사양 | `GripperActionNode`(mock · Isaac) — 파라미터 · `stalled` · 단위 변환 · 트러블슈팅, §9 에 `/panda_hand_controller/gripper_cmd` 액션 서버 계층 노트 |
 | [control/robotiq_2f_gripper_node_guide.md](control/robotiq_2f_gripper_node_guide.md) | 사양 | `Robotiq2FGripperNode`(펑션베이) — 6축 펼치기, 잔차 · 토크 판정, `width` 는 NaN |
-| [control/camera_nodes_guide.md](control/camera_nodes_guide.md) | 사양 | 카메라 노드 셋 중 고르기(§0) · `camera_node`(§A) · `image_capture_node`(§B) |
-| [control/image_viewer_node_guide.md](control/image_viewer_node_guide.md) | 사양 | `ImageViewerNode` — 이미지 토픽을 창에 |
-| [control/opencv_camera_guide.md](control/opencv_camera_guide.md) | 사양 | `OpenCvCamera` — 장치 · 파일 · 스트림 통합 래퍼 |
+| [control/camera_nodes_guide.md](control/camera_nodes_guide.md) | 사양 | 카메라 노드 셋 중 고르기(§0) · `camera_node`(§A) · `image_capture_node`(§B) · `ImageViewerNode` — 이미지 토픽을 창에(§C) |
+| [control/opencv_camera_guide.md](control/opencv_camera_guide.md) | 사양 | `OpenCvCamera` · `ReconnectingCamera` — 장치 · 파일 · 스트림 래퍼와 재연결 |
 | [control/compressed_image_pipeline_design.md](control/compressed_image_pipeline_design.md) | 설계 | 시뮬레이터가 JPEG 으로 발행할 때 뷰어 · 레코더를 잇는 법 — `camera.source` · `enable_camera` · 36배 대역폭 |
 | [control/scene_objects_guide.md](control/scene_objects_guide.md) | 사양 | ⭐ `/scene/objects` · `/scene/reset` 계약 — 필드 · xyzw · 백엔드별 발행 노드 · 조작 대상만 싣는 이유 · planning scene 에 안 넣는 이유 |
 
@@ -79,7 +78,7 @@
 
 | 문서 | 종류 | 한 줄 |
 |---|:-:|---|
-| [learning/결정_기록.md](learning/결정_기록.md) | 설계 | ⭐ 결정 41건을 한 표로 — 목표 · action 채널 · 샘플 · 형식 · 운영, 각각의 **이유**와 보관본 근거, 폐기한 안 |
+| [learning/결정_기록.md](learning/결정_기록.md) | 설계 | ⭐ 결정 42건을 한 표로 — 목표 · action 채널 · 샘플 · 형식 · 운영, 각각의 **이유**와 보관본 근거, 폐기한 안 |
 | [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) | 사양 | ⭐ 채널(R1 · R2 메시지) · 명령 체인 L0~L4 · 시간 정렬 · 샘플 구조 · `plan(τ)` · 비교 기준 · 배치 규약 · 측정값 |
 | [learning/실행_궤적_채널_구현.md](learning/실행_궤적_채널_구현.md) | 구현 | 실행 궤적(R1) — 시스템의 궤적들(L1~L4 · servo · 관절-명령) 비교와 여러 형식이 필요한 이유, 메시지 · 발행 지점 · t₀ · 배율 처리, 적재와 `PlanLabel`, 예제 |
 | [learning/LeRobot_형식_데이터셋_만들기.md](learning/LeRobot_형식_데이터셋_만들기.md) | 절차 · 사양 | LeRobot v3 형식 설명, RDFP 데이터를 그대로 넣을 수 없는 이유(고정 fps · 허용오차 · 영상 재인코딩), fps 격자 재샘플 export 의 동작 · API · 사용 예제 |
@@ -127,10 +126,12 @@
 | [backends/functionbay/펑션베이_백엔드_설계.md](backends/functionbay/펑션베이_백엔드_설계.md) | 설계 | 토픽 연동형 백엔드 — `joint_state_fusion` · `readiness_gate` · `publish_rate` · 그리퍼 채널(씬별 규약) |
 | [backends/functionbay/펑션베이_시뮬레이터_사용법.md](backends/functionbay/펑션베이_시뮬레이터_사용법.md) | 절차 | 띄우는 순서 — 솔버 → 시뮬레이터(`-Scene LAB_ETRI -Model <씬>_ms`) → `ros_tcp_endpoint` → **`/scene/start`**(저절로 시작하지 않는다) → 로봇 스택 → **차트 종료 대기**(`fb_wait_chart`), 정지 토픽, 씬 바꾸기 |
 | [backends/functionbay/functionbay_twin_bringup_summary.md](backends/functionbay/functionbay_twin_bringup_summary.md) | 절차 | 펑션베이 + 스택 + 트윈을 띄우고 robot-twin-client 로 peg-in-hole 왕복까지 시험 (수집 없음) |
-| [backends/functionbay/펑션베이_인수_체크리스트.md](backends/functionbay/펑션베이_인수_체크리스트.md) | 절차 | ⭐ 새 빌드마다 무엇이 바뀌었는지 가리는 절차 — A · B · C 항목의 확인 방법 · 판정 기준, 측정 함정 17가지. **결과는 저장소 루트 `checklist_results/`** |
+| [backends/functionbay/펑션베이_인수_체크리스트.md](backends/functionbay/펑션베이_인수_체크리스트.md) | 절차 | ⭐ 새 빌드마다 무엇이 바뀌었는지 가리는 절차 — A · B · C 항목의 확인 방법 · 판정 기준, 측정 함정 18가지. **결과는 저장소 루트 `checklist_results/`**. §S = 한 번에 돌리는 Claude Code 스킬 `functionbay-acceptance`(DB 경로 점검 `fb_build_prep.py` 포함) |
 | [backends/functionbay/펑션베이_요청_목록.md](backends/functionbay/펑션베이_요청_목록.md) | 현황 | 벤더 요청 상태 — **2026-09-30: A-1 · A-5 가 `r2` 에서 해결, B-11 종결**(§0.4). 살아 있는 7건 앞에, 닫힌 것은 부록 E |
 | [backends/functionbay/펑션베이_남은_작업.md](backends/functionbay/펑션베이_남은_작업.md) | 현황 | ⭐ **맨 앞 "지금 남은 작업" 7건**(15 수집용 씬 결정 · 16 `/data` 권한 · 4 링크 메시 …) · 원장(§8) · 재현 절차(§9) · 함정(§10) |
+| [backends/functionbay/펑션베이_고정물_배치_설계.md](backends/functionbay/펑션베이_고정물_배치_설계.md) | 설계 | `peg_hole` · `peg_tray` 배치를 바꿔 가며 반복 — vm.xml 수정 + `/scene/stop` → `/scene/start` 로 반영(2026-12-06 실측), `/scene/reset` · `/scene/fixtures`(주기 발행 · 녹화), 트윈 `fixtures` 캐시 문제. 미구현 |
 | [backends/functionbay/펑션베이_중력_보상.md](backends/functionbay/펑션베이_중력_보상.md) | 설계 · 기록 | 처짐을 `−τ_g(q)/Kp` 로 상쇄 — 증상 · 원인 · 실측 · 벤더 반영 시 되돌리는 법 |
+| [backends/functionbay/펑션베이_카메라_보정_시연_설계.md](backends/functionbay/펑션베이_카메라_보정_시연_설계.md) | 설계 | 실 카메라 calibration 을 시뮬레이터 카메라에 적용한 효과(실 이미지와의 유사도)를 보이는 시연 — 지표(대응점 오차 · 경계선 정렬 · SSIM), 정지 scene 비교, 2×2 화면, 미결 사항. 도구는 ETRI-Sim2Real_tools |
 | [backends/functionbay/grasp_center_frame.md](backends/functionbay/grasp_center_frame.md) | 사양 · 기록 | `grasp_center` 는 손끝이 아니다(−40 mm) — 파지 높이 산정, 데드밴드, 정착 대기 |
 | [backends/functionbay/peg_in_hole_via_mcp_plan.md](backends/functionbay/peg_in_hole_via_mcp_plan.md) | 기록 | peg-in-hole 을 트윈 · MCP 로 — 7단계 완료, 실패 기록(지령 주기 · 파지 판정 지터) |
 | [backends/gazebo_bringup_guide.md](backends/gazebo_bringup_guide.md) | 절차 | Gazebo Fortress 브링업 — **미검증 · 보류** (`ros_gz_sim` 미설치, 프로파일 없음) |
@@ -147,7 +148,7 @@
 | 펑션베이 (5) | 미해결 작업 원문 · 인수 체크리스트 이력 20260917 · 20261001 · 벤더 메일 2 |
 | Isaac (2) | Phase 0~11 단계 계획 · 멀티 시뮬레이터 backend 설계안 |
 | 1차 과제 진척 기록 (1) | isaac 쌓기 과제의 A0~D4 실측 · 경위와 옛 결정 D1~D8 (2026-09-19~20) |
-| 그 밖 (5) | recorder 최초 요구사항 · 후처리기 실환경 검증 runbook · rosbag2 운영 방안 · 리더 트리거 그리퍼 매핑 · 제어 계층 분리 기록 |
+| 그 밖 (6) | recorder 최초 요구사항 · 후처리기 실환경 검증 runbook · rosbag2 운영 방안 · 리더 트리거 그리퍼 매핑 · 그리퍼 계약 전환 기록 · 제어 계층 분리 기록 |
 | 재편 계획 | [archive/문서_재편_계획.md](archive/문서_재편_계획.md) |
 
 ## 코드 옆 문서
@@ -198,7 +199,7 @@
 | 학습한 추론기를 isaac 에서 돌린다 (스택 구성 · P1 · P2 · P3) | [learning/추론기_배치_스택_구성.md](learning/추론기_배치_스택_구성.md) |
 | 외부 시스템에 REST 로 로봇을 노출한다 | [twin/로봇_트윈_사용자_가이드.md](twin/로봇_트윈_사용자_가이드.md) |
 | OMY-L100 리더로 로봇을 움직인다 / 새 입력 장치를 붙인다 | [teleop/omy_leader_teleop_guide.md](teleop/omy_leader_teleop_guide.md) · [teleop/external_input_adapters.md](teleop/external_input_adapters.md) |
-| 펑션베이로 돌린다 / 새 빌드를 받았다 / 벤더에 요청한다 | [backends/functionbay/펑션베이_시뮬레이터_사용법.md](backends/functionbay/펑션베이_시뮬레이터_사용법.md) · [backends/functionbay/펑션베이_백엔드_설계.md](backends/functionbay/펑션베이_백엔드_설계.md) · [펑션베이_인수_체크리스트.md](backends/functionbay/펑션베이_인수_체크리스트.md) · [펑션베이_요청_목록.md](backends/functionbay/펑션베이_요청_목록.md) |
+| 펑션베이로 돌린다 / 새 빌드를 받았다 / 벤더에 요청한다 | 스킬 `functionbay-acceptance`([체크리스트 §S](backends/functionbay/펑션베이_인수_체크리스트.md#s-자동-실행--functionbay-acceptance-스킬)) · [backends/functionbay/펑션베이_시뮬레이터_사용법.md](backends/functionbay/펑션베이_시뮬레이터_사용법.md) · [backends/functionbay/펑션베이_백엔드_설계.md](backends/functionbay/펑션베이_백엔드_설계.md) · [펑션베이_인수_체크리스트.md](backends/functionbay/펑션베이_인수_체크리스트.md) · [펑션베이_요청_목록.md](backends/functionbay/펑션베이_요청_목록.md) |
 | 토픽 이름을 정하거나 바꾼다 | [topic_naming_contract.md](topic_naming_contract.md) |
 | `rdfpctl` 명령을 찾거나 쓰는 법을 본다 · 명령을 더한다 | [rdfpctl_사용자_가이드.md](rdfpctl_사용자_가이드.md) |
 | 이상 동작을 디버깅한다 | [../CLAUDE.md](../CLAUDE.md) 「Important non-obvious behaviors」 |

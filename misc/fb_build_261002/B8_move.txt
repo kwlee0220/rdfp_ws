@@ -1,0 +1,38 @@
+[gripper] 규약 t1/Crisp 6축 (라디안, 위치만)
+[gripper] s 0.0000 → 0.0000, 2.0초 램프
+[gripper] 이동 전 최대 |effort| = 0.01 N·m (접촉 없음)
+[gripper] 도착 s=0.0000, 최대 |effort| = 0.01 N·m (접촉 없음)
+[gripper] 관절: [0.0001, 0.0, 0.0, -0.0, -0.0, -0.0]
+[gripper] effort: [-0.01, -0.005, -0.0, 0.01, 0.005, 0.0]
+[ready] 이동 전 관절 변화량 (rad):
+[ready]   panda_joint1: -0.0000 → +0.0000  (+0.0000)
+[ready]   panda_joint2: -0.7849 → -0.7850  (-0.0001)
+[ready]   panda_joint3: +0.0000 → +0.0000  (-0.0000)
+[ready]   panda_joint4: -2.3570 → -2.3560  (+0.0010)
+[ready]   panda_joint5: -0.0001 → +0.0000  (+0.0001)
+[ready]   panda_joint6: +1.5709 → +1.5710  (+0.0001)
+[ready]   panda_joint7: +0.7850 → +0.7850  (-0.0000)
+[ready] 최대 변화 0.0010 rad, 5.0초에 걸쳐 이동한다
+[ready] 도착. 최대 정착 오차 panda_joint4 +0.0000 rad (중력 보상을 얹으므로 0 근처가 정상)
+current: {'panda_joint1': -0.0, 'panda_joint2': -0.785, 'panda_joint3': 0.0, 'panda_joint4': -2.356, 'panda_joint5': 0.0, 'panda_joint6': 1.571, 'panda_joint7': 0.785}
+[0m[INFO] [1796393329.755099929] [fb_move]: Using MoveGroupJgpcClient (forward command streaming)[0m
+[0m[INFO] [1796393329.759170394] [fb_move]: Gravity compensation enabled: Kp=20000, 7 joints (/home/kwlee/development/ros/rdfp_ws/install/panda_ftsensor_robotiq/share/panda_ftsensor_robotiq/urdf/panda_ftsensor_robotiq.urdf)[0m
+client ready: MoveGroupJgpcClient
+[0m[INFO] [1796393329.800737316] [fb_move]: Planning joint-space path to named target "extended"...[0m
+[0m[INFO] [1796393329.844110128] [fb_move]: Streaming 151 command(s) from 31 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393332.834220307] [fb_move]: Trajectory streaming done: 151 command(s)[0m
+[0m[INFO] [1796393332.835671367] [fb_move]: Reached named target "extended" via command streaming[0m
+{
+  "published_points": 151,
+  "elapsed_sec": 3.038,
+  "publish_rate_arg": 50.0,
+  "end_pose": {
+    "panda_joint1": 0.0001,
+    "panda_joint2": -0.0421,
+    "panda_joint3": 0.0001,
+    "panda_joint4": -0.126,
+    "panda_joint5": 0.0,
+    "panda_joint6": 1.5712,
+    "panda_joint7": 0.785
+  }
+}

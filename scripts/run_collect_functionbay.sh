@@ -25,9 +25,9 @@
 # (docs/backends/functionbay/펑션베이_시뮬레이터_사용법.md §2 ①~④). `--with-stack` 은 그
 # 다음 단계인 제어 스택(⑤)과 트윈만 띄운다.
 #
-# 뜬 뒤에 **에피소드를 구동하는 것은 따로**다 (이 스크립트는 담기만 한다). 펑션베이에는
-# `robot-twin-collect` 같은 구동기가 아직 없다 — 그것은 `reset_scene` 을 부르는데 펑션베이는
-# `/scene/reset` 이 없다. 경계는 트윈 REST 로 찍는다 — 준비되면 명령을 출력한다.
+# 뜬 뒤에 **에피소드를 구동하는 것은 따로**다 (이 스크립트는 담기만 한다). 구동기는
+# `robot-twin-client` 의 `robot-twin-collect-peg` 다(2026-12-06) — 회마다 `reset_scene peg_layout`
+# (에피소드 밖) → `start_episode` → peg 옮기기 → `stop_episode`. 준비되면 명령을 출력한다.
 #
 # `--shutdown`, Ctrl-C, 띄운 것을 거두는 규칙은 Isaac 판과 같다. 단 **`--shutdown` 은
 # `rdfp` 만 받는다** — 시뮬레이터가 Windows 쪽이라 여기서 내릴 수 없다(아래 ⑤).
@@ -527,17 +527,23 @@ kill -0 "$ROSBAG_PID" 2>/dev/null || fail "rosbag 이 뜨지 못했다 — $LOG_
 cat <<EOF
 
 [collect] 준비됐다. 다른 터미널에서 에피소드 경계를 찍고 작업을 돌린다.
-  펑션베이용 구동기(robot-twin-collect 같은)는 아직 없어 경계를 트윈 REST 로 직접 찍는다:
+  구동기 (robot-twin-client 저장소 — ROS 없이 돈다):
+
+    robot-twin-collect-peg --repeat 20 --twin-id $TWIN_ID     # 회마다 reset_scene peg_layout → 에피소드
+    robot-twin-collect-peg --repeat 20 --seed 100 -v          # 재현 가능한 20회, 진행 출력
+
+  한 회씩 손으로 찍을 때는 트윈 REST 로:
 
     T=$TWIN_URL/operations
     H='Content-Type: application/json'
     curl -sX POST \$T/start_session -H "\$H" -d '{"inputs":{"task_label":"<작업 이름>"}}'
+    curl -sX POST \$T/reset_scene   -H "\$H" -d '{"inputs":{"scene":"peg_layout","seed":1}}'   # 에피소드 밖 (약 10 s)
     curl -sX POST \$T/start_episode -H "\$H" -d '{"inputs":{}}'
     robot-twin-peg --no-home        # 작업 (robot-twin-client). ready 복귀는 경계 밖에서 한다
     curl -sX POST \$T/stop_episode  -H "\$H" -d '{"inputs":{"outcome":"success"}}'   # 실패도 닫는다
     curl -sX POST \$T/stop_session  -H "\$H" -d '{"inputs":{}}'
 
-  ⚠️ 펑션베이는 /scene/reset 이 없다 — peg 이 씬을 벗어나면 복구는 시뮬레이터 재시작뿐이다.
+  peg 를 쥔 채 멈췄거나 떨어뜨렸으면 reset_scene 이 복구한다 (initial = 원본 배치).
 
   데이터:   $DATA_ROOT
   녹화:     $RECORDINGS_DIR

@@ -303,7 +303,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `enable_image_viewer` | **`false`** | `image_viewer_node` 를 띄운다. `camera_republish` 는 **`enable_camera` 가** 띄우는데 그 기본값이 이 인자에서 파생되므로 결과적으로 함께 뜬다. 이름은 수집 계층과 같고 기본값만 다르다 |
 | `camera_compressed_topic` | `/camera_image_aligned/compressed` | 소비자가 받는 압축 토픽 — 시뮬레이터 원본(`/camera_image/compressed`)의 stamp 를 `fb_camera_restamp` 가 관절과 같은 벽시계 축으로 옮긴 출력이다(2026-09-17). `camera_republish` 가 이것을 `camera_image_topic` 으로 되살리고, 수집 계층의 세션 레코더도 같은 값을 받는다. 원본은 프로파일 `simulator.camera_compressed_topic` |
 | `enable_gripper` · `fb_gripper_command_topic` · `fb_gripper_report_topic` | `true` · — · — | `robotiq_2f_gripper_node` — 액션이 아니라 관절 목표각 토픽으로 움직인다 |
-| `enable_scene` · `scene_publish_rate` | `true` · `10.0` | `functionbay_scene_state_node`. **이 백엔드만 `/scene/reset` 을 제공하지 않는다** |
+| `enable_scene` · `scene_publish_rate` | `true` · `10.0` | `functionbay_scene_state_node`. `/scene/fixtures` 도 내고, `/scene/reset` 은 시뮬레이터 설정 파일(vm.xml)을 고친 뒤 씬을 다시 시작한다(약 10 s, 시작 차트가 팔을 `ready` 로) |
 | `fb_joint_report_topic` · `fb_finger_position` · `fb_ready_timeout` | — | 펑션베이 전용 |
 
 ### 2.4 `panda_gazebo`

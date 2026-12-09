@@ -99,8 +99,17 @@ _BLOCK_KEYS = {
     # `camera_compressed_topic` 은 **시뮬레이터 원본** 카메라다. 소비자가 받는
     # `camera.compressed_topic` 과 다를 수 있다 — 펑션베이는 그 사이에서 stamp 를
     # 관절과 같은 축으로 옮기는 중계(`fb_camera_restamp`)가 돈다.
+    #
+    # `database_dir` 은 시뮬레이터 **설정 DB**(`MMR_Database`) 폴더다 — 물체 배치의 정본인
+    # 씬 설정(`Database/ModelSystem/<씬>_ms.json`, 옛 빌드는 `VariableModel/<씬>__*_vm.xml`)이
+    # 그 아래에 있다(`robot_control.functionbay.sim_db`).
+    # 새 빌드를 받으면 이 한 줄을 바꾼다. 환경 변수 `FB_MMR_DATABASE` 가 이긴다.
+    #
+    # `native` 는 `MMR-Build_261120` 부터 합쳐진 관절 토픽(`/out_/joint_states` ·
+    # `/in_/joint_command`)이다. 있으면 launch 가 `fb_topic_adapter` 로 위의 옛 분리 토픽과
+    # 잇는다(`robot_control.functionbay.topic_adapter`). `null` 이면 옛 빌드라 어댑터가 없다.
     'simulator': {'joint_report_topic', 'joint_command_topic', 'gripper_command_topic',
-                  'gripper_report_topic', 'camera_compressed_topic'},
+                  'gripper_report_topic', 'camera_compressed_topic', 'database_dir', 'native'},
     'servo': {'linear_scale', 'joint_source', 'command_out_type', 'command_out_topic'},
     # 팔 이동의 **전역 기본값**. 백엔드마다 안전한 속도가 다르다 — 시뮬레이터가
     # 내부 보간을 안 하거나 처짐이 크면 느리게 도는 편이 낫다. 생략하면 코드
@@ -139,7 +148,8 @@ _BLOCK_KEYS = {
     # 트윈의 `move_linear` 프레임 변환. 각자 적으면 한쪽만 뒤처진다.
     'frames': {'ee', 'tip'},
     # `file` 은 **움직이는** 물체의 이름·종류·크기 (pose 는 TF 에서 온다).
-    # `fixtures_file` 은 **안 움직이는** 물체 — TF 에 아예 없어 pose 까지 파일이 갖는다.
+    # `fixtures_file` 은 **안 움직이는** 물체의 형상 — TF 에 아예 없고, 위치는 시뮬레이터
+    # 설정 DB(`simulator.database_dir`)에서 읽는다(`robot_control.scene.fixtures`).
     'scene': {'file', 'fixtures_file'},
 }
 # `factory` 는 백엔드 고유 코드가 있는 클래스 (`module:Class`). 없으면 기본 Backend.

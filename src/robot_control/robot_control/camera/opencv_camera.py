@@ -277,27 +277,29 @@ def main(argv: list[str] | None = None) -> int:
 
     window_name = f"OpenCvCamera[{camera_id}]"
     try:
-        with camera:
-            actual_resolution, actual_fps = camera.resolution, camera.fps
-            logger.info(
-                "Camera opened: id=%s resolution=%s fps=%s",
-                camera_id, actual_resolution, actual_fps,
-            )
+        # `with camera:` 는 open() 의 반환값(실제 해상도 · fps)을 버린다 — `camera.resolution`
+        # · `camera.fps` 는 요청값이므로, 실제값을 찍으려면 open() 을 직접 부른다.
+        actual_resolution, actual_fps = camera.open()
+        logger.info(
+            "Camera opened: id=%s resolution=%s fps=%s",
+            camera_id, actual_resolution, actual_fps,
+        )
 
-            start = time.monotonic()
-            while time.monotonic() - start < args.duration:
-                frame = camera.read()
-                if frame is None:
-                    continue
-                cv2.imshow(window_name, frame)
-                # q 키 입력 시 조기 종료한다.
-                if (cv2.waitKey(1) & 0xFF) == ord("q"):
-                    logger.info("Stop requested by user (q)")
-                    break
+        start = time.monotonic()
+        while time.monotonic() - start < args.duration:
+            frame = camera.read()
+            if frame is None:
+                continue
+            cv2.imshow(window_name, frame)
+            # q 키 입력 시 조기 종료한다.
+            if (cv2.waitKey(1) & 0xFF) == ord("q"):
+                logger.info("Stop requested by user (q)")
+                break
     except RuntimeError as exc:
         logger.error("%s", exc)
         return 1
     finally:
+        camera.release()
         cv2.destroyAllWindows()
 
     return 0

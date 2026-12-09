@@ -1,0 +1,13 @@
+{
+ "topic": "/camera_image/compressed",
+ "format": "jpeg",
+ "frame_id": "camera_link",
+ "stamp": [
+  198,
+  165606200
+ ],
+ "scene": "t1",
+ "build": "MMR-Build_260929",
+ "state": "rdfp_ready_t1 chart finished (arm ready, gripper open, peg in peg_tray)",
+ "camera_xml": "original (misc/fb_camera_calib/original_MMR-Build_260929)"
+}

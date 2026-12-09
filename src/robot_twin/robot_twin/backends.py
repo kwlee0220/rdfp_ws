@@ -88,6 +88,14 @@ def validate_operation_config(op: OperationConfig) -> None:
     """
     labels = op.backend.get('labels')
 
+    # 레시피는 **기동 때 한 번 뽑아 본다** — 범위가 뒤집혔거나 `in:` 이 없는 물체를 가리키거나
+    # `min_separation` 을 못 지키는 레시피를 첫 호출(수집 루프가 이미 돈 뒤)이 아니라 여기서 잡는다.
+    for scene_name, recipe in scene_recipes(op).items():
+        try:
+            _sample_scene(recipe if isinstance(recipe, dict) else {}, 0)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"operation '{op.name}': scene recipe {scene_name!r}: {exc}") from exc
+
     if op.name in _TARGET_BACKED_OPERATIONS:
         if not (isinstance(labels, list) and labels):
             raise ValueError(
@@ -487,22 +495,107 @@ def _sample_scene(recipe: dict[str, Any], seed: int) -> list[dict[str, Any]]:
 
     레시피에 ``min_separation``(m)이 있으면 모든 물체 쌍의 x·y 중심 거리가 그 이상이 될
     때까지 다시 뽑는다. 두 물체에 **같은 범위**를 주어 자리가 서로 바뀔 수 있게 할 때
-    필요하다 — 범위가 겹치면 물체끼리 파고들 수 있기 때문이다.
+    필요하다 — 범위가 겹치면 물체끼리 파고들 수 있기 때문이다. ``max_separation``(m)은 반대로
+    모든 쌍의 중심 거리 **상한**이다 — 범위의 대각선과 별도로 물체 사이 거리를 묶어 둔다
+    (펑션베이 peg 왕복의 이송 거리; 범위를 넓혀도 이 값은 그대로 지켜진다).
+
+    ``in: <이름>`` 또는 ``in: [이름, …]`` 을 가진 물체는 좌표가 아니라 **어느 물체에 꽂혀
+    시작하는가**로 놓는다(펑션베이 peg — 구멍 · 트레이 중 하나). 다른 물체를 다 뽑은 뒤 후보
+    중 하나를 고르고 그 xy 를 그대로 쓴다(z 는 레시피 값, 없으면 0 — 높이는 scene 노드가
+    정한다). 그 물체는 꽂힌 자리와 겹치는 것이 정상이므로 `min_separation` 에서 빠진다.
+    고른 자리는 결과의 ``in`` 에 남는다. 한 자리에 둘을 꽂지 않는다.
     """
     rng = random.Random(seed)
     specs = recipe.get('objects') or []
+    free_specs, hosted_specs = _split_hosted(specs)
     min_separation = recipe.get('min_separation')
-    if min_separation is None:
-        return _sample_objects(rng, specs)
-    gap = _require_finite_number(min_separation, 'min_separation')
-    # 겹치는 배치는 통째로 다시 뽑는다(rejection sampling). 같은 rng 를 이어 쓰므로 같은
-    # seed 는 여전히 같은 배치를 준다. 한도를 넘으면 레시피가 성립하지 않는 것이다.
-    for _ in range(_MAX_PLACEMENT_ATTEMPTS):
-        out = _sample_objects(rng, specs)
-        if _separated(out, gap):
-            return out
-    raise ValueError(f'could not place objects {_MAX_PLACEMENT_ATTEMPTS} times with '
-                     f'min_separation {gap} m; widen the ranges or lower min_separation')
+    max_separation = recipe.get('max_separation')
+    if min_separation is None and max_separation is None:
+        free = _sample_objects(rng, free_specs)
+    else:
+        gap = 0.0 if min_separation is None else _require_finite_number(
+            min_separation, 'min_separation')
+        reach = math.inf if max_separation is None else _require_finite_number(
+            max_separation, 'max_separation')
+        if reach < gap:
+            raise ValueError(f'max_separation {reach} m is below min_separation {gap} m')
+        # 조건을 어기는 배치는 통째로 다시 뽑는다(rejection sampling). 같은 rng 를 이어 쓰므로
+        # 같은 seed 는 여전히 같은 배치를 준다. 한도를 넘으면 레시피가 성립하지 않는 것이다.
+        for _ in range(_MAX_PLACEMENT_ATTEMPTS):
+            free = _sample_objects(rng, free_specs)
+            if _separated(free, gap, reach):
+                break
+        else:
+            raise ValueError(f'could not place objects {_MAX_PLACEMENT_ATTEMPTS} times with '
+                             f'min_separation {gap} m / max_separation {reach} m; '
+                             'adjust the ranges or the separations')
+    if not hosted_specs:
+        return free
+    by_name = {o['name']: o for o in free}
+    hosted = _place_hosted(rng, hosted_specs, by_name)
+    # 레시피 순서를 지킨다 — 응답 · metadata 를 읽는 사람이 레시피와 맞춰 본다.
+    placed = {**by_name, **{o['name']: o for o in hosted}}
+    return [placed[_spec_name(spec, index)] for index, spec in enumerate(specs)]
+
+
+def _spec_name(spec: dict[str, Any], index: int) -> str:
+    return str(spec.get('name') or f"{spec.get('type', 'object')}_{index}")
+
+
+def _split_hosted(specs: list[dict[str, Any]]) -> tuple[list, list]:
+    """`in:` 이 없는 물체와 있는 물체로 나누고, `in:` 의 모양을 확인한다."""
+    free, hosted = [], []
+    for index, spec in enumerate(specs):
+        if 'in' not in spec:
+            free.append(spec)
+            continue
+        name = _spec_name(spec, index)
+        for axis in ('x', 'y'):
+            if axis in spec:
+                raise ValueError(f"{name}: 'in' places it by its host; do not also give {axis}")
+        hosts = spec['in'] if isinstance(spec['in'], list) else [spec['in']]
+        if not hosts or not all(isinstance(h, str) and h for h in hosts):
+            raise ValueError(f"{name}: 'in' must be an object name or a list of names, "
+                             f"got {spec['in']!r}")
+        hosted.append(spec)
+    if hosted and not all(spec.get('name') for spec in specs):
+        # `in:` 은 이름으로 자리를 가리킨다 — 이름 없는 물체는 가리킬 수도, 순서를 맞출 수도 없다.
+        raise ValueError("a recipe that uses 'in' must name every object")
+    free_names = {_spec_name(spec, i) for i, spec in enumerate(specs) if 'in' not in spec}
+    for index, spec in enumerate(specs):
+        if 'in' in spec:
+            hosts = spec['in'] if isinstance(spec['in'], list) else [spec['in']]
+            unknown = sorted(set(hosts) - free_names)
+            if unknown:
+                raise ValueError(f"{_spec_name(spec, index)}: 'in' names {unknown}, which are not "
+                                 f'placed by coordinates in this recipe ({sorted(free_names)})')
+    return free, hosted
+
+
+def _place_hosted(rng: 'random.Random', specs: list[dict[str, Any]],
+                  placed: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """`in:` 물체마다 후보 중 아직 빈 자리 하나를 골라 그 xy 에 놓는다."""
+    taken: set = set()
+    out: list[dict[str, Any]] = []
+    for spec in specs:
+        name = str(spec.get('name') or spec.get('type', 'object'))
+        hosts = spec['in'] if isinstance(spec['in'], list) else [spec['in']]
+        free = [h for h in hosts if h not in taken]
+        if not free:
+            raise ValueError(f"{name}: every host in {hosts} is already taken")
+        host = free[0] if len(free) == 1 else rng.choice(free)
+        taken.add(host)
+        position = placed[host]['position']
+        out.append({
+            'name': name,
+            'type': str(spec.get('type', 'box')),
+            'dimensions': [float(v) for v in (spec.get('size') or [])],
+            'position': {'x': position['x'], 'y': position['y'],
+                         'z': _sample_axis(rng, spec.get('z', 0.0), f'{name}.z')},
+            **_sample_yaw(rng, spec, name),
+            'in': host,
+        })
+    return out
 
 
 # `min_separation` 을 지키는 배치를 찾을 때까지 다시 뽑는 최대 횟수.
@@ -525,12 +618,13 @@ def _sample_objects(rng: 'random.Random', specs: list[dict[str, Any]]) -> list[d
     return out
 
 
-def _separated(objects: list[dict[str, Any]], gap: float) -> bool:
-    """모든 물체 쌍의 x·y 중심 거리가 `gap` 이상인가."""
+def _separated(objects: list[dict[str, Any]], gap: float, reach: float = math.inf) -> bool:
+    """모든 물체 쌍의 x·y 중심 거리가 `gap` 이상 `reach` 이하인가."""
     for i, a in enumerate(objects):
         for b in objects[i + 1:]:
             pa, pb = a['position'], b['position']
-            if math.hypot(pa['x'] - pb['x'], pa['y'] - pb['y']) < gap:
+            distance = math.hypot(pa['x'] - pb['x'], pa['y'] - pb['y'])
+            if distance < gap or distance > reach:
                 return False
     return True
 

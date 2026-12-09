@@ -276,8 +276,7 @@ create_move_group_client(
 
 #### 4.3.1 `follow_trajectory` / `plan_trajectory` 파라미터
 
-두 메서드는 `waypoints` 를 제외한 나머지가 **모두 키워드 전용(keyword-only)** 이며 목록이 같다.
-`timeout` 의 기본값과 의미만 다르다.
+두 메서드는 `waypoints` 를 제외한 나머지가 **모두 키워드 전용(keyword-only)** 이며 목록이 같다. `timeout` 의 기본값과 의미만 다르다.
 
 | 파라미터 | 기본값 | 용도 |
 |---|---|---|
@@ -341,8 +340,7 @@ create_move_group_client(
 
 세 메서드는 SRDF 캐시를 공유하므로, 어느 하나를 먼저 호출했다면 나머지는 `timeout` 과 무관하게 즉시 반환된다.
 
-`move_to_named_target` 의 인자는 [`move_to_named_target` 파라미터](#54-move_to_named_target-파라미터),
-상세 사용법은 [Named Target](#5-named-target) 섹션 참조.
+`move_to_named_target` 의 인자는 [`move_to_named_target` 파라미터](#54-move_to_named_target-파라미터), 상세 사용법은 [Named Target](#5-named-target) 섹션 참조.
 
 ### 4.5 High-level API — Joint 목표값 (동기)
 
@@ -421,9 +419,7 @@ create_move_group_client(
 
 ### 4.10 JGPC 전용 API
 
-**이 문서에는 없다.** `stream_trajectory` / `stop_streaming` / `*_streamed` 계열과 JGPC 가 공통 이름 메서드에 더 받는
-`time_scaling` · `publish_rate` 는 [move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) §4.2 · §4.6 이 갖는다 (2026-09-21 에 경계를 정리했다 —
-공통 가이드는 base + JTC 만 다루고, JGPC 는 §1.2 의 대조표로만 나타난다).
+**이 문서에는 없다.** `stream_trajectory` / `stop_streaming` / `*_streamed` 계열과 JGPC 가 공통 이름 메서드에 더 받는 `time_scaling` · `publish_rate` 는 [move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) §4.2 · §4.6 이 갖는다 (2026-09-21 에 경계를 정리했다 — 공통 가이드는 base + JTC 만 다루고, JGPC 는 §1.2 의 대조표로만 나타난다).
 
 ---
 
@@ -475,7 +471,7 @@ with create_move_group_client(node, backend='panda_mock') as client:
 ### 5.3 기본 이동 (동기)
 
 ```python
-with create_move_group_client(node, velocity_scaling=0.3) as client:
+with create_move_group_client(node, backend='panda_mock', velocity_scaling=0.3) as client:
     client.wait_until_ready()
 
     # 기본 동작 — 생성자 velocity_scaling(0.3) 적용
@@ -500,8 +496,7 @@ with create_move_group_client(node, velocity_scaling=0.3) as client:
 | `tolerance` | `1e-4` | 각 관절 목표의 허용 오차(라디안). 플래너가 이 오차 안에서 멈출 수 있으므로 정밀도가 필요하면 작게 준다 |
 | `timeout` | `120.0` | SRDF 조회 + 계획 + 실행 전체 최대 시간(초) |
 
-JGPC 구현은 여기에 [`time_scaling` / `publish_rate`](move_group_jgpc_client_user_guide.md#46-스트리밍-전용-파라미터) 를 더 받으며,
-`timeout` 은 스트리밍 시간을 포함하지 않는다.
+JGPC 구현은 여기에 [`time_scaling` / `publish_rate`](move_group_jgpc_client_user_guide.md#46-스트리밍-전용-파라미터) 를 더 받으며, `timeout` 은 스트리밍 시간을 포함하지 않는다.
 
 ### 5.5 비동기 이동
 
@@ -555,7 +550,7 @@ move_to_named_target_async(name)
 - **잘못된 이름**: SRDF에 없는 이름 전달 시 사용 가능한 이름 목록과 함께 `ValueError` 가 발생한다.
 - **계획 실패**: 장애물 회피가 불가능하거나 IK 해가 없는 경우 `planning_time` 초과 후 `PlanningError` (MoveIt error code 포함, `RuntimeError` 하위 — 13.1) 발생.
 - **그룹 일치**: `move_to_named_target(name)` 은 `moveit_group_name` 으로 지정된 그룹에 속한 state만 대상으로 한다. 다른 그룹의 state로 이동하려면 해당 그룹을 `moveit_group_name` 으로 지정한 새 클라이언트를 생성한다.
-- **is_ready() 무관**: `wait_until_ready()` 는 MoveGroup 액션 서버를 기다리지 않는다. named target 이동의 MoveGroup 준비 대기는 메서드 내부에서 처리된다.
+- **준비 대기**: `wait_until_ready()` 가 MoveGroup 액션 서버까지 기다린다(§4.2). 부르지 않았더라도 named target 이동은 메서드 안에서 MoveGroup 액션 서버를 한 번 더 기다리지만(최대 10 s), 기동 직후라면 `wait_until_ready()` 를 먼저 부르는 편이 실패 원인이 분명하다.
 
 ---
 
@@ -564,7 +559,7 @@ move_to_named_target_async(name)
 SRDF에 등록되지 않은 자세로 이동하려면 관절값을 직접 준다. `move_to_named_target` 과 **같은 MoveGroup 액션 경로**를 쓰며, SRDF 조회 단계만 없다.
 
 ```python
-with create_move_group_client(node, velocity_scaling=0.3) as client:
+with create_move_group_client(node, backend='panda_mock', velocity_scaling=0.3) as client:
     client.wait_until_ready()
 
     client.move_to_joints({
@@ -607,7 +602,7 @@ client.move_to_joints({'panda_joint1': 0.5})   # 1번 축만 움직인다
 ### 6.2 주의사항
 
 - **그룹 밖 관절 금지**: `moveit_group_name='panda_arm'` 클라이언트에 finger joint 를 섞으면 계획이 실패한다. 그리퍼는 별도 클라이언트(`moveit_group_name='hand'`)를 쓴다.
-- **부분 지정 가능**: 그룹의 모든 관절을 넣을 필요는 없다. 지정하지 않은 관절은 플래너가 정한다.
+- **부분 지정 가능**: 그룹의 모든 관절을 넣을 필요는 없다. 지정하지 않은 관절은 현재값으로 채워 고정한다(§6.1).
 - **값 검증**: 비어 있거나 유한하지 않은 값(`NaN`/`inf`)이면 `ValueError` 가 즉시 발생한다.
 - **도달 보장은 구현별**: JTC 는 컨트롤러가 목표까지 추종하므로 정상 반환이 도달을 뜻하지만, JGPC 는 open loop 라 명령을 다 발행했다는 뜻일 뿐이다.
 
@@ -728,7 +723,7 @@ wp.orientation.w = 1.0  # 단위 쿼터니언 필수
 
 ```python
 # 생성자 기본값 설정
-client = create_move_group_client(node, velocity_scaling=0.2)  # 전체 20% 속도
+client = create_move_group_client(node, backend='panda_mock', velocity_scaling=0.2)  # 전체 20% 속도
 
 # 호출별 override
 client.follow_trajectory(waypoints, velocity_scaling=0.5)  # 이 경로만 50%
@@ -749,13 +744,13 @@ MoveIt은 요청한 경로를 100% 계획하지 못할 수 있다. 이 값은 �
 
 ```python
 # 60% 이상 계획되면 실행 (기본값)
-client = create_move_group_client(node, fraction_threshold=0.60)
+client = create_move_group_client(node, backend='panda_mock', fraction_threshold=0.60)
 
 # 95% 이상만 허용 (엄격)
-client = create_move_group_client(node, fraction_threshold=0.95)
+client = create_move_group_client(node, backend='panda_mock', fraction_threshold=0.95)
 
 # 계획된 만큼만이라도 실행 (위험 — 예상치 못한 경로 가능)
-client = create_move_group_client(node, fraction_threshold=0.0)
+client = create_move_group_client(node, backend='panda_mock', fraction_threshold=0.0)
 ```
 
 `fraction < threshold`이면 `PlanningError`(`RuntimeError` 하위)가 발생한다.
@@ -787,9 +782,7 @@ Waypoint 사이를 보간할 때 각 단계의 최대 간격(미터).
 
 ### 10.1 계획과 실행 분리
 
-> `execute_trajectory()` 는 **JTC 전용**이다. JGPC 에서는 2단계를
-> `client.stream_trajectory(trajectory)` 로 바꾼다 ([move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) §3.5).
-> joint-space 목표는 `plan_named_target()` / `plan_joints()` 로 같은 패턴을 쓴다.
+> `execute_trajectory()` 는 **JTC 전용**이다. JGPC 에서는 2단계를 `client.stream_trajectory(trajectory)` 로 바꾼다 ([move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) §3.5). joint-space 목표는 `plan_named_target()` / `plan_joints()` 로 같은 패턴을 쓴다.
 
 ```python
 # 1단계: 계획 (비동기 요청 → 동기 대기)
@@ -841,8 +834,7 @@ plan_trajectory_async()
             └─ _on_execute_done: 실행 결과 확인, result_future 설정
 ```
 
-**중단:**
-반환된 `result_future`를 cancel해도 이미 등록된 콜백 체인은 계속 진행된다 — `Future.cancel()` 은 로봇을 멈추지 못한다. 실행 중인 동작을 멈추려면 클라이언트의 `cancel()` 을 호출한다 ([동작 중단](#11-동작-중단) 참조).
+**중단:** 반환된 `result_future`를 cancel해도 이미 등록된 콜백 체인은 계속 진행된다 — `Future.cancel()` 은 로봇을 멈추지 못한다. 실행 중인 동작을 멈추려면 클라이언트의 `cancel()` 을 호출한다 ([동작 중단](#11-동작-중단) 참조).
 
 ### 10.3 Future 직접 처리
 
@@ -919,9 +911,7 @@ JTC 구현이 컨트롤러를 직접 끊는 이유: `move_group` 이 goal 을 �
 
 ## 12. JGPC command 스트리밍
 
-**이 문서에는 없다.** 스트리밍 원리(왜 클라이언트가 시간 보간을 하나), open loop 인 이유, joint 순서, `publish_rate` 를
-거의 항상 줘야 하는 이유와 실측치, `TrajectoryStreamer` 직접 사용, servo 와의 토픽 충돌, `replay_gui` 연동은 전부
-[move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) 에 있다. JTC 독자는 이 절을 건너뛴다.
+**이 문서에는 없다.** 스트리밍 원리(왜 클라이언트가 시간 보간을 하나), open loop 인 이유, joint 순서, `publish_rate` 를 거의 항상 줘야 하는 이유와 실측치, `TrajectoryStreamer` 직접 사용, servo 와의 토픽 충돌, `replay_gui` 연동은 전부 [move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) 에 있다. JTC 독자는 이 절을 건너뛴다.
 
 ---
 
@@ -954,7 +944,7 @@ except RuntimeError as exc:       # 실행 중 실패 — 로봇은 경로 중�
 ### 13.2 실전 에러 처리 패턴
 
 ```python
-with create_move_group_client(node, velocity_scaling=0.2) as client:
+with create_move_group_client(node, backend='panda_mock', velocity_scaling=0.2) as client:
     try:
         client.wait_until_ready(timeout_sec=30.0)
     except TimeoutError:
@@ -1049,7 +1039,7 @@ Low-level 비동기 API(`plan_trajectory_async`, `plan_named_target_async`, `pla
 ```python
 from robot_control.moveit import create_move_group_client, pose
 
-with create_move_group_client(node, velocity_scaling=0.2) as client:
+with create_move_group_client(node, backend='panda_mock', velocity_scaling=0.2) as client:
     client.wait_until_ready()
 
     square = [
@@ -1089,7 +1079,7 @@ with create_move_group_client(node, backend='panda_mock') as client:
 ### 15.3 여러 경로 순차 실행
 
 ```python
-with create_move_group_client(node, velocity_scaling=0.3) as client:
+with create_move_group_client(node, backend='panda_mock', velocity_scaling=0.3) as client:
     client.wait_until_ready()
 
     paths = [
@@ -1120,7 +1110,7 @@ executor = MultiThreadedExecutor()
 executor.add_node(node)
 Thread(target=executor.spin, daemon=True).start()
 
-with create_move_group_client(node, velocity_scaling=0.2) as client:
+with create_move_group_client(node, backend='panda_mock', velocity_scaling=0.2) as client:
     client.wait_until_ready()
 
     future = client.move_to_joints_async({'panda_joint1': 1.5, 'panda_joint4': -1.0})
@@ -1152,8 +1142,6 @@ JGPC 스택 예제는 [move_group_jgpc_client_user_guide.md](move_group_jgpc_cli
 | `DEFAULT_PLANNING_TIME` | 5.0초 | joint-space API 의 MoveGroup 계획 허용 시간 |
 | `DEFAULT_JOINT_TOLERANCE` | `1e-4` rad | joint-space API 의 각 관절 목표 허용 오차 |
 
-`follow_trajectory()`의 기본 timeout은 `PLAN_TIMEOUT_SEC + TRAJECTORY_EXEC_TIMEOUT_SEC` = **140초**이다.
-JGPC 의 `follow_trajectory()` / `follow_trajectory_streamed()` 도 같은 값을 쓰지만, 스트리밍 시간은
-궤적 길이가 결정하므로 timeout 에 포함되지 않는다 — 계획 단계에만 적용된다.
+`follow_trajectory()`의 기본 timeout은 `PLAN_TIMEOUT_SEC + TRAJECTORY_EXEC_TIMEOUT_SEC` = **140초**이다. JGPC 의 `follow_trajectory()` / `follow_trajectory_streamed()` 도 같은 값을 쓰지만, 스트리밍 시간은 궤적 길이가 결정하므로 timeout 에 포함되지 않는다 — 계획 단계에만 적용된다.
 
 **비동기 메서드에는 timeout 파라미터가 없다** (`follow_trajectory_async`, `move_to_named_target_async`, `move_to_joints_async`, `plan_named_target_async`, `plan_joints_async`, `plan_trajectory_async`, `*_streamed_async`). 콜백 체인이 각 단계의 응답을 기다리며, 외부에서 timeout을 관리해야 한다.

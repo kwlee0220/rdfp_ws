@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, Optional
 
 import psycopg
 
@@ -116,24 +116,61 @@ def ensure_schema(
         for table, col in cur.fetchall():
             present.setdefault(table, set()).add(col)
 
-    missing_tables = [t for t in needed if t not in present]
-    if missing_tables:
-        raise SchemaCheckError(
-            f'required tables not found in schema: {sorted(missing_tables)}'
-        )
-
-    for table in needed:
-        required = set(REQUIRED_COLUMNS[table])
-        missing_cols = required - present[table]
-        if missing_cols:
-            raise SchemaCheckError(
-                f'table {table!r} is missing columns: {sorted(missing_cols)}'
-            )
+    # 빠진 테이블과 열을 **한 번에** 모은다 — 하나씩 멈추면 안내대로 `init-db` 를 돌린 뒤에야
+    # 낡은 열이 드러나 같은 실패를 두 번 겪는다(2026-12-06 실제로 그랬다).
+    missing_tables = sorted(t for t in needed if t not in present)
+    stale_columns = {t: sorted(set(REQUIRED_COLUMNS[t]) - present[t])
+                     for t in sorted(needed) if t in present}
+    stale_columns = {t: cols for t, cols in stale_columns.items() if cols}
+    if missing_tables or stale_columns:
+        episodes = _count_episodes(conn) if 'sessions' in present else 0
+        raise SchemaCheckError(_describe_mismatch(missing_tables, stale_columns, episodes))
 
     _verify_fk(conn, needed, column='episode_id', parent_table='sessions',
                parent_column='id')
     _verify_fk(conn, needed, column='topic_id', parent_table='topics',
                parent_column='id')
+
+
+def _count_episodes(conn: psycopg.Connection) -> Optional[int]:
+    """`sessions` 의 행 수를 센다. 세지 못하면 None 이다 — 안내문을 만들 뿐이라 실패를 올리지 않는다."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SELECT count(*) FROM sessions')
+            return int(cur.fetchone()[0])
+    except psycopg.Error:
+        conn.rollback()
+        return None
+
+
+def _describe_mismatch(missing_tables: list[str], stale_columns: dict[str, list[str]],
+                       episodes: Optional[int]) -> str:
+    """스키마 불일치를 설명하고 고치는 법을 붙인다.
+
+    `init-db` 는 `CREATE … IF NOT EXISTS` 라 **빠진 테이블은 만들지만 있는 테이블에 열을 더하지
+    않는다.** 그래서 열이 모자라면 `init-db` 만 안내해서는 안 되고, 다시 만드는 길(`--drop`)과
+    그것이 지우는 양(에피소드 수)을 함께 보인다.
+    """
+    parts = []
+    if missing_tables:
+        parts.append(f'required tables not found in schema: {missing_tables}')
+    if stale_columns:
+        listed = ', '.join(f'{t}: {cols}' for t, cols in stale_columns.items())
+        parts.append(f'tables predate the current schema (missing columns — {listed})')
+    if not stale_columns:
+        parts.append('run `ros2 run rdfp init-db` once to create them '
+                     '(idempotent — existing rows are kept)')
+        return '; '.join(parts)
+    if episodes is None:
+        held = 'could not count the episodes it holds'
+    elif episodes == 0:
+        held = 'it holds no episodes, so nothing is lost'
+    else:
+        held = f'it holds {episodes} episode(s) that would be DELETED'
+    parts.append('`init-db` creates missing tables but never alters existing ones; '
+                 f'recreate the schema with `ros2 run rdfp init-db --drop --yes` ({held}), '
+                 'or add the columns by hand following rdfp/dataset/sql/schema.sql')
+    return '; '.join(parts)
 
 
 def _verify_fk(conn: psycopg.Connection, needed: Iterable[str], *,

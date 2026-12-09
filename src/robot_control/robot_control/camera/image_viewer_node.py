@@ -24,7 +24,7 @@ from sensor_msgs.msg import Image
 
 from ..ros2_utils import get_optional_parameter, get_parameter, log_periodic, parse_int, parse_stripped_str
 from .qos import (RELIABILITY_AUTO, choose_reliability, image_qos, publisher_reliabilities,
-                  validate_setting)
+                  ready_to_subscribe, validate_setting)
 from ..types import Resolution
 
 
@@ -102,7 +102,7 @@ class ImageViewerNode(Node):
         뷰어가 카메라보다 먼저 뜰 수 있다 — 발행자 없이 정하면 BEST_EFFORT 로 굳어 버린다.
         """
         publishers = publisher_reliabilities(self, _DEFAULT_INPUT_TOPIC)
-        if self._reliability_setting == RELIABILITY_AUTO and not publishers:
+        if not ready_to_subscribe(self._reliability_setting, publishers):
             if self._qos_probe_timer is None:
                 self._qos_probe_timer = self.create_timer(_QOS_PROBE_PERIOD_SEC, self._subscribe_image)
                 self.get_logger().info(

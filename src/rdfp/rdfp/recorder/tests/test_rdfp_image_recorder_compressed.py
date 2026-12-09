@@ -177,10 +177,51 @@ def test_raw_image_under_mjpeg_is_dropped(mjpeg_node) -> None:
 # ----- ④ 타입은 발행자를 보고 정한다 ------------------------------------------
 
 
-def test_mjpeg_subscribes_without_waiting_for_a_publisher(mjpeg_node) -> None:
-    """`mjpeg` 는 타입이 이미 정해져 있다 — 발행자를 기다리지 않는다."""
-    assert mjpeg_node._image_sub is not None
+def test_mjpeg_knows_its_type_but_auto_waits_for_a_publisher(mjpeg_node) -> None:
+    """`mjpeg` 는 타입을 이미 안다 — 그래도 `auto` 면 reliability 를 정하려고 발행자를 기다린다.
+
+    2026-12-07 펑션베이 C-10: 발행자를 보기 전에 구독해 RELIABLE 발행자에 BEST_EFFORT 로 굳었다.
+    """
     assert mjpeg_node._resolve_image_type() is CompressedImage
+    assert mjpeg_node._image_sub is None
+    assert mjpeg_node._type_probe_timer is not None
+
+
+def test_mjpeg_with_an_explicit_reliability_subscribes_at_once(tmp_path) -> None:
+    """명시값은 발행자와 무관하다 — 기다릴 것이 없다."""
+    with patch.object(node_module, 'FFMpegMp4Recorder') as cls:
+        cls.return_value.state = 'STOPPED'
+        n = _make_node(tmp_path, input_format='mjpeg', image_reliability='reliable')
+        try:
+            assert n._image_sub is not None
+            assert n._image_sub.qos_profile.reliability == ReliabilityPolicy.RELIABLE
+            assert n._type_probe_timer is None
+        finally:
+            n.destroy_node()
+
+
+def test_mjpeg_auto_follows_a_publisher_that_appears_later(tmp_path) -> None:
+    """레코더가 먼저 뜨고 RELIABLE 발행자가 나중에 나타나면 RELIABLE 로 붙는다."""
+    with patch.object(node_module, 'FFMpegMp4Recorder') as cls:
+        cls.return_value.state = 'STOPPED'
+        n = _make_node(tmp_path, image_topic='late/image_raw', input_format='mjpeg')
+        assert n._image_sub is None
+        helper = rclpy.create_node('late_publisher_probe')
+        pub = helper.create_publisher(CompressedImage, '/late/image_raw',
+                                      QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
+        try:
+            for _ in range(100):
+                if n._image_sub is not None:
+                    break
+                rclpy.spin_once(n, timeout_sec=0.05)
+            assert n._image_sub is not None
+            assert n._image_sub.qos_profile.reliability == ReliabilityPolicy.RELIABLE
+            assert n._qos_reliability == 'reliable'
+            assert n._type_probe_timer is None
+        finally:
+            helper.destroy_publisher(pub)
+            helper.destroy_node()
+            n.destroy_node()
 
 
 def test_type_is_unknown_until_a_publisher_appears(node) -> None:
@@ -227,6 +268,18 @@ def test_publisher_type_selects_the_subscription(tmp_path) -> None:
 ])
 def test_choose_reliability(setting, publishers, expected) -> None:
     assert node_module.choose_reliability(setting, publishers) == expected
+
+
+@pytest.mark.parametrize('setting, publishers, expected', [
+    ('auto', [], False),
+    ('auto', ['reliable'], True),
+    ('auto', ['unknown'], True),
+    ('reliable', [], True),
+    ('best_effort', [], True),
+])
+def test_ready_to_subscribe(setting, publishers, expected) -> None:
+    """`auto` 만 발행자를 기다린다 — 발행자 없이 정하면 BEST_EFFORT 로 굳는다."""
+    assert node_module.ready_to_subscribe(setting, publishers) is expected
 
 
 def test_image_qos_sets_depth_and_reliability() -> None:

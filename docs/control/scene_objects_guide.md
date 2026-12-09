@@ -43,7 +43,7 @@ flowchart LR
     subgraph Backends["백엔드 원본 소스"]
         M["mock<br/>/monitored_planning_scene (diff)"]
         I["Isaac Sim<br/>물체 TF + /set_entity_state"]
-        F["펑션베이<br/>물체 TF (읽기 전용)"]
+        F["펑션베이<br/>물체 TF + 씬 설정 파일 · /scene/stop · start"]
         G["Gazebo (미구현)<br/>ros_gz_bridge (Pose_V)"]
     end
 
@@ -59,13 +59,13 @@ flowchart LR
 
     M --> N
     I <-->|"TF 읽기 / 서비스 쓰기"| N
-    F -->|"TF 읽기"| N
+    F <-->|"TF 읽기 / 설정 파일 쓰기 + 재시작"| N
     G -.-> N
 
     N -->|"/scene/objects (10 Hz, TRANSIENT_LOCAL)"| T
     N -->|"/scene/objects"| B
     N -->|"/scene/objects"| R
-    T -.->|"/scene/reset 서비스 (mock · Isaac)"| N
+    T -.->|"/scene/reset 서비스 (mock · Isaac · 펑션베이)"| N
 ```
 
 이 추상화 구조는 다음 두 가지 목적을 가진다.
@@ -177,7 +177,7 @@ string message
 int32  applied_count      # 성공 시 요청 물체 수. 실패 시 0 (일부가 이미 옮겨졌을 수 있다)
 ```
 
-- **백엔드별 동작 차이**: `mock` 은 planning scene 의 **world 물체 목록**을 요청한 목록으로 교체한다(로봇 상태 등 다른 부분은 건드리지 않는다). `Isaac` 은 스테이지(`setup_scene.py`)에 이미 있는 물체의 위치와 방향을 바꾸고 속도를 0 으로 초기화한다. 물체를 만들거나 지우지 않고 형상·치수도 바꾸지 않으므로, 빈 배열, 모르는 이름, `isaac_scene.json` 과 다른 형상·치수는 거부한다. 요청에 없는 물체는 그 자리에 그대로 둔다. 이름·형상 검사는 모든 물체를 먼저 보지만 이동은 물체마다 차례로 하므로, **중간에 실패하면 이미 옮긴 물체를 되돌리지 않는다** — 실패 응답의 `applied_count` 는 0 이어도 일부 물체가 이미 움직였을 수 있다(자세한 내용은 [isaac_scene_reset.md](../backends/isaac/isaac_scene_reset.md) 참고). `펑션베이`는 이 서비스를 제공하지 않는다(§4.5).
+- **백엔드별 동작 차이**: `mock` 은 planning scene 의 **world 물체 목록**을 요청한 목록으로 교체한다(로봇 상태 등 다른 부분은 건드리지 않는다). `Isaac` 은 스테이지(`setup_scene.py`)에 이미 있는 물체의 위치와 방향을 바꾸고 속도를 0 으로 초기화한다. 물체를 만들거나 지우지 않고 형상·치수도 바꾸지 않으므로, 빈 배열, 모르는 이름, `isaac_scene.json` 과 다른 형상·치수는 거부한다. 요청에 없는 물체는 그 자리에 그대로 둔다. 이름·형상 검사는 모든 물체를 먼저 보지만 이동은 물체마다 차례로 하므로, **중간에 실패하면 이미 옮긴 물체를 되돌리지 않는다** — 실패 응답의 `applied_count` 는 0 이어도 일부 물체가 이미 움직였을 수 있다(자세한 내용은 [isaac_scene_reset.md](../backends/isaac/isaac_scene_reset.md) 참고). `펑션베이`는 씬 설정 파일을 고치고 씬을 다시 시작하므로 요청이 세 물체 전부여야 하고 peg 는 고정물에 꽂힌 채로만 놓는다(§4.5).
 
 #### 설계 근거 요약
 
@@ -233,15 +233,15 @@ Isaac · 펑션베이 같은 물리 백엔드에서 관측한 물체 상태를 M
 | **상태 원천** | `/monitored_planning_scene` (diff) | `/tf` (`ROS2PublishTransformTree`) | `/tf` (시뮬레이터 ~29 Hz) | `ros_gz_bridge` (`Pose_V`) 예정 |
 | **좌표 변환** | 2단계 합성 (`pose_math.py`) | `tf2` `lookup_transform` | `tf2` `lookup_transform` | 예정 |
 | **쿼터니언** | ROS `xyzw` | TF 경유 시 `xyzw` (원본은 `wxyz`) | ROS `xyzw` (**`w < 0` 주의**) | 예정 |
-| **메타데이터 파일** | 없음 (`/scene/reset`으로 전달) | `config/isaac_scene.json` (생성·읽기 겸용) | `config/functionbay_scene.json` (**읽기 전용**) | 예정 |
-| **`/scene/reset` 지원** | ✅ (world 물체 목록 교체) | ✅ (`/set_entity_state` + 읽기 검증) | ❌ (**미제공** — 고정 배치) | 예정 |
+| **메타데이터 파일** | 없음 (`/scene/reset`으로 전달) | `config/isaac_scene.json` (생성·읽기 겸용) | `config/functionbay_scene.json` (이름·치수 보충) + 시뮬레이터 씬 설정(배치) | 예정 |
+| **`/scene/reset` 지원** | ✅ (world 물체 목록 교체) | ✅ (`/set_entity_state` + 읽기 검증) | ✅ (씬 설정 파일 수정 + `/scene/stop` → `/scene/start`, 약 10 s) | 예정 |
 | **물리 시뮬레이션** | ❌ (연동·기록 경로 검증용) | ✅ | ✅ | ✅ |
 
 ### 4.2 공통 동작 규칙
 
 1. **이벤트 구독 + 주기 발행(기본 10 Hz)**: 물리 시뮬레이터는 물체가 연속적으로 움직이므로 주기 발행이 적합하다. 백엔드들이 같은 기본 주기를 사용하면 Robot Twin의 `staleness_ms` 기준을 공유하기 쉽다. 이벤트만 발행하면 물체가 정지한 정상 상태와 발행 중단을 구분하기 어려우므로 mock도 주기적으로 전체 상태를 발행한다. 발행 중단은 `staleness_ms`(Isaac 트윈 3000 ms)를 넘기면 `STALE`로 판정한다. 발행 타이머는 노드 시계를 따르므로 `use_sim_time` 스택에서는 sim 이 느려지는 만큼 벽시계 간격이 늘어난다 — 2 Hz · 1000 ms 일 때 Isaac 에서 파지 직후 `STALE` 로 수집이 멈춘 적이 있어, 발행을 10 Hz 로 올리고 한도를 3000 ms 로 늘렸다. `STALE` 은 `/scene/objects` **메시지 수신**이 끊긴 것만 감지한다 — Isaac·펑션베이 노드는 최신 TF 를 조회해 현재 ROS 시각으로 `header.stamp` 를 채워 발행할 뿐 TF 변환 자체의 타임스탬프 경과 시간은 검사하지 않으므로, `STALE` 이 아니더라도 실제 물체 관측값은 오래된 상태일 수 있다. 10 Hz는 `scene_publish_rate`로 조정 가능한 기본값이며, 주기를 바꿀 때는 stale 기준도 함께 검토한다.
 2. **물체별 오류 처리**: 특정 물체의 정보를 변환하거나 조회하지 못하면(기하 정보 누락, TF 조회 실패) 그 물체를 발행 목록에서 빼고 경고 로그를 남긴 뒤 나머지 물체의 상태를 발행한다.
-3. **읽기/쓰기 비대칭**: 발행 방향(`/scene/objects`)은 `type: 'mesh'`(`dimensions: []`)를 허용한다. 쓰기 방향은 백엔드마다 다르다 — mock 의 `/scene/reset` 은 primitive 변환만 지원하므로 `mesh` 를 `unsupported type 'mesh'` 오류로 거부하고, Isaac 은 설정에 등록된 기존 물체를 옮기며 요청의 형상·치수를 설정값과 비교한다. 어느 경우에도 이 메시지로 새 메시 기하를 만들 수는 없다 — 메시 경로/URI나 정점 데이터를 실을 필드가 없기 때문이다.
+3. **읽기/쓰기 비대칭**: 발행 방향(`/scene/objects`)은 `type: 'mesh'`(`dimensions: []`)를 허용한다. 쓰기 방향은 백엔드마다 다르다 — mock 의 `/scene/reset` 은 primitive 변환만 지원하므로 `mesh` 를 `unsupported type 'mesh'` 오류로 거부하고, Isaac 은 설정에 등록된 기존 물체를 옮기며 요청의 형상·치수를 설정값과 비교한다. 펑션베이는 씬에 있는 세 물체를 이름으로만 옮기고 형상·치수는 보지 않는다. 어느 경우에도 이 메시지로 새 메시 기하를 만들 수는 없다 — 메시 경로/URI나 정점 데이터를 실을 필드가 없기 때문이다.
 
 ### 4.3 mock (`mock_scene_state_node`)
 
@@ -286,11 +286,12 @@ sequenceDiagram
 
 `panda_functionbay.launch.py`가 `create_functionbay_scene_node()`로 실행하는 노드다([`functionbay/scene_state_node.py`](../../src/robot_control/robot_control/functionbay/scene_state_node.py)).
 
-- **TF 기반 읽기 전용 경로**: 시뮬레이터가 `static="false"`인 body(현재 씬 기준 `peg_round_16` → 계약 이름 `peg`)의 TF를 약 29 Hz로 발행하며, 노드가 이를 조회해 `/scene/objects`로 변환한다. 시뮬레이터가 이미 ROS 규약(`xyzw`)으로 쿼터니언을 발행하므로 별도 성분 변환을 하지 않는다.
+- **TF 기반 읽기 경로**: 시뮬레이터가 `static="false"`인 body(현재 씬 기준 `peg_round_16` → 계약 이름 `peg`)의 TF를 약 29 Hz로 발행하며, 노드가 이를 조회해 `/scene/objects`로 변환한다. 시뮬레이터가 이미 ROS 규약(`xyzw`)으로 쿼터니언을 발행하므로 별도 성분 변환을 하지 않는다.
 - **음수 `w` 쿼터니언 주의**: 실측 시 항등 회전이 `(0, 0, 0, -1)`로 수신되는 경우가 있다. 수학적으로 $q$와 $-q$는 동일한 회전이지만, `w >= 0`을 가정하거나 성분을 단순 비교해 항등 여부를 판정하는 코드는 오작동할 수 있으므로 주의한다.
-- **`functionbay_scene.json`의 성격**: [`config/functionbay_scene.json`](../../src/robot_control/config/functionbay_scene.json)은 시뮬레이터 XML(`t1__floating_*_vm.xml`)을 수정하는 파일이 아니라 TF에 없는 이름·종류·치수만 보충하는 **읽기 전용 메타데이터**다. 물체의 실제 초기 배치를 바꾸려면 시뮬레이터 XML의 `<origin xyz rpy>`를 수정하고 시뮬레이션을 재시작해야 한다.
+- **`functionbay_scene.json`의 성격**: [`config/functionbay_scene.json`](../../src/robot_control/config/functionbay_scene.json)은 시뮬레이터 씬 설정을 수정하는 파일이 아니라 TF에 없는 이름·종류·치수만 보충하는 **읽기 전용 메타데이터**다. 물체의 실제 초기 배치는 씬 설정의 floating 조인트 `origin`이 정하며(json 씬 `ModelSystem/<씬>_ms.json` — `MMR-Build_261120`~, 옛 빌드 `VariableModel/<씬>__floating_*_vm.xml`), `/scene/reset`이 그것을 고친다(아래).
 - **치수 기준**: `peg` 치수는 `peg_round_16mm.obj` 경계 상자(지름 16.0 mm, 높이 50.0 mm)에서 산출했으며 `type: 'cylinder'`, `dimensions: [0.05, 0.008]`(높이 우선)을 사용한다.
-- **⚠️ `/scene/reset` 미제공**: 시뮬레이터에 런타임으로 물체 pose를 변경하는 API가 없으므로 서비스 서버를 열지 않는다. 따라서 펑션베이 트윈(`rdfp01`)에서 `reset_scene`은 지원되지 않으며, 매 에피소드 동일한 초기 배치로 수집하는 것을 전제로 한다.
+- **`/scene/reset` — 설정 파일을 고치고 씬을 다시 시작한다** (2026-12-06): 시뮬레이터에 런타임으로 물체 pose를 바꾸는 API가 없어, 씬 설정의 floating 조인트 `origin`(위 두 형식)을 쓰고 `/scene/stop` → `/scene/start`로 다시 시작한다(앱 재시작 불필요). 요청은 `peg_hole` · `peg_tray` · `peg` **세 물체 전부**여야 하고, 회전 없이, 작업 영역(x 0.35–0.60 · y −0.25–0.40) 안에, 고정물 발자국 사이에 손가락 틈을 두어야 하며, **peg는 고정물 중 하나의 중심에 꽂힌 채로만** 놓는다(높이는 노드가 정한다). 시작 차트가 팔을 `ready`로 데려가고 그리퍼를 열므로 **에피소드 중에 부르면 안 된다** — 제어 계층은 세션을 모르므로 그 거부는 호출자 몫이다. 한 번에 약 10 s 걸리고, peg TF가 요청 자리에 앉았는지 확인한 뒤 응답한다. 트윈 연산 `reset_scene`(`rdfp01`)이 이 서비스를 부른다(§5.2). 설계: [펑션베이_고정물_배치_설계.md](../backends/functionbay/펑션베이_고정물_배치_설계.md).
+- **고정물 위치 — `/scene/fixtures`**: 구멍 · 트레이는 TF에 없으므로 같은 노드가 시뮬레이터 설정 DB에서 위치를 읽어 `/scene/fixtures`(`SceneObjects`, 2 Hz)로 낸다. `/scene/objects`와 섞지 않는다.
 
 ---
 
@@ -323,7 +324,7 @@ Robot Twin REST API 는 물체 배열을 **물체 이름이 키인 JSON 객체**
 
 ### 5.2 scene 초기화와 배치 레시피 — 연산 `reset_scene`
 
-`panda01`(Isaac) 트윈에만 있다(펑션베이 트윈 `rdfp01` 에는 없다 — §4.5).
+`panda01`(Isaac) · `rdfp01`(펑션베이) 트윈에 있다. 펑션베이는 씬을 다시 시작하므로 약 10 초 걸리고(`sync_timeout_sec: 30.0`) 팔이 `ready` 로 돌아간다 — §4.5, 아래 *펑션베이 레시피*.
 
 | 속성 | 설정값 및 설명 |
 |---|---|
@@ -356,6 +357,24 @@ scenes:
         x: 0.42
         y: 0.10
         z: 0.33
+```
+
+**펑션베이 레시피 — `in:` 키** (2026-12-06): peg 는 고정물에 꽂힌 채로만 놓을 수 있으므로 좌표 대신 `in:` 으로 "어느 고정물에 꽂혀 시작하는가"를 준다. 이름 하나 또는 목록이며, 목록이면 seed 로 하나를 고른다. 트윈이 그 고정물의 xy 를 peg 에 채우고 높이는 노드가 정한다(`z` 0). `in:` 을 쓴 물체는 `min_separation` 계산에서 빠지고(꽂힌 고정물과 겹치는 것이 정상이다), `x`·`y` 를 함께 주면 거부한다. 출력의 그 물체에는 `in` 키가 붙는다. **`min_separation` 은 0.09 다** — 노드는 축마다 발자국 40 mm + 손가락 틈 20 mm 를 보므로(사각형) 대각 배치에서 중심 거리 85 mm 까지 거부될 수 있다. 0.08 로 두면 2,000 개 중 2 개가 노드에서 거부됐다. 레시피는 기동 때 한 번씩 뽑아 보므로 틀린 레시피는 첫 호출이 아니라 기동에서 멈춘다. `max_separation` 은 거꾸로 중심 거리 상한이다(펑션베이는 0.30 — 에피소드 시작 때 두 고정물 거리). 범위(x 0.43–0.48 · y 0.00–0.40)는 작업 내내 그리퍼와 고정물이 카메라 1 에 찍히는 영역으로 정했다([설계서 §4.3](../backends/functionbay/펑션베이_고정물_배치_설계.md)).
+
+```yaml
+scenes:
+  initial:
+    objects:
+      - { name: peg_hole, type: mesh, x: 0.50, y: 0.00 }
+      - { name: peg_tray, type: mesh, x: 0.50, y: -0.10 }
+      - { name: peg, type: cylinder, size: [0.05, 0.008], in: peg_tray }
+  peg_layout:
+    min_separation: 0.09
+    max_separation: 0.30           # 물체 쌍의 중심 거리 상한 (m, 선택)
+    objects:
+      - { name: peg_hole, type: mesh, x: [0.43, 0.48], y: [0.00, 0.40] }
+      - { name: peg_tray, type: mesh, x: [0.43, 0.48], y: [0.00, 0.40] }
+      - { name: peg, type: cylinder, size: [0.05, 0.008], in: peg_tray }   # 목록이면 seed 로 고른다
 ```
 
 현재 배치 레시피는 물체 위쪽에서 접근하는 파지 동작을 전제로 하므로 yaw 회전만 지정하고 roll 과 pitch 는 지정하지 않는다. 정육면체는 회전 대칭을 고려해 `[0, 90]`으로 범위를 잡고, 축대칭인 실린더는 yaw를 생략할 수 있다. 이는 레시피 작성 기준이며 샘플러가 대칭 범위를 자동으로 제한한다는 뜻은 아니다.
@@ -415,7 +434,7 @@ ORDER BY s.stamp_ts DESC;
 | `cylinder`의 높이와 반지름이 뒤바뀜 | `dimensions` 순서는 `[높이, 반지름]`이다 (§2.3) |
 | mock에서 내부 오프셋을 가진 물체 위치만 어긋남 | `CollisionObject.pose` 나 `primitive_poses[0]` 합성 누락 (§4.3) |
 | `reset_scene` 호출 시 `service is not available`로 즉시 실패 | `enable_scene:=false`로 실행했거나, Isaac 환경에서 `ros-humble-simulation-interfaces` 패키지가 누락됨 (§4.4, §5.4) |
-| 펑션베이 트윈(`rdfp01`)에서 `reset_scene` 연산이 없음 | 펑션베이 시뮬레이터에 런타임 배치 API가 없어 의도적으로 미제공 (§4.5) |
+| 펑션베이 트윈(`rdfp01`)의 `reset_scene` 이 `not in a fixture` · `too close` · `workspace` 로 실패 | 레시피가 노드의 배치 규칙을 어겼다 — peg 는 `in:` 으로, 고정물은 작업 영역 안에서 축마다 60 mm 떨어뜨린다 (§4.5, §5.2) |
 | 회전된 정육면체를 잡을 때 파지 실패 | 손목 yaw를 물체 yaw에 맞추지 않음. `grasp_pose_of_object` 사용 (§5.3) |
 | `reset_scene`이 `409 RESOURCE_BUSY` 반환 | `reset_scene`은 `[scene, arm]` 자원을 함께 잠그므로 팔 이동 중에는 거부됨 (§5.2) |
 | scene 상태가 갱신되지 않고 멈춤 (`STALE`) | `staleness_ms`를 넘도록 새 메시지를 받지 못한 상태다. 발행 노드 종료, 통신 중단 또는 발행 주기와 stale 기준의 불일치를 확인한다 (§4.2) |

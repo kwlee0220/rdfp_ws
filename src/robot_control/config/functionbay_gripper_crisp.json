@@ -8,7 +8,7 @@
     "축 수는 즉시 검증된다.",
     "",
     "r2(RecurDyn) 과 다른 점은 셋이다 — 관절 6개, 라디안, 위치만 나열.",
-    "씬 XML 근거: `t1__Gripper6_1_vm.xml` 이 6관절(`finger_joint`,",
+    "씬 XML 근거(옛 빌드 ~261002 형식 — 261120~ 은 같은 내용이 `t1_ms.json` 에 있다): `t1__Gripper6_1_vm.xml` 이 6관절(`finger_joint`,",
     "`left_inner_knuckle_joint`, `left_inner_finger_joint`, `right_outer_knuckle_joint`,",
     "`right_inner_knuckle_joint`, `right_inner_finger_joint`)에 Kp=200 을 걸고,",
     "`t1__panda_robotiq_ref_1_vm.xml` 이 `<Gripper Number=\"18\">`(=6x3) 이다.",
@@ -27,6 +27,18 @@
   "axis_signs": [1.0, 1.0, -1.0, -1.0, -1.0, 1.0],
   "command_units": "rad",
   "command_packing": "position",
+
+  "_native_note": [
+    "합본 관절 토픽(`MMR-Build_261120`~)에서 이 씬의 그리퍼 관절 — 이름과 순서.",
+    "`fb_topic_adapter` 가 이 순서로 `/output/gripper_joint` 를 내고 명령 배열을 이 이름에 붙인다.",
+    "`native_label_map` 은 시뮬레이터가 이름을 잘못 붙이는 빌드의 보정이다(요청 B-15) — 벤더가 고치면 지운다."
+  ],
+  "native_joint_names": ["finger_joint", "left_inner_knuckle_joint", "left_inner_finger_joint", "right_outer_knuckle_joint", "right_inner_knuckle_joint", "right_inner_finger_joint"],
+  "native_label_map": [
+    "right_outer_knuckle_joint=right_inner_knuckle_joint",
+    "right_inner_knuckle_joint=right_inner_finger_joint",
+    "right_inner_finger_joint=right_outer_knuckle_joint"
+  ],
 
   "targets": { "open": 0.0, "close": 0.725, "grasp": 0.725 },
 

@@ -1,0 +1,58 @@
+[
+ {
+  "test": "position_z+0.1",
+  "file": "t1_ms.xml",
+  "change": "<Transform Position=\"-3.4 0 1.7\" Rotation=\"0 80 0\" />",
+  "chart_exit": 0,
+  "chart": "[  5.1 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/position_z+0.1.jpg"
+ },
+ {
+  "test": "rotation_y75",
+  "file": "t1_ms.xml",
+  "change": "<Transform Position=\"-3.4 0 1.6\" Rotation=\"0 75 0\" />",
+  "chart_exit": 0,
+  "chart": "[  5.4 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/rotation_y75.jpg"
+ },
+ {
+  "test": "lens_shift_x0.1",
+  "file": "t1__RGBCamera_1_vm.xml",
+  "change": "Shift=\"0.1 0\"",
+  "chart_exit": 0,
+  "chart": "[  5.3 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/lens_shift_x0.1.jpg"
+ },
+ {
+  "test": "focal_30",
+  "file": "t1__RGBCamera_1_vm.xml",
+  "change": "Focal_Length=\"30.0\"",
+  "chart_exit": 0,
+  "chart": "[  5.3 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/focal_30.jpg"
+ },
+ {
+  "test": "fov_45",
+  "file": "t1__RGBCamera_1_vm.xml",
+  "change": "Field_of_View=\"45.0\"",
+  "chart_exit": 0,
+  "chart": "[  5.4 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/fov_45.jpg"
+ },
+ {
+  "test": "resolution_1280x720",
+  "file": "t1__RGBCamera_1_vm.xml",
+  "change": "Resolution=\"1280 720\"",
+  "chart_exit": 0,
+  "chart": "[  5.3 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/resolution_1280x720.jpg"
+ },
+ {
+  "test": "baseline_after",
+  "file": null,
+  "change": "original",
+  "chart_exit": 0,
+  "chart": "[  5.4 s] 차트 종료 — 끝 자세에 멈췄다. 그리퍼 축 6",
+  "image": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/baseline_after.jpg"
+ }
+]

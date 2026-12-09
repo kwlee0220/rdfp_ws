@@ -13,7 +13,11 @@ peg 이 탁자를 통과해 사라지고 복구는 시뮬레이터 재시작뿐�
 판정은 둘이다 — **effort 가 남아 있는가**(`Kp × 잔차` 라 빈손이면 0.01 근처로 떨어진다),
 **peg 이 tcp 를 따라 올라왔는가**(`peg − tcp` 간격이 파지 직후와 같은가).
 
-내려놓을 때는 `fb_move_peg` 와 같은 앉음 확인을 거친다 — **안 앉았으면 쥔 채로 둔다.**
+내려놓을 때는 `fb_move_peg` 처럼 **파지 오프셋을 보정해** peg 을 고정물 입구 중심에 맞춘
+뒤 내리고, 같은 앉음 확인을 거친다 — **안 앉았으면 쥔 채로 둔다.** 들었던 경로를 그대로
+되짚으면 파지 순간 peg 이 밀린 양(실측 +0.4 mm)이 그대로 남아, 모따기 없는 `peg_tray` 의
+반경 여유 0.5 mm 를 거의 다 먹는다 — 2026-12-07 MMR-Build_261120 에서 2회 중 1회 입구에
+걸렸다.
 """
 from __future__ import annotations
 
@@ -97,7 +101,14 @@ def main() -> int:
 
     print('\n=== 4. 내려놓기 ===')
     if lost_at is None:
-        mover.move(grasp_tcp.tolist(), velocity_scaling=0.08, settle=4.0)
+        # 든 높이에서 peg 과 tcp 의 수평 오프셋을 재 peg 이 입구 중심에 오도록 맞춘다.
+        target_xy = fixture.entry_point()[:2]
+        aim = mover.aim_for(target_xy, gap0)
+        mover.move(aim + [float(up[2])], velocity_scaling=0.12, settle=3.0)
+        p = mover.position()
+        print(f'  정렬 후 peg 수평 오차 ({(p[0] - target_xy[0]) * 1000:+.2f}, '
+              f'{(p[1] - target_xy[1]) * 1000:+.2f}) mm')
+        mover.move(aim + [float(grasp_tcp[2])], velocity_scaling=0.08, settle=4.0)
         p = mover.position()
         ride = (p[2] - mover.approach.tcp()[2]) - gap0
         entry = fixture.absolute_z('entry_z')

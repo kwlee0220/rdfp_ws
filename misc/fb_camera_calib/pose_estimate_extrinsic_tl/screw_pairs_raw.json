@@ -1,0 +1,53 @@
+{
+ "real": [
+  [
+   236.5,
+   549.5
+  ],
+  [
+   386.5,
+   549.5
+  ],
+  [
+   947.5,
+   555.5
+  ],
+  [
+   1096.5,
+   558.5
+  ],
+  [
+   1243.5,
+   555.5
+  ]
+ ],
+ "sim": [
+  [
+   125.5,
+   282.1
+  ],
+  [
+   181.6,
+   281.8
+  ],
+  [
+   435.9,
+   265.4
+  ],
+  [
+   490.2,
+   265.9
+  ],
+  [
+   548.1,
+   272.7
+  ]
+ ],
+ "names": [
+  "left plate, middle screw",
+  "left plate, right screw",
+  "right plate, left screw",
+  "right plate, middle screw",
+  "right plate, right screw"
+ ]
+}

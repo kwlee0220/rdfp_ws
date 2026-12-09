@@ -72,6 +72,33 @@ class GripperProfile:
         # 물리려면 지령 자체를 나눠 보내야 한다 — `fb_gripper.set_span` 이 쓰던 방식이다.
         self.command_ramp_sec: float = float(raw.get('command_ramp_sec', 0.0))
 
+        # 합본 관절 토픽(`MMR-Build_261120`~)에서 그리퍼 관절을 고르는 **이름과 순서**.
+        # 어댑터(`fb_topic_adapter`)가 이 순서로 `/output/gripper_joint` 를 내고, 명령 배열의
+        # i 번째를 i 번째 이름에 붙인다 — 그래서 축 수와 같아야 한다. 없으면 `None` 이고
+        # 어댑터가 자기 기본값(t1 의 6관절)을 쓴다.
+        names = raw.get('native_joint_names')
+        self.native_joint_names: Optional[list] = (
+            None if names is None else [str(n) for n in names])
+        if self.native_joint_names is not None:
+            if len(self.native_joint_names) != self.axis_count:
+                raise ValueError(f'{path}: native_joint_names 는 {len(self.native_joint_names)}개인데 '
+                                 f'axis_count 는 {self.axis_count} 다')
+            if len(set(self.native_joint_names)) != len(self.native_joint_names):
+                raise ValueError(f'{path}: native_joint_names 에 겹치는 이름이 있다')
+        # 시뮬레이터가 붙인 이름 → 실제 관절(`'시뮬레이터이름=실제이름'`). **씬 · 빌드에 딸린 결함
+        # 보정이다**(요청 B-15) — 다른 씬의 이름을 섞으면 그 씬의 관절을 뒤바꾸므로 이 씬의
+        # 관절 이름 안에서만 받는다. 벤더가 고치면 지운다.
+        self.native_label_map: list = [str(e) for e in (raw.get('native_label_map') or [])]
+        if self.native_label_map:
+            if self.native_joint_names is None:
+                raise ValueError(f'{path}: native_label_map 은 native_joint_names 와 함께 적는다')
+            known = set(self.native_joint_names)
+            for entry in self.native_label_map:
+                stray = {n.strip() for n in entry.split('=')} - known
+                if stray:
+                    raise ValueError(f'{path}: native_label_map {entry!r} 에 이 씬의 그리퍼 관절이 '
+                                     f'아닌 이름 {sorted(stray)} 이 있다')
+
     def __repr__(self) -> str:
         return (f'GripperProfile(solver={self.solver!r}, scene={self.scene!r}, '
                 f'axes={self.axis_count}, units={self.command_units!r}, '

@@ -12,8 +12,10 @@
 
     Kp · (지령 − 실제) + τ_g(q) = 0      →      실제 − 지령 = τ_g(q) / Kp
 
-`Kp` 는 씬 XML 이 알려 준다 (`*__Manipulator_1_vm.xml` 의 `<Gain Kp=...>`; `t1`·`r2`
-모두 **2000**). 그러므로 **지령에 `τ_g/Kp` 를 더하면 실제가 원하던 자리에 선다.**
+`Kp` 는 씬 설정이 알려 준다 — json 씬은 `JointDriver` 블록이 가리키는
+`ConstantModel/controls/joint_parameters_*.json`, 옛 빌드는 `*__Manipulator_1_vm.xml` 의
+`<Gain Kp=...>` 다(`fb_gains.py` 가 대조한다). 값은 씬 · 빌드마다 다르다 — 아래 실측의 `260907` 은
+`t1`·`r2` 모두 **2000**, 지금 `t1`(`260929`~)은 **20000** 이다. 그러므로 **지령에 `τ_g/Kp` 를 더하면 실제가 원하던 자리에 선다.**
 
 실측 대조 (2026-09-11, `RecurDyn-260907` · `r2`, `ready` 자세, 단위 mrad)::
 

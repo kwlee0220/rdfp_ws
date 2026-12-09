@@ -84,8 +84,9 @@ def run(monkeypatch):
     monkeypatch.setattr(export_cmd, 'open_connection', lambda _db: _Ctx())
     monkeypatch.setattr(export_cmd, '_all_episodes', lambda _c: [1, 2, 3, 4])
 
-    def fake_export(_conn, ids, **_kw):
+    def fake_export(_conn, ids, **kw):
         seen['ids'] = list(ids)
+        seen['media_filter'] = kw.get('media_filter')
         meta = SimpleNamespace(episodes=ids, samples=0, notes=[],
                                spec=SimpleNamespace(camera_hz=10.0, chunk_len=20, label='joint_plan'))
         return meta, []
@@ -94,6 +95,7 @@ def run(monkeypatch):
     def _run(*argv):
         args = export_cmd.build_parser().parse_args(['--out', '/tmp/x', *argv])
         return export_cmd.cmd_export(args, 'x.yaml'), seen.get('ids')
+    _run.seen = seen
     return _run
 
 
@@ -114,6 +116,50 @@ def test_no_match_is_an_error(run) -> None:
 
 def test_without_result_everything_goes(run) -> None:
     assert run() == (0, [1, 2, 3, 4])
+
+
+# --- Sim2Real 바닥 보정 (--floor-*) -------------------------------------------------
+
+
+def test_without_floor_ref_no_filter_is_passed(run) -> None:
+    assert run()[0] == 0
+    assert run.seen['media_filter'] is None
+
+
+@pytest.mark.parametrize('extra', [['--floor-seed', '3'], ['--floor-config', 'f.json'],
+                                   ['--floor-grain-mode', 'fixed'], ['--floor-codec', 'h264'],
+                                   ['--floor-jobs', '2']])
+def test_floor_options_without_a_reference_are_refused(run, extra, caplog, monkeypatch) -> None:
+    monkeypatch.setattr(export_cmd.LOG, 'propagate', True)   # launch_testing 로거 함정 (CLAUDE.md)
+    rc, ids = run(*extra)
+    assert (rc, ids) == (2, None)          # DB 를 열기 전에 멈춘다
+    assert 'needs --floor-ref' in caplog.text
+
+
+def test_floor_ref_builds_the_filter_and_passes_it(run, monkeypatch) -> None:
+    built = []
+
+    class _Media:
+        seed = 42
+
+        def __init__(self, options):
+            built.append(options)
+
+    monkeypatch.setattr(export_cmd, 'FloorMedia', _Media)
+    rc, _ids = run('--floor-ref', 'real.png', '--floor-seed', '5', '--floor-codec', 'h264')
+    assert rc == 0
+    assert built[0] == export_cmd.FloorOptions(reference='real.png', seed=5, codec='h264')
+    assert isinstance(run.seen['media_filter'], _Media)
+
+
+def test_a_bad_floor_setup_stops_before_the_db(run, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(export_cmd.LOG, 'propagate', True)
+
+    def _fail(_options):
+        raise export_cmd.ExportError('RDFP_SIM2REAL_TRANSFER is not set')
+    monkeypatch.setattr(export_cmd, 'FloorMedia', _fail)
+    assert run('--floor-ref', 'real.png') == (2, None)
+    assert 'RDFP_SIM2REAL_TRANSFER' in caplog.text
 
 
 # --- LeRobot v3: lerobot 이 없으면 RDFP_LEROBOT_PYTHON 으로 다시 실행한다 ------------

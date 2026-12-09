@@ -20,7 +20,7 @@
 
 인자: [관측 시간(초), 기본 30] [--joint-hz N] [--cam-hz N]
 
-**발행 주기는 시뮬레이터 XML 로 설정하는 값이다** (`VariableModel/t1__*_vm.xml` 의
+**발행 주기는 시뮬레이터 씬 설정 값이다** (`ModelSystem/t1_ms.json` · 옛 빌드는 `VariableModel/t1__*_vm.xml` 의
 ``Hz`` · ``Publish_Frequency``). 그래서 고정 상수와 대조하면 안 되고, 설정을 바꿨으면
 ``--joint-hz`` / ``--cam-hz`` 로 알려줘야 판정이 성립한다.
 

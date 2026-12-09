@@ -26,7 +26,7 @@ sim_scene: t1
 #
 # 배경 · 실측: docs/backends/functionbay/펑션베이_중력_보상.md, 체크리스트 §A-19 · §B-4
 sim_scenes:
-  # RecurDyn · `r2__RecurDyn_1_vm.xml`. `MMR-Build_260929` 부터 **벤더가 솔버에서 중력을
+  # RecurDyn (옛 빌드의 솔버 선언 `r2__RecurDyn_1_vm.xml`). `MMR-Build_260929` 부터 **벤더가 솔버에서 중력을
   # 보상한다**(`<Gravity_Compensation Use="true" URDF="panda_urdf_tool" />`) — 우리 보상을
   # 안 얹은 정착 오차가 일곱 관절 전부 0.0000 이었고, 얹으면 +0.0097 로 뒤집혔다(2026-09-30).
   r2:
@@ -36,7 +36,7 @@ sim_scenes:
     motion:
       gravity_compensation: null
       settle: { quiet_sec: 0.6 }
-  # Crisp(서울대) · `t1__SNU_1_vm.xml`. 벤더 보상이 없어 **우리가 보상한다.** 팔 게인이
+  # Crisp(서울대) · `t1_ms.json` 의 `SNU_1` 블록(옛 빌드 `t1__SNU_1_vm.xml`). 벤더 보상이 없어 **우리가 보상한다.** 팔 게인이
   # `MMR-Build_260929` 에서 2000 → **20000** 으로 10배 올랐다 — 틀리면 보상이 그 배수로 걸린다.
   t1:
     solver: Crisp
@@ -86,6 +86,24 @@ simulator:
   # (stamp 를 관절과 같은 축으로 옮긴 중계 출력)을 받는다. 진단 도구(`fb_checkup`
   # · `fb_stamp`)는 벤더의 stamp 를 봐야 하므로 이 원본을 직접 구독한다.
   camera_compressed_topic: /camera_image/compressed
+  # 시뮬레이터 **설정 DB** — WSL 경로, 빌드 폴더 아래 `MMR_Database`. 고정물 위치(`peg_hole`
+  # · `peg_tray`)를 여기의 `Database/ModelSystem/<sim_scene>_ms.json`(옛 빌드는
+  # `VariableModel/<sim_scene>__floating_*_vm.xml`)에서 읽고
+  # (`robot_control.functionbay.sim_db`), `fb_gains` · `fb_wait_chart` · `fb_sim_restart.sh` 도
+  # 이 경로로 빌드를 찾는다. **새 빌드를 받으면 이 한 줄을 바꾼다**(`FB_MMR_DATABASE` 가 이긴다).
+  database_dir: /mnt/d/MMR-Build_261125/MMR_Database
+  # **`MMR-Build_261120` 부터 관절 토픽이 하나로 합쳐졌다** — 보고 `/out_/joint_states`(팔 7 +
+  # 그리퍼 6), 명령 `/in_/joint_command`(이름으로 대응, 일부 관절만 보내도 나머지는 유지).
+  # launch 가 `fb_topic_adapter` 를 띄워 위의 옛 분리 토픽과 잇는다 — 스택 · `fb_*` 스크립트는
+  # 그대로 옛 이름을 쓴다. 옛 빌드(~261002)로 돌아가면 이 블록을 `null` 로 바꾼다.
+  #
+  # 그리퍼 관절 이름(`native_joint_names`)과 이름표 보정(`native_label_map`)은 **씬마다 다르므로**
+  # 여기가 아니라 씬의 그리퍼 규약 파일(`sim_scenes.<씬>.gripper.profile_file`)에 있다.
+  # 이름표 보정은 시뮬레이터가 t1 그리퍼 오른쪽 세 칸에 이름을 잘못 붙이는 것(2026-12-07 실측,
+  # 요청 B-15)을 바로잡는다 — 여기 두면 `sim_scene` 을 r2 로 바꿨을 때 r2 관절까지 뒤섞는다.
+  native:
+    state_topic: /out_/joint_states
+    command_topic: /in_/joint_command
 
 # 팔 이동의 전역 기본 속도. **인자로 주면 인자가 이긴다.**
 motion:
@@ -143,9 +161,12 @@ camera:
   image_topic: /camera_image
   # **여기가 정본이다** — 시뮬레이터와 공유하는 정의 파일이 없다 (mock 은
   # `image_pipeline.yaml`, Isaac 은 `isaac_scene.json` 이 갖는다).
-  resolution: 640x480       # 2026-09-01 실측
-  # **시뮬레이터 카메라 XML 과 같은 값을 둔다** — `<씬>__RGBCamera_1_vm.xml` 의
-  # `Publish_Frequency`(r2·t1 모두 10). 레코더는 CFR 이라 선언한 값이 곧 mp4 의 시간축이
+  # 2026-12-07 t1 씬 카메라 교체(`RealSenseD435_1`, `<씬>_ms.json` 의 `camera/Resolution`)로
+  # 1280x720 — 실측 프레임도 1280×720 이다. 그 전(`RGBCamera_1`)은 640x480 이었다.
+  # **씬 카메라를 바꾸면 이 값도 함께 바꾼다** — 어긋나면 레코더가 프레임을 조용히 버린다.
+  resolution: 1280x720
+  # **시뮬레이터 카메라 설정과 같은 값을 둔다** — 씬 json 카메라 블록(옛 빌드는
+  # `<씬>__RGBCamera_1_vm.xml`)의 `Publish_Frequency`(r2·t1 모두 10). 레코더는 CFR 이라 선언한 값이 곧 mp4 의 시간축이
   # 되고 파이프라인에 데시메이션이 없어, 어긋나도 오류 없이 재생 속도만 틀어진다.
   # 실측 소스는 9.54~9.60 Hz 라 10 으로 선언해도 mp4 시간축이 약 4 % 짧다 — 프레임별
   # 실제 시각은 sidecar stamp 가 맞다.
@@ -158,8 +179,10 @@ camera:
 scene:
   # 움직이는 물체 — 이름·종류·크기만 채운다 (pose 는 시뮬레이터 TF 에서 온다).
   file: config/functionbay_scene.json
-  # **안 움직이는 물체** — 벤더가 `static="true"` 인 body 는 TF 로 안 내보내므로
-  # pose 까지 이 파일이 갖는다. `/scene/objects` 로 발행하지 않는다(조작 대상 전용).
+  # **안 움직이는 물체** — 벤더가 `static="true"` 인 body 는 TF 로 안 내보낸다. 이 파일은
+  # 형상(geometry)만 갖고, **위치는 시뮬레이터 설정 DB**(`simulator.database_dir` 의
+  # `<sim_scene>_ms.json` 의 floating 조인트)에서 읽는다 — 시뮬레이터가 실제로 쓰는 값이라 옮겨 적지
+  # 않는다. `/scene/objects` 로 발행하지 않는다(조작 대상 전용).
   fixtures_file: config/functionbay_fixtures.json
 
 use_sim_time: false

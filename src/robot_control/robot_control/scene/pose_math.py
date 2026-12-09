@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import math
+
 Quat = tuple[float, float, float, float]
 Vec3 = tuple[float, float, float]
 
@@ -79,4 +81,38 @@ def compose_pose(parent_pos: Vec3, parent_quat: Quat,
     return position, quat_multiply(parent_quat, child_quat)
 
 
-__all__ = ['IDENTITY_QUAT', 'Quat', 'Vec3', 'compose_pose', 'quat_multiply', 'quat_rotate']
+def quat_from_rpy(roll: float, pitch: float, yaw: float) -> Quat:
+    """URDF 의 `rpy`(고정축 X→Y→Z, 즉 `Rz(yaw)·Ry(pitch)·Rx(roll)`)를 쿼터니언으로.
+
+    시뮬레이터 설정 파일(`<origin rpy>`)이 URDF 규약이라 고정물 위치를 `/scene/fixtures` 로
+    낼 때 쓴다.
+    """
+    cr, sr = math.cos(roll / 2.0), math.sin(roll / 2.0)
+    cp, sp = math.cos(pitch / 2.0), math.sin(pitch / 2.0)
+    cy, sy = math.cos(yaw / 2.0), math.sin(yaw / 2.0)
+    return (sr * cp * cy - cr * sp * sy,
+            cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy,
+            cr * cp * cy + sr * sp * sy)
+
+
+def rpy_from_quat(quat: Quat) -> Vec3:
+    """:func:`quat_from_rpy` 의 역. 정규화하지 않은 입력도 받는다(크기로 나눈다).
+
+    Raises:
+        ValueError: 크기가 0 인 쿼터니언 — 회전이 정해지지 않는다.
+    """
+    x, y, z, w = quat
+    norm = math.sqrt(x * x + y * y + z * z + w * w)
+    if norm == 0.0:
+        raise ValueError('zero-length quaternion has no orientation')
+    x, y, z, w = x / norm, y / norm, z / norm, w / norm
+    roll = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    # 짐벌락 근처에서 반올림 오차로 1 을 넘는 것을 막는다.
+    pitch = math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x))))
+    yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return (roll, pitch, yaw)
+
+
+__all__ = ['IDENTITY_QUAT', 'Quat', 'Vec3', 'compose_pose', 'quat_from_rpy', 'quat_multiply',
+           'quat_rotate', 'rpy_from_quat']

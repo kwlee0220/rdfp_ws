@@ -1,0 +1,55 @@
+====================================================================================================
+펑션베이 수동 관측 체크 — 180초 관측, wall clock = 1796392378.595
+설정 주기 대조: /output/* 50.00 Hz, /camera_image/compressed 10.00 Hz
+====================================================================================================
+
+[1] 명령 채널 — Unity 가 구독 중인가
+    /input/panda_joint       subscribers=1  OK
+    /input/endeffector       subscribers=0  NO SUBSCRIBER (Unity 미연결 또는 명령 경로 끊김)
+    /input/gripper_joint     subscribers=1  OK
+
+[2] 관측 채널 — 타입 · 주기 · 정지
+    /output/panda_joint      sensor_msgs/msg/JointState             pub=1  n=8969  rate= 50.00 Hz  [OK vs 설정 50.00]
+                               type OK
+                               정지 1회, 합 0.32s (0.2%), 최대 0.32s  ← 시뮬레이터 멈춤
+                               정지 제외 실효 발행률 50.08 Hz
+    /output/gripper_joint    sensor_msgs/msg/JointState             pub=1  n=8968  rate= 50.00 Hz  [OK vs 설정 50.00]
+                               type OK
+                               정지 1회, 합 0.35s (0.2%), 최대 0.35s  ← 시뮬레이터 멈춤
+                               정지 제외 실효 발행률 50.10 Hz
+    /output/endeffector      geometry_msgs/msg/PoseStamped          pub=1  n=8968  rate= 50.00 Hz  [OK vs 설정 50.00]
+                               type OK
+                               정지 1회, 합 0.35s (0.2%), 최대 0.35s  ← 시뮬레이터 멈춤
+                               정지 제외 실효 발행률 50.10 Hz
+    /camera_image/compressed sensor_msgs/msg/CompressedImage        pub=1  n=1565  rate=  8.72 Hz  [CHANGED vs 설정 10.00]
+                               type OK
+                               정지 1회, 합 0.40s (0.2%), 최대 0.40s  ← 시뮬레이터 멈춤
+                               정지 제외 실효 발행률 8.74 Hz
+    /clock                   rosgraph_msgs/msg/Clock                pub=1  n=10761 rate= 60.00 Hz  [설정 대조 없음]
+                               type OK
+                               정지 1회, 합 0.35s (0.2%), 최대 0.35s  ← 시뮬레이터 멈춤
+                               정지 제외 실효 발행률 60.12 Hz
+
+[3] header.stamp — 시간 기준 · 일정지연 · 진행률 · 잔차
+    /output/panda_joint      base=elapsed-since-start 지연=-1796392276.2135s  진행률=1.00001±0.00000 (창부족)  잔차std=0.0131s
+    /output/gripper_joint    base=elapsed-since-start 지연=-1796392276.2138s  진행률=1.00001±0.00000 (창부족)  잔차std=0.0136s
+    /output/endeffector      base=elapsed-since-start 지연=-1796392276.2141s  진행률=1.00001±0.00000 (창부족)  잔차std=0.0136s
+    /camera_image/compressed base=elapsed-since-start 지연=-1796392276.1992s  진행률=1.00002±0.00000 (창부족)  잔차std=0.0086s
+    /clock                   base=elapsed-since-start 지연=-1796392276.2080s  진행률=1.00002±0.00000 (창부족)  잔차std=0.0140s
+    * 기대: 전 토픽 wall-clock. 일정지연은 재스탬프로 제거되지만 잔차는 남는다.
+    * elapsed-since-start 이면 데이터셋 정합이 깨진다 (벤더 요청 A-3 / B-7).
+    * 잔차가 크면 지터가 아니라 정지+과속 톱니일 수 있다 — fb_stamp.py 로 분해한다.
+    * 창부족 = 정지 5회 미만이라 진행률을 판정하지 않는다. 180초 이상 관측한다.
+
+[4] 메시지 형식
+    /output/panda_joint      name filled, pos=7 vel=7 eff=7
+    /output/gripper_joint    name filled, pos=6 vel=6 eff=6
+    /output/endeffector      frame= xyz=(0.3069,0.0000,0.5668) quat=(0.3827,-0.9239,-0.0002,0.0005)
+    /camera_image/compressed format='jpeg' bytes=24774 frame=camera_link
+    /clock                   clock=282.378 s (elapsed-since-start)
+    * 기대: JointState 는 name 채움. vel·eff 길이 0 이면 미발행 (벤더 요청 신규 항목)
+    * 기대: CompressedImage 는 format=jpeg (2026-09-08 부터 — 그 전에는 Image bgr8)
+    * 기대: /clock 은 elapsed-since-start. **use_sim_time 을 켜면 안 된다** — /output/* 는 벽시계라 시간축이 섞인다 (벤더 B-13)
+
+[5] camera_info
+    없음 — 기준선과 동일(미제공)

@@ -16,8 +16,16 @@
 **왜 TF 가 아닌가.** 고정 프레임이므로 `/tf_static` 이 제자리처럼 보이지만, 그 토픽은
 녹화 목록에 없어 **데이터셋에 안 남는다.** 넣으려면 로봇 링크 13개가 딸려 온다.
 
+**위치와 형상의 출처가 다르다** (2026-12-06). 위치(`pose`)는 시뮬레이터가 실제로 읽는
+씬 설정의 floating 조인트(`<씬>_ms.json` · 옛 빌드는 `<씬>__floating_*_vm.xml`)에서
+(`robot_control.functionbay.sim_db`), 형상(`geometry`)은 메시에서
+잰 값을 담은 JSON(`scene.fixtures_file`)에서 온다. 예전에는 위치도 JSON 에 옮겨 적었는데,
+시뮬레이터 배치를 바꾸고 JSON 을 안 고치면 **팔이 옛 자리로 가서 peg 를 탁자에 놓았다.**
+그래서 `load_fixtures()` 는 JSON 에 `pose` 가 있으면 거부한다(출처가 둘이 된다).
+
 **이 모듈은 `rclpy` 를 import 하지 않는다** — 값만 읽는 도구와 launch 에서도 쓸 수 있어야
-한다. 설계 근거: `docs/control/scene_objects_guide.md`, 측정 출처는 JSON 의 `_comment`.
+한다. 설계 근거: `docs/control/scene_objects_guide.md` ·
+`docs/backends/functionbay/펑션베이_고정물_배치_설계.md`, 측정 출처는 JSON 의 `_comment`.
 """
 
 from __future__ import annotations
@@ -189,13 +197,41 @@ def fixtures_path(backend: str) -> Optional[str]:
 
 
 def load_fixtures(backend: str) -> FixtureSet:
-    """백엔드의 고정물 정의를 읽는다.
+    """백엔드의 고정물 정의를 읽는다 — 형상은 JSON, **위치는 시뮬레이터 설정 DB** 에서.
+
+    부를 때마다 파일을 다시 읽는다(캐시하지 않는다) — 배치는 `/scene/stop` → `/scene/start`
+    사이에 바뀔 수 있다.
 
     Raises:
-        FileNotFoundError: 프로파일에 `scene.fixtures_file` 이 없거나 파일이 없을 때.
-            **빈 집합을 돌려주지 않는다** — 그러면 "고정물이 없는 백엔드"와 "설정이
-            빠진 백엔드"가 구별되지 않고, 증상이 `KeyError` 하나로 뭉개진다.
+        FileNotFoundError: 프로파일에 `scene.fixtures_file` 이 없거나 파일이 없을 때, 또는
+            시뮬레이터 설정 DB 를 찾지 못할 때. **빈 집합도, JSON 의 옛 위치도 돌려주지
+            않는다** — 그러면 "고정물이 없는 백엔드"와 "설정이 빠진 백엔드"가 구별되지 않고,
+            옛 위치는 팔을 엉뚱한 곳으로 보낸다.
+        ValueError: JSON 에 `pose` 가 남아 있거나, 고정물의 `source_body` 가 씬에 없거나,
+            그 물체가 `static` 이 아닐 때.
     """
+    path = _definition_path(backend)
+    return load_fixtures_file(path, poses=simulator_poses(backend, path))
+
+
+def load_fixtures_at(backend: str, poses: dict) -> FixtureSet:
+    """위치는 **주어진 값**으로, 형상은 백엔드의 정의 파일로 합친다.
+
+    `/scene/fixtures` 를 받은 쪽(트윈)이 쓴다 — 위치는 그 토픽이 정본이고, 형상은
+    배치와 무관해 토픽에 싣지 않는다. 정의 파일의 고정물마다 위치가 있어야 한다.
+
+    Args:
+        poses: `이름 → (xyz, rpy)`.
+
+    Raises:
+        FileNotFoundError: 정의 파일이 없을 때.
+        ValueError: 정의 파일의 고정물 중 `poses` 에 없는 것이 있을 때 — 빠진 고정물을
+            조용히 원점에 두지 않는다.
+    """
+    return load_fixtures_file(_definition_path(backend), poses=poses)
+
+
+def _definition_path(backend: str) -> str:
     path = fixtures_path(backend)
     if not path:
         raise FileNotFoundError(
@@ -203,16 +239,64 @@ def load_fixtures(backend: str) -> FixtureSet:
             '백엔드이거나 아직 안 적은 것이다')
     if not os.path.isfile(path):
         raise FileNotFoundError(f'{backend}: {path} 가 없다 (colcon build 를 다시 돌렸나?)')
-    return load_fixtures_file(path)
+    return path
 
 
-def load_fixtures_file(path: str) -> FixtureSet:
-    """정의 파일 하나를 읽는다. 프로파일을 거치지 않으므로 테스트·도구가 쓴다."""
+def simulator_poses(backend: str, path: str) -> dict:
+    """정의 파일의 고정물마다 시뮬레이터 설정 DB 의 위치를 찾아 `이름 → (xyz, rpy)` 로."""
+    from robot_control.functionbay import sim_db
+
+    with open(path, encoding='utf-8') as handle:
+        raw = json.load(handle)
+    scene = BACKEND_PROFILES[backend].get('sim_scene')
+    if not scene:
+        raise ValueError(f'{backend}: 프로파일에 sim_scene 이 없다 — 어느 씬의 배치를 읽을지 모른다')
+    database = sim_db.database_root(backend)
+    active = sim_db.active_scene(database)
+    if active and active != scene:
+        # 솔버가 다른 씬을 쓰고 있으면 그 씬의 배치가 실제 배치다 — 우리 씬 파일을 읽으면
+        # 틀린 위치를 그럴듯하게 돌려준다.
+        raise ValueError(f'{backend}: 프로파일 sim_scene 은 {scene!r} 인데 시뮬레이터 '
+                         f'SolverConfig 는 {active!r} 다 ({database})')
+    joints = sim_db.read_floating_joints(database, scene)
+    poses: dict = {}
+    for entry in raw.get('fixtures', []):
+        name, body = entry.get('name'), entry.get('source_body')
+        if not body:
+            raise ValueError(f'{path}: {name!r} 에 source_body 가 없다 — 시뮬레이터의 어느 '
+                             '물체인지 몰라 위치를 읽을 수 없다')
+        joint = joints.get(body)
+        if joint is None:
+            raise ValueError(f'{path}: {name!r} 의 source_body {body!r} 가 씬 {scene!r} 에 '
+                             f'없다 (있는 것: {sorted(joints)})')
+        if not joint.static:
+            raise ValueError(f'{joint.path}: {body!r} 가 static 이 아니다 — 움직이는 물체는 '
+                             '고정물이 될 수 없다(시뮬레이터가 TF 로 위치를 낸다)')
+        poses[name] = (joint.xyz, joint.rpy)
+    return poses
+
+
+def load_fixtures_file(path: str, poses: Optional[dict] = None) -> FixtureSet:
+    """정의 파일 하나를 읽는다. 프로파일을 거치지 않으므로 테스트·도구가 쓴다.
+
+    Args:
+        poses: `이름 → (xyz, rpy)`. 주면 위치를 여기서 채우고, 이때 파일에 `pose` 가 있으면
+            **거부한다**(출처가 둘이 된다). 안 주면 파일의 `pose` 를 쓴다 — 합성 정의로
+            시험할 때다.
+    """
     with open(path, encoding='utf-8') as handle:
         raw = json.load(handle)
     frame = raw.get('frame', 'panda_link0')
     entries: dict = {}
     for entry in raw.get('fixtures', []):
+        if poses is not None:
+            if 'pose' in entry:
+                raise ValueError(f'{path}: {entry.get("name")!r} 에 pose 가 있다 — 위치는 '
+                                 '시뮬레이터 설정 DB 가 정본이므로 JSON 에서 지운다')
+            if entry.get('name') not in poses:
+                raise ValueError(f'{path}: {entry.get("name")!r} 의 위치가 없다')
+            xyz, rpy = poses[entry['name']]
+            entry = {**entry, 'pose': {'xyz': list(xyz), 'rpy': list(rpy)}}
         fixture = Fixture(entry, frame)
         if fixture.name in entries:
             raise ValueError(f'{path}: 고정물 이름이 중복이다 — {fixture.name!r}')
@@ -223,7 +307,11 @@ def load_fixtures_file(path: str) -> FixtureSet:
 def describe(backend: str) -> str:
     """사람이 읽을 요약. `fb_fixtures.py` 와 테스트가 쓴다."""
     fixtures = load_fixtures(backend)
-    lines = [f'{backend} 고정물 ({fixtures.frame} 기준) — {fixtures.path}']
+    from robot_control.functionbay import sim_db
+
+    lines = [f'{backend} 고정물 ({fixtures.frame} 기준) — 형상 {fixtures.path}',
+             f'  위치 출처: {sim_db.database_root(backend)} '
+             f'(씬 {BACKEND_PROFILES[backend].get("sim_scene")})']
     for name in sorted(fixtures):
         f = fixtures[name]
         lines.append(f'  {name} ({f.type}, body={f.source_body})')
@@ -241,5 +329,5 @@ def describe(backend: str) -> str:
     return '\n'.join(lines)
 
 
-__all__ = ['Fixture', 'FixtureSet', 'as_payload', 'describe', 'fixtures_path',
-           'load_fixtures', 'load_fixtures_file']
+__all__ = ['Fixture', 'FixtureSet', 'as_payload', 'describe', 'fixtures_path', 'load_fixtures',
+           'load_fixtures_at', 'load_fixtures_file', 'simulator_poses']

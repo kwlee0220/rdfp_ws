@@ -52,8 +52,8 @@ def declare_scene_arguments() -> list[DeclareLaunchArgument]:
             default_value="true",
             description=(
                 "Launch the backend scene state node (/scene/objects 발행). "
-                "/scene/reset 은 백엔드마다 다르다 — 펑션베이는 런타임 배치 변경 "
-                "수단이 없어 열지 않는다"
+                "/scene/reset 은 백엔드마다 다르다 — 펑션베이는 시뮬레이터 설정 파일을 "
+                "고치고 씬을 다시 시작한다(/scene/fixtures 도 이 노드가 낸다)"
             ),
         ),
         DeclareLaunchArgument(

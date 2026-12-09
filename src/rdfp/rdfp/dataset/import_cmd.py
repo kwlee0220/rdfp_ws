@@ -156,7 +156,6 @@ def cmd_import(args: argparse.Namespace, config_path: str) -> int:
         _run_parallel,
     )
     from .ingest.run_log import RunLog
-    from .ingest.units import META_HINT
     from .inspect.findings import LEVEL_ERROR, LEVEL_WARNING
     from .inspect.preflight import check_dynamic_schemas, check_import
 
@@ -234,8 +233,8 @@ def cmd_import(args: argparse.Namespace, config_path: str) -> int:
                     try:
                         ensure_schema(conn, set(required_tables) | META_TABLES)
                     except SchemaCheckError as e:
-                        hint = META_HINT if any(t in str(e) for t in META_TABLES) else ''
-                        raise PostProcError(f'{e}; {hint}' if hint else str(e)) from e
+                        # 고치는 법은 예외 메시지가 이미 싣는다 (`schema_check._describe_mismatch`).
+                        raise PostProcError(str(e)) from e
                     topics_to_register: dict[str, str] = {
                         topic: type_name
                         for topic, (_, type_name) in topic_entries.items()

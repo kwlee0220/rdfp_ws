@@ -47,6 +47,11 @@
 #   (docs/learning/scene_objects_observation_decision.md).
 #   `/session` 과 같은 TRANSIENT_LOCAL 토픽이므로 rosbag2 가 발행자 QoS 에 맞춰 붙는다.
 /scene/objects
+# 고정물(구멍 · 트레이) 위치 — 펑션베이 scene 노드가 시뮬레이터 설정 DB 에서 읽어 2 Hz 로 낸다.
+#   `/scene/objects` 와 같은 `SceneObjects` 타입이라 같은 `scene_objects` 테이블에 `topic_id` 로
+#   갈려 들어간다. 배치를 바꾸는 수집(설계서 펑션베이_고정물_배치_설계.md)에서 에피소드마다 어느
+#   배치였는지가 여기 남는다. 다른 백엔드에는 발행자가 없어 rosbag2 가 건너뛴다.
+/scene/fixtures
 
 # 팔 동작 연산의 실행 궤적과 결과 (학습 레이블의 원천)
 #   /motion/trajectory : 연산마다 한 건. 컨트롤러로 **실제로 보낸** 궤적(L2)이고

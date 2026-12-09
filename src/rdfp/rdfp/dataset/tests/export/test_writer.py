@@ -544,3 +544,41 @@ def test_copy_media_without_the_file_fails_cleanly(conn, tmp_path):
         export_dataset(conn, [ep], out_dir=str(out), arm_joints=ARM,
                        recordings_dir=str(tmp_path), copy_media=True)
     assert not out.exists()
+
+
+class _MarkFilter:
+    """변환 대신 원본 앞에 표시를 붙인다."""
+
+    def __init__(self):
+        self.calls = []
+
+    def apply(self, src, dst, episode_id):
+        self.calls.append(episode_id)
+        with open(src, 'rb') as fp, open(dst, 'wb') as out:
+            out.write(b'floor:' + fp.read())
+        return 1
+
+    def describe(self):
+        return {'method': 'fake', 'seed': 1}
+
+
+def test_media_filter_writes_the_converted_video_into_the_tree(conn, tmp_path):
+    ep, t0 = _make_episode(conn)
+    rec = tmp_path / 'recordings'
+    rec.mkdir()
+    (rec / 'cam.mp4').write_bytes(b'video')
+    with conn.cursor() as cur:
+        cur.execute('UPDATE image_streams SET mp4_path = %s WHERE episode_id = %s',
+                    ('cam.mp4', ep))
+    out = tmp_path / 'ds'
+    media = _MarkFilter()
+    # copy_media 를 안 줘도 트리 안 videos/ 에 쓴다 — 변환본은 recordings 에 없으니까.
+    _, lines = export_dataset(conn, [ep], out_dir=str(out), arm_joints=ARM,
+                              recordings_dir=str(rec), media_filter=media)
+    assert media.calls == [ep]
+    assert lines[0].mp4 == f'videos/{ep}.mp4'
+    assert (out / 'videos' / f'{ep}.mp4').read_bytes() == b'floor:video'
+    assert (rec / 'cam.mp4').read_bytes() == b'video'          # 원본은 그대로다
+    manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
+    assert manifest['media_root'] == 'dataset'
+    assert manifest['sim2real'] == {'method': 'fake', 'seed': 1}

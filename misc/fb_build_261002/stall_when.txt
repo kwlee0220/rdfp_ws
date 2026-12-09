@@ -1,0 +1,3 @@
+watch /output/panda_joint  duration=180s  threshold=0.300s  wall_start=1796392378.390
+---
+wall_end=1796392558.424  관측구간=179.8s  정지=0회  합=0.000s (0.0%)

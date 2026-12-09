@@ -1,0 +1,80 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Assembly>
+  <Solver>
+    <Rigid displayName="SNU_1" blockName="SNU">
+      <File name="t1__SNU_1_vm.xml" />
+    </Rigid>
+  </Solver>
+  <URDF>
+    <Robot displayName="Panda_FT_Robotiq_1" blockName="Panda_FT_Robotiq" prefab="Panda_FT_Robotiq">
+      <File name="panda_ftsensor_robotiq.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Robot>
+    <Body displayName="Ground_1" blockName="Ground">
+      <File name="t1__Ground_1_vm.xml" />
+    </Body>
+    <Body displayName="peg_hole_r16_1" blockName="peg_hole_r16" prefab="peg_hole_r16">
+      <File name="peg_hole_round_16.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Body>
+    <Body displayName="peg_r16_1" blockName="peg_r16" prefab="peg_r16">
+      <File name="peg_round_16.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Body>
+    <Body displayName="peg_tray_r16_1" blockName="peg_tray_r16" prefab="peg_tray_r16">
+      <File name="peg_tray_round_16.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Body>
+  </URDF>
+  <Joint>
+    <Open_Loop displayName="Fixed_1" blockName="Fixed">
+      <File name="t1__Fixed_1_vm.xml" />
+    </Open_Loop>
+    <Open_Loop displayName="floating_1" blockName="floating">
+      <File name="t1__floating_1_vm.xml" />
+    </Open_Loop>
+    <Open_Loop displayName="floating_2" blockName="floating">
+      <File name="t1__floating_2_vm.xml" />
+    </Open_Loop>
+    <Open_Loop displayName="floating_3" blockName="floating">
+      <File name="t1__floating_3_vm.xml" />
+    </Open_Loop>
+  </Joint>
+  <Force>
+    <Joints_Torque displayName="Manipulator_1" blockName="Manipulator">
+      <File name="t1__Manipulator_1_vm.xml" />
+    </Joints_Torque>
+    <Gripper_Torque displayName="Gripper6_1" blockName="Gripper6">
+      <File name="t1__Gripper6_1_vm.xml" />
+    </Gripper_Torque>
+    <SNU displayName="Contact_1" blockName="Contact">
+      <File name="t1__Contact_1_vm.xml" />
+    </SNU>
+    <SNU displayName="Contact_2" blockName="Contact">
+      <File name="t1__Contact_2_vm.xml" />
+    </SNU>
+    <SNU displayName="Contact_3" blockName="Contact">
+      <File name="t1__Contact_3_vm.xml" />
+    </SNU>
+  </Force>
+  <Operation>
+    <JointPosition displayName="panda_robotiq_ref_1" blockName="panda_robotiq_ref">
+      <File name="t1__panda_robotiq_ref_1_vm.xml" />
+    </JointPosition>
+  </Operation>
+  <Environment>
+    <Light displayName="Light_1" blockName="Light" prefab="Light">
+      <File name="t1__Light_1_vm.xml" />
+      <Transform Position="-3 -0.5 2" Rotation="0 0 0" />
+    </Light>
+  </Environment>
+  <Sensor>
+    <RGB displayName="RGBCamera_1" blockName="RGBCamera" prefab="RGBCamera">
+      <File name="t1__RGBCamera_1_vm.xml" />
+      <Transform Position="-3.4 0 1.6" Rotation="0 80 0" />
+    </RGB>
+    <Simulation displayName="Outputs_1" blockName="Outputs">
+      <File name="t1__Outputs_1_vm.xml" />
+    </Simulation>
+  </Sensor>
+</Assembly>

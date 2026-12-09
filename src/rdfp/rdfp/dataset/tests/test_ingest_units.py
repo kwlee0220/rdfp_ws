@@ -409,3 +409,37 @@ def test_import_on_a_pre_metadata_db_stops_with_init_db_hint(db, tmp_path, caplo
     assert rc == 1
     assert 'init-db' in caplog.text
     assert os.environ.get(DSN_ENV)
+
+
+def test_stale_columns_and_missing_tables_are_reported_together(db, tmp_path, caplog) -> None:
+    """옛 스키마 DB — 테이블도 빠지고 열도 낡았다. `init-db` 만 안내하면 돌린 뒤 열 때문에 또 멈춘다.
+
+    `init-db` 는 있는 테이블에 열을 더하지 않으므로, 둘을 한 번에 보이고 `--drop` 을 안내한다.
+    """
+    bags = tmp_path / 'bags'
+    write_bag(bags, SESSION_A)
+    db.rollback()
+    db.execute('DROP TABLE ingest_units, episode_sources, ingest_sources, topic_tables')
+    db.execute('ALTER TABLE joint_states DROP COLUMN joint_names')
+    db.commit()
+    with caplog.at_level('ERROR'):
+        rc = import_cmd.main(['--config', config(tmp_path, bags)])
+    assert rc == 1
+    assert 'ingest_units' in caplog.text and 'joint_names' in caplog.text
+    assert 'init-db --drop --yes' in caplog.text
+    assert 'holds no episodes' in caplog.text
+
+
+def test_stale_columns_hint_counts_the_episodes_a_drop_would_delete(db, tmp_path, caplog) -> None:
+    bags = tmp_path / 'bags'
+    write_bag(bags, SESSION_A)
+    rc, _ = run_import(config(tmp_path, bags))
+    assert rc == 0
+    episodes = q(db, 'SELECT count(*) FROM sessions')[0][0]
+    assert episodes > 0
+    db.execute('ALTER TABLE joint_states DROP COLUMN joint_names')
+    db.commit()
+    with caplog.at_level('ERROR'):
+        rc = import_cmd.main(['--config', config(tmp_path, bags)])
+    assert rc == 1
+    assert f'holds {episodes} episode(s) that would be DELETED' in caplog.text

@@ -121,7 +121,7 @@ launch README, 얹는 절차는 [수집_계층_얹기_절차서.md](docs/collect
 | `run_panda_isaac.sh` · `run_panda_functionbay.sh` | 백엔드별 제어 스택 |
 | `run_isaac_sim.sh` | Isaac Sim 을 ROS 브리지가 살아 있는 환경으로 띄운다 |
 | `run_robot_twin.sh --twin <rdfp01\|panda01>` | 로봇 트윈 :8801 — `config/twins/<id>.yaml` 을 연다. `--twin`(또는 `--config`)은 필수 |
-| `run_collect_isaac.sh` · `run_collect_functionbay.sh` | 수집 계층 + rosbag 녹화 (`--with-stack` 이면 제어 스택 · 트윈까지). 에피소드 구동은 `robot-twin-collect` 가 따로 한다 |
+| `run_collect_isaac.sh` · `run_collect_functionbay.sh` | 수집 계층 + rosbag 녹화 (`--with-stack` 이면 제어 스택 · 트윈까지). 에피소드 구동은 `robot-twin-collect`(Isaac) · `robot-twin-collect-peg`(펑션베이)가 따로 한다 |
 | `run_rdfp_panda_functionbay.sh` | 펑션베이 제어 스택 위에 **수집 계층만** 얹는다(녹화 없음) — 확인용 |
 | `run_replay_mock.sh` · `run_replay_gui.sh` | 재생 전용 스택(`replay_panda_mock`) · 재생 GUI |
 | `run_dataset_gui.sh` | `rdfp_gui` 데이터셋 관리 GUI — 매핑 선 · stamp 진단 · 에피소드 점검 · Import · Export(npz). ROS 를 소싱한 셸에서 ([README](src/rdfp_gui/README.md)) |

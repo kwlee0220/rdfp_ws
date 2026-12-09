@@ -220,6 +220,46 @@ def project_scene_object_map(value: dict[str, Any]) -> dict[str, Any]:
     return _project_struct_array(value, array_field='objects', key_field='name')
 
 
+def project_fixture_map(value: dict[str, Any], *, backend: str) -> dict[str, Any]:
+    """``/scene/fixtures`` (``SceneObjects``) 의 **위치**에 백엔드 정의 json 의 **형상**을 합친다.
+
+    결과는 예전 정적 변수와 같은 모양(``{frame, fixtures: {이름: {entry_point, …}}}``)이라
+    클라이언트는 출처가 바뀐 것을 모른다. 좌표 합성은 ``robot_control.scene.fixtures`` 가
+    한다 — 트윈이 ``geometry`` 를 직접 읽으면 부품 원점 기준값을 절대 좌표로 착각한다.
+
+    위치는 토픽이 정본이고 트윈은 기억하지 않는다 — 예전 정적 변수는 첫 읽기 값을 붙들어
+    배치를 옮긴 뒤 팔을 옛 자리로 보냈다(2026-12-06).
+
+    Args:
+        value: :func:`to_jsonable` 을 거친 ``SceneObjects`` dict.
+        backend: 정의 json 을 고를 백엔드 이름 (``twin.backend``).
+
+    Raises:
+        SerializationError: 메시지 모양이 다르거나, 정의 json 의 고정물이 메시지에 없을 때 —
+            빠진 고정물을 원점에 두지 않는다.
+    """
+    from robot_control.scene.fixtures import as_payload, load_fixtures_at
+    from robot_control.scene.pose_math import rpy_from_quat
+
+    objects = value.get('objects')
+    if not isinstance(objects, list):
+        raise SerializationError(f'fixtures message has no objects list, got {type(objects).__name__}')
+    poses: dict[str, tuple] = {}
+    try:
+        for item in objects:
+            p, q = item['pose']['position'], item['pose']['orientation']
+            poses[item['name']] = ((float(p['x']), float(p['y']), float(p['z'])),
+                                   rpy_from_quat((q['x'], q['y'], q['z'], q['w'])))
+        payload = as_payload(load_fixtures_at(backend, poses))
+    except (KeyError, TypeError, ValueError, FileNotFoundError) as exc:
+        raise SerializationError(f'cannot build fixtures from /scene/fixtures: {exc}') from exc
+    frame = (value.get('header') or {}).get('frame_id')
+    if frame and frame != payload['frame']:
+        raise SerializationError(f"fixtures message is in frame {frame!r}, the definition expects "
+                                 f"{payload['frame']!r}")
+    return payload
+
+
 def _project_struct_array(value: dict[str, Any], *, array_field: str,
                           key_field: str,) -> dict[str, Any]:
     """배열-of-구조체를 ``{키: 나머지필드}`` map 으로 바꾼다.

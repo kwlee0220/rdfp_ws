@@ -189,7 +189,7 @@ def check_db(cfg: DatasetConfig, *,
         with open_connection(cfg.db) as conn:
             ensure_schema(conn, tables)
     except SchemaCheckError as exc:
-        return [Finding(LEVEL_ERROR, 'schema', f'{exc} — `ros2 run rdfp init-db` 로 만든다')]
+        return [Finding(LEVEL_ERROR, 'schema', str(exc))]  # 고치는 법을 메시지가 싣는다
     except Exception as exc:  # noqa: BLE001 — 드라이버 예외 종류가 많다; 메시지만 보인다
         return [Finding(LEVEL_ERROR, 'db_connect', f'cannot connect to the database: {exc}')]
     return [Finding(LEVEL_INFO, 'db_ok', f'DB 접속 · 스키마 확인 ({len(tables)} tables)')]

@@ -1,0 +1,31 @@
+{
+  "episode_key": {
+    "sec": 1796394278,
+    "nanosec": 653335000
+  },
+  "mp4": "session_20261204-232438.654.mp4",
+  "sidecar": "session_20261204-232438.654.jsonl",
+  "topic": "/camera_image_aligned/compressed",
+  "topic_type": "sensor_msgs/msg/CompressedImage",
+  "codec": "mjpeg",
+  "lossless": true,
+  "fps": 10,
+  "input_format": "mjpeg",
+  "resolution": "640x480",
+  "width": 640,
+  "height": 480,
+  "encoding": "jpeg",
+  "pixel_format": "bgr8",
+  "frame_id": "camera_link",
+  "qos_reliability": "reliable",
+  "is_bigendian": false,
+  "nframe": 366,
+  "start_ts": {
+    "sec": 1796394278,
+    "nanosec": 688258825
+  },
+  "end_ts": {
+    "sec": 1796394321,
+    "nanosec": 101511930
+  }
+}

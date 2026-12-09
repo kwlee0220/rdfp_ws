@@ -1,0 +1,89 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Assembly>
+  <Solver>
+    <Rigid displayName="RecurDyn_1" blockName="RecurDyn">
+      <File name="r2__RecurDyn_1_vm.xml" />
+    </Rigid>
+  </Solver>
+  <URDF>
+    <Body displayName="Ground_1" blockName="Ground">
+      <File name="r2__Ground_1_vm.xml" />
+    </Body>
+    <Robot displayName="Panda_FT_Robotiq_1" blockName="Panda_FT_Robotiq" prefab="Panda_FT_Robotiq">
+      <File name="panda_ftsensor_robotiq.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Robot>
+    <Body displayName="peg_hole_r16_1" blockName="peg_hole_r16" prefab="peg_hole_r16">
+      <File name="peg_hole_round_16.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Body>
+    <Body displayName="peg_r16_1" blockName="peg_r16" prefab="peg_r16">
+      <File name="peg_round_16.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Body>
+    <Body displayName="peg_tray_r16_1" blockName="peg_tray_r16" prefab="peg_tray_r16">
+      <File name="peg_tray_round_16.xml" />
+      <Transform Position="-3.4 -0.35 0.8467" Rotation="0 0 0" />
+    </Body>
+  </URDF>
+  <Joint>
+    <Open_Loop displayName="Fixed_1" blockName="Fixed">
+      <File name="r2__Fixed_1_vm.xml" />
+    </Open_Loop>
+    <Closed_Loop displayName="Revolute_1" blockName="Revolute">
+      <File name="r2__Revolute_1_vm.xml" />
+    </Closed_Loop>
+    <Closed_Loop displayName="Revolute_2" blockName="Revolute">
+      <File name="r2__Revolute_2_vm.xml" />
+    </Closed_Loop>
+    <Open_Loop displayName="floating_1" blockName="floating">
+      <File name="r2__floating_1_vm.xml" />
+    </Open_Loop>
+    <Open_Loop displayName="floating_2" blockName="floating">
+      <File name="r2__floating_2_vm.xml" />
+    </Open_Loop>
+    <Open_Loop displayName="floating_3" blockName="floating">
+      <File name="r2__floating_3_vm.xml" />
+    </Open_Loop>
+  </Joint>
+  <Operation>
+    <JointPosition displayName="panda_robotiq_ref_1" blockName="panda_robotiq_ref">
+      <File name="r2__panda_robotiq_ref_1_vm.xml" />
+    </JointPosition>
+  </Operation>
+  <Force>
+    <Joints_Torque displayName="Manipulator_1" blockName="Manipulator">
+      <File name="r2__Manipulator_1_vm.xml" />
+    </Joints_Torque>
+    <Gripper_Torque displayName="Gripper_1" blockName="Gripper">
+      <File name="r2__Gripper_1_vm.xml" />
+    </Gripper_Torque>
+    <Contact displayName="GGeomContact_1" blockName="GGeomContact">
+      <File name="r2__GGeomContact_1_vm.xml" />
+    </Contact>
+    <Contact displayName="GGeomContact_2" blockName="GGeomContact">
+      <File name="r2__GGeomContact_2_vm.xml" />
+    </Contact>
+    <Contact displayName="GGeomContact_3" blockName="GGeomContact">
+      <File name="r2__GGeomContact_3_vm.xml" />
+    </Contact>
+    <Contact displayName="GGeomContact_4" blockName="GGeomContact">
+      <File name="r2__GGeomContact_4_vm.xml" />
+    </Contact>
+  </Force>
+  <Sensor>
+    <RGB displayName="RGBCamera_1" blockName="RGBCamera" prefab="RGBCamera">
+      <File name="r2__RGBCamera_1_vm.xml" />
+      <Transform Position="-3.4 0 1.6" Rotation="0 80 0" />
+    </RGB>
+    <Simulation displayName="Outputs_1" blockName="Outputs">
+      <File name="r2__Outputs_1_vm.xml" />
+    </Simulation>
+  </Sensor>
+  <Environment>
+    <Light displayName="Light_1" blockName="Light" prefab="Light">
+      <File name="r2__Light_1_vm.xml" />
+      <Transform Position="-3 -0.5 2" Rotation="0 0 0" />
+    </Light>
+  </Environment>
+</Assembly>

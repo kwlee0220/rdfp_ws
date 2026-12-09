@@ -20,8 +20,9 @@
 - ``camera_republish``: ``enable_camera`` 가 켜는 ``image_transport/republish`` 다.
   시뮬레이터의 압축 이미지를 ``camera_image_topic`` (raw) 으로 되살린다.
 - ``scene``: 시뮬레이터가 ``/tf`` 로 내보내는 조작 대상 body pose 를 읽어
-  ``/scene/objects`` 로 낸다 (``enable_scene:=false`` 로 끈다). **``/scene/reset`` 은
-  제공되지 않는다** — 런타임 배치 변경 수단이 없다.
+  ``/scene/objects`` 로 낸다 (``enable_scene:=false`` 로 끈다). 고정물 위치는
+  ``/scene/fixtures`` 로 내고, ``/scene/reset`` 은 시뮬레이터 설정 파일을 고친 뒤 씬을
+  다시 시작한다(시작 차트가 팔을 ``ready`` 로 데려간다 — 약 10 s).
 - ``camera``: 시뮬레이터가 ``/camera_image/compressed`` (``sensor_msgs/CompressedImage``,
   jpeg) 로 발행한다 — **2026-09-08 새 빌드에서 ``/camera_image``(``Image``, bgr8) 에서
   바뀌었다** (체크리스트 §A-6 상세).
@@ -59,7 +60,7 @@ Cartesian 궤적은 TOTG 로 ~10 Hz 로 리샘플되므로 그대로 흘리면 �
 
 from __future__ import annotations
 
-from typing import Any, List
+from typing import Any, List, Optional
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, RegisterEventHandler
@@ -106,7 +107,8 @@ _GRIPPER_PROFILE_FILE = gripper_profile_path('panda_functionbay')
 # 프로파일이 고른 시뮬레이터 씬과 그 씬의 그리퍼 축 수. `readiness_gate` 가 시뮬레이터의
 # 그리퍼 보고와 대조해 **씬이 어긋나면 기동을 멈춘다** (`sim_scene` 을 안 바꾼 경우).
 _SIM_SCENE = _BACKEND.block('sim_scene') or ''
-_GRIPPER_AXES = load_gripper_profile('panda_functionbay').axis_count
+_GRIPPER_PROFILE = load_gripper_profile('panda_functionbay')
+_GRIPPER_AXES = _GRIPPER_PROFILE.axis_count
 
 # 펑션베이가 제공하는 토픽. 시뮬레이터 쪽 고정값이다.
 FB_JOINT_REPORT_TOPIC = _BACKEND.value('simulator', 'joint_report_topic')
@@ -332,6 +334,48 @@ def create_gripper_node_for_functionbay() -> Node:
     )
 
 
+# `MMR-Build_261120` 부터의 합본 관절 토픽. 없으면(`null`) 옛 빌드라 어댑터를 안 띄운다.
+FB_NATIVE = _BACKEND.value('simulator', 'native')
+
+
+def create_topic_adapter_node() -> Optional[Node]:
+    """합본 관절 토픽(`/out_/joint_states` · `/in_/joint_command`) ↔ 옛 분리 토픽 어댑터.
+
+    **게이트보다 먼저 떠야 한다** — 게이트가 기다리는 `/output/panda_joint` 를 이 노드가 낸다.
+    분리 쪽 토픽은 위의 launch 인자를 따르므로 스택의 다른 노드와 이름이 갈리지 않는다.
+    """
+    if not FB_NATIVE:
+        return None
+    # 그리퍼 관절 이름 · 이름표 보정은 **씬마다 다르므로** 씬의 그리퍼 규약 파일이 갖는다 —
+    # 공통 블록에 두면 `sim_scene` 을 바꿔도 t1 의 이름표가 r2 관절을 뒤섞는다.
+    if FB_NATIVE.get("label_map"):
+        raise ValueError(
+            "simulator.native.label_map moved to the gripper profile file "
+            f"({_GRIPPER_PROFILE_FILE}: native_label_map) — remove it from the backend profile")
+    parameters = {
+        "native_state_topic": FB_NATIVE["state_topic"],
+        "native_command_topic": FB_NATIVE["command_topic"],
+        "label_map": list(_GRIPPER_PROFILE.native_label_map) or [""],
+        "arm_joints": ARM_JOINT_NAMES,
+        "arm_report_topic": LaunchConfiguration("fb_joint_report_topic"),
+        "gripper_report_topic": LaunchConfiguration("fb_gripper_report_topic"),
+        "arm_command_topic": ARM_COMMAND_TOPIC,
+        "gripper_command_topic": FB_GRIPPER_COMMAND_TOPIC,
+    }
+    # 이름이 없으면 넘기지 않는다 — 어댑터가 자기 기본값(t1 의 6관절)을 쓴다. `[""]` 를 넘기면
+    # 빈 이름 하나짜리 그룹이 되어 그리퍼 보고가 영영 안 나간다.
+    if _GRIPPER_PROFILE.native_joint_names:
+        parameters["gripper_joints"] = list(_GRIPPER_PROFILE.native_joint_names)
+    return Node(
+        package="robot_control",
+        executable="fb_topic_adapter",
+        name="fb_topic_adapter",
+        output="screen",
+        emulate_tty=True,
+        parameters=[parameters],
+    )
+
+
 def create_readiness_gate_node() -> Node:
     """첫 관절 보고를 기다렸다 종료하는 게이트 (spawner 대체)."""
     return Node(
@@ -361,6 +405,7 @@ def generate_launch_description() -> LaunchDescription:
     joint_state_fusion = create_joint_state_fusion_node()
     camera_restamp = create_camera_restamp_node()
     readiness_gate = create_readiness_gate_node()
+    topic_adapter = create_topic_adapter_node()
 
     # --- 시뮬레이터 준비 후 기동 ---
     post_ready_nodes: list[Any] = [
@@ -430,6 +475,7 @@ def generate_launch_description() -> LaunchDescription:
         warn_if_raw_consumer_has_no_source(("enable_image_viewer", "true")),
         static_tf,
         robot_state_publisher,
+        *([topic_adapter] if topic_adapter is not None else []),
         joint_state_fusion,
         camera_restamp,
         readiness_gate,

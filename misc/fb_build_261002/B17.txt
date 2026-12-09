@@ -1,0 +1,35 @@
+[0m[INFO] [1796393653.755441382] [fb_curl]: Using MoveGroupJgpcClient (forward command streaming)[0m
+[0m[INFO] [1796393653.758816945] [fb_curl]: Gravity compensation enabled: Kp=20000, 7 joints (/home/kwlee/development/ros/rdfp_ws/install/panda_ftsensor_robotiq/share/panda_ftsensor_robotiq/urdf/panda_ftsensor_robotiq.urdf)[0m
+[0m[INFO] [1796393670.830856013] [fb_curl]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393670.831438456] [fb_curl]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393670.834938894] [fb_curl]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393670.837261102] [fb_curl]: Streaming 348 command(s) from 15 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393677.775813541] [fb_curl]: Trajectory streaming done: 348 command(s)[0m
+[0m[INFO] [1796393677.777111994] [fb_curl]: Cartesian path streaming done: 348 command(s)[0m
+[0m[INFO] [1796393681.283256934] [fb_curl]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393681.283513536] [fb_curl]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393681.285816297] [fb_curl]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393681.287115946] [fb_curl]: Streaming 186 command(s) from 6 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393684.976015825] [fb_curl]: Trajectory streaming done: 186 command(s)[0m
+[0m[INFO] [1796393684.976466374] [fb_curl]: Cartesian path streaming done: 186 command(s)[0m
+출발점 지령 [0.5  0.   0.12] → 실제 [0.5  0.   0.12]  (오차 0.00 mm)
+상승 45 mm, velocity_scaling 0.12
+
+  t(s)    dz(mm)    dx(mm)
+  0.00      0.00     0.000
+  0.40      0.79     0.012
+  0.80      2.49     0.026
+  1.20      5.86     0.065
+  1.60     11.99     0.091
+  2.40     26.53     0.147
+  3.50     42.30     0.042
+  5.00     45.00     0.000
+  7.00     45.00     0.000
+
+  말림 최대 +0.000 mm → 정착 +0.000 mm (풀림 +0.000)
+  수직 달성 +45.00 / 지령 +45.0 mm
+  도달 오차 dx=+0.00 dy=+0.00 dz=+0.00  |오차| 0.00 mm
+
+  ✅ 통과 — 말림 0.00 ≤ 0.5 mm, 도달 오차 0.00 ≤ 1.0 mm
+
+기준선 (보상 OFF, 2026-09-11): 말림 -7.14 mm · 도달 오차 12.25 mm

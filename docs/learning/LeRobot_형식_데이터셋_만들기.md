@@ -278,7 +278,7 @@ export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 �
 
 | feature | dtype | shape | 이름 |
 |---|---|---|---|
-| `observation.state` | `float32` | (관절 수 + 1,) | 팔 관절 이름들, `gripper_width_m` |
+| `observation.state` | `float32` | (관절 수 + 1,) — 폭을 모르면 (관절 수,) | 팔 관절 이름들, `gripper_width_m` — 대상 에피소드 전체에 유한한 그리퍼 폭이 하나도 없으면(펑션베이) `gripper_width_m` 을 빼고 manifest 의 `state_names` · `state_notes` 에 남긴다(결정 42). 일부만 `NaN` 이면 `non-finite state/action` 으로 멈춘다 |
 | `action` | `float32` | (관절 수 + 3,) | 팔 관절 이름들, `open`, `close`, `grasp` |
 | `observation.images.camera` | `video` | (높이, 너비, 3) | `height`, `width`, `channels` |
 

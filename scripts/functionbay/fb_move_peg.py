@@ -6,7 +6,12 @@
     ./fb_move_peg.py peg_hole --dry-run
     ./fb_move_peg.py --travel-z 0.18 --vs 0.10
 
-인자: [목적지 이름] [--dry-run] [--no-ready] [--travel-z <m>] [--vs <배율>]
+인자: [목적지 이름] [--dry-run] [--no-ready] [--travel-z <m>] [--vs <배율>] [--grasp-z <m>]
+
+**탁자 위에서 집을 때는 `--grasp-z` 를 준다.** 기본 파지 높이는 손끝이 바닥을 안 치는 가장 낮은 곳이라,
+탁자 위 peg 은 몸통 대부분을 물게 되고(간격 약 −30 mm) 완전 삽입에 손가락이 구멍 안으로 들어가야 해
+기하 확인에서 멈춘다. 고정물에서 집을 때와 같은 간격(약 −54 mm)이 되게 `peg 중심 z + 0.054` 를 준다
+(2026-12-07, t1 편집 씬에서 탁자 → `peg_hole`).
 
 **하강은 한 번에 한다.** 여러 번 끊어 내리던 것은 중력 보상이 없던 시절의 회피책이다 —
 그때는 하강이 목표보다 6.4 mm 덜 내려가 peg 이 구멍 턱에 눌렸다. 보상이 켜진 지금은
@@ -130,11 +135,16 @@ class Mover:
             velocity_scaling=velocity_scaling)
         self.approach.spin(settle)
 
-    def grasp(self, obj) -> float:
+    def grasp(self, obj, height_override: Optional[float] = None) -> float:
         """물체 위로 내려가 잡는다. 파지 후의 `peg − tcp` 간격을 돌려준다."""
         xy = self.position()[:2]
         floor, name, _ = self.fixtures.floor_at(xy[0], xy[1])
         height = FG.grasp_height(obj, floor)
+        if height_override is not None:
+            if height_override < height:
+                raise SystemExit(f'--grasp-z {height_override:.4f} 는 손끝이 바닥을 치는 높이다 '
+                                 f'(최소 {height:.4f})')
+            height = height_override
         print(f'  출발 고정물 {name or "탁자"} (바닥 {floor:+.4f}) → grasp_center {height:.4f}')
         self.move([xy[0], xy[1], FG.APPROACH_Z], settle=2.5)
         self.move([xy[0], xy[1], height], velocity_scaling=0.25, settle=3.0)
@@ -181,6 +191,8 @@ def main() -> None:
     skip_ready = take_flag('--no-ready')
     travel_z = float(take_option('--travel-z', DEFAULT_TRAVEL_Z))
     velocity_scaling = float(take_option('--vs', DEFAULT_VS))
+    grasp_z = take_option('--grasp-z', None)
+    grasp_z = None if grasp_z is None else float(grasp_z)
     destination: Optional[str] = sys.argv[1] if len(sys.argv) > 1 else None
 
     rclpy.init()
@@ -220,7 +232,7 @@ def main() -> None:
     mover.show('시작')
 
     print('\n=== 1. 집기 ===')
-    gap = mover.grasp(obj)
+    gap = mover.grasp(obj, grasp_z)
     mover.show('파지')
 
     print('\n=== 2. 기하 확인 ===')

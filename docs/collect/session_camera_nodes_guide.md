@@ -3,8 +3,7 @@
 `rdfp/camera/` 의 노드 둘이다. 둘 다 **`/session` 을 구독**해 동작이 세션 상태를 따른다 —
 카메라는 `IN_EPISODE` 구간에서만 이미지를 내고, 뷰어는 프레임에 세션 상태를 오버레이한다.
 하드웨어 추상화와 부모 클래스는 제어 계층의 것을 그대로 쓴다
-([../control/camera_nodes_guide.md](../control/camera_nodes_guide.md) ·
-[../control/image_viewer_node_guide.md](../control/image_viewer_node_guide.md)).
+([../control/camera_nodes_guide.md](../control/camera_nodes_guide.md) — 뷰어 부모 클래스는 §C).
 
 > **`ros2 run rdfp …` 이다** — `robot_control` 에는 이 둘이 없다. 그리고 **세션 토픽은 `/session` 이라
 > remap 이 필요 없다**: `session_control` 이 루트 상대(`session`)로 발행하므로 노드 이름이 붙지 않고,
@@ -799,7 +798,7 @@ ros2 topic echo /<session_topic> --field state --once
 
 - [RdfpImageRecorder Guide](rdfp_image_recorder_node_guide.md) — 이미지 녹화 노드
 - [SessionControlNode Guide](session_control_guide.md) — 세션 제어 노드
-- [ImageViewerNode Guide](../control/image_viewer_node_guide.md) — 부모 클래스 사용 가이드
+- [ImageViewerNode](../control/camera_nodes_guide.md#c-image_viewer_node--이미지-토픽-미리보기) — 부모 클래스 사용 가이드 (카메라 노드 가이드 §C)
 - [CameraNode Guide](../control/camera_nodes_guide.md) — 이미지 토픽 발행자
 - [RdfpCameraNode Guide](session_camera_nodes_guide.md) — 세션 연동 카메라 노드
 - [RdfpImageRecorder Guide](rdfp_image_recorder_node_guide.md) — 동일 세션 토픽을 사용하는 녹화 노드

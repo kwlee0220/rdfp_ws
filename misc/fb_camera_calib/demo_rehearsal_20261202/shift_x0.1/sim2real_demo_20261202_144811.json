@@ -1,0 +1,53 @@
+{
+ "real": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/I2_t1_baseline_20261202_141337.jpg",
+ "before": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/app_restart_shift_x0.1.jpg",
+ "after": "/home/kwlee/development/ros/rdfp_ws/misc/fb_camera_calib/images/reflect_20261202/app_restart_restore_after_xy.jpg",
+ "calib": null,
+ "fit": "stretch",
+ "points_source": "auto",
+ "canny": [
+  100,
+  200
+ ],
+ "metrics": {
+  "points_mean_px": {
+   "before": 63.98657514948889,
+   "after": 0.0,
+   "improvement_percent": 100.0
+  },
+  "edge_distance_px": {
+   "before": 16.60739803314209,
+   "after": 0.0,
+   "improvement_percent": 100.0
+  },
+  "edge_iou": {
+   "before": 0.1030468670918109,
+   "after": 1.0,
+   "improvement_percent": 100.0
+  },
+  "ssim": {
+   "before": 0.6918428374914651,
+   "after": 1.0,
+   "improvement_percent": 100.0
+  },
+  "mae": {
+   "before": 32.21885299682617,
+   "after": 0.0,
+   "improvement_percent": 100.0
+  },
+  "points_detail": {
+   "before": {
+    "count": 768,
+    "mean": 63.98657514948889,
+    "median": 64.0,
+    "max": 66.35519409179688
+   },
+   "after": {
+    "count": 1081,
+    "mean": 0.0,
+    "median": 0.0,
+    "max": 0.0
+   }
+  }
+ }
+}

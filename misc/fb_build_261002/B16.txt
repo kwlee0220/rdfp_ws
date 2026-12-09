@@ -1,0 +1,62 @@
+[0m[INFO] [1796393709.638381292] [fb_grasp_hold]: Using MoveGroupJgpcClient (forward command streaming)[0m
+[0m[INFO] [1796393709.642798444] [fb_grasp_hold]: Gravity compensation enabled: Kp=20000, 7 joints (/home/kwlee/development/ros/rdfp_ws/install/panda_ftsensor_robotiq/share/panda_ftsensor_robotiq/urdf/panda_ftsensor_robotiq.urdf)[0m
+[0m[INFO] [1796393727.211765669] [fb_grasp_hold]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393727.212283174] [fb_grasp_hold]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393727.216049427] [fb_grasp_hold]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393727.218395159] [fb_grasp_hold]: Streaming 471 command(s) from 16 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393736.612990814] [fb_grasp_hold]: Trajectory streaming done: 471 command(s)[0m
+[0m[INFO] [1796393736.614320662] [fb_grasp_hold]: Cartesian path streaming done: 471 command(s)[0m
+[0m[INFO] [1796393739.128601975] [fb_grasp_hold]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393739.128872086] [fb_grasp_hold]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393739.130542395] [fb_grasp_hold]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393739.131109791] [fb_grasp_hold]: Streaming 88 command(s) from 6 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393740.862678359] [fb_grasp_hold]: Trajectory streaming done: 88 command(s)[0m
+[0m[INFO] [1796393740.863094619] [fb_grasp_hold]: Cartesian path streaming done: 88 command(s)[0m
+[0m[INFO] [1796393750.387176735] [fb_grasp_hold]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393750.387429473] [fb_grasp_hold]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393750.389878889] [fb_grasp_hold]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393750.392144955] [fb_grasp_hold]: Streaming 252 command(s) from 8 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393755.399554439] [fb_grasp_hold]: Trajectory streaming done: 252 command(s)[0m
+[0m[INFO] [1796393755.399965399] [fb_grasp_hold]: Cartesian path streaming done: 252 command(s)[0m
+[0m[INFO] [1796393788.591193725] [fb_grasp_hold]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393788.591504969] [fb_grasp_hold]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393788.593560420] [fb_grasp_hold]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393788.595545220] [fb_grasp_hold]: Streaming 378 command(s) from 8 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393796.123923159] [fb_grasp_hold]: Trajectory streaming done: 378 command(s)[0m
+[0m[INFO] [1796393796.124871849] [fb_grasp_hold]: Cartesian path streaming done: 378 command(s)[0m
+[0m[INFO] [1796393804.629907103] [fb_grasp_hold]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393804.630232773] [fb_grasp_hold]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393804.632509107] [fb_grasp_hold]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393804.633390194] [fb_grasp_hold]: Streaming 144 command(s) from 6 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393807.487932748] [fb_grasp_hold]: Trajectory streaming done: 144 command(s)[0m
+[0m[INFO] [1796393807.488355234] [fb_grasp_hold]: Cartesian path streaming done: 144 command(s)[0m
+peg (+0.5000, -0.1000, +0.0280) @ peg_tray  들기 +78 mm · 유지 30 s
+  시작 (빈손)              peg=(+0.5000,-0.1000,+0.0280)  tcp z=+0.4410  간격=-0.4130  |eff|=0.010
+
+=== 1. 집기 ===
+  출발 고정물 peg_tray (바닥 +0.0280) → grasp_center 0.0820
+  접근 오차 수평 0.00 mm  z +0.00 mm
+  파지                   peg=(+0.5004,-0.1000,+0.0280)  tcp z=+0.0827  간격=-0.0546  |eff|=13.541
+
+=== 2. 들기 +78 mm ===
+  들기 완료                peg=(+0.5003,-0.1000,+0.1060)  tcp z=+0.1607  간격=-0.0547  |eff|=13.516
+  tcp +78.0 mm · peg +78.0 mm
+
+=== 3. 유지 30 s ===
+  t=  5.0s  |eff|=13.516  간격 변화 -0.01 mm
+  t= 10.1s  |eff|=13.516  간격 변화 -0.01 mm
+  t= 15.1s  |eff|=13.516  간격 변화 -0.01 mm
+  t= 20.1s  |eff|=13.516  간격 변화 -0.01 mm
+  t= 25.2s  |eff|=13.516  간격 변화 -0.01 mm
+  t= 30.2s  |eff|=13.516  간격 변화 -0.01 mm
+  유지 끝                 peg=(+0.5005,-0.1000,+0.1060)  tcp z=+0.1607  간격=-0.0547  |eff|=13.516
+
+=== 4. 내려놓기 ===
+  peg z=+0.0280 (목표 0.0280 ± 3 mm), 밀림 -0.01 mm → 앉음 — 개방한다
+  복귀                   peg=(+0.5004,-0.1000,+0.0280)  tcp z=+0.4410  간격=-0.4130  |eff|=0.010
+
+==============================================================================
+요약  빈손 |eff| 0.010 → 파지 13.541 → 유지 끝 13.516 (100%)
+      peg 실제 상승 +78.0 mm (tcp +78.0) · 유지 중 최대 간격 변화 0.01 mm
+      판정: 유지
+==============================================================================

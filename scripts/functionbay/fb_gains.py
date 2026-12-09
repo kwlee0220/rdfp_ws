@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """시뮬레이터 **제어 게인**을 읽어 우리 설정과 대조한다 (체크리스트 A-19).
 
-    ./fb_gains.py                                   # 기본 경로
+    ./fb_gains.py                                   # 프로파일의 simulator.database_dir
     ./fb_gains.py /mnt/d/MMR-Build_260910/MMR_Database
     FB_MMR_DATABASE=/mnt/d/... ./fb_gains.py
 
-인자: [MMR_Database 경로]   (인자 > 환경변수 `FB_MMR_DATABASE` > 기본값)
+인자: [MMR_Database 경로]   (인자 > 환경변수 `FB_MMR_DATABASE` > 프로파일 `simulator.database_dir`)
 
 **왜 보는가.** 우리는 중력 보상을 `Δq = −τ_g(q)/Kp` 로 거는데, 그 `Kp` 는 **시뮬레이터
-씬 XML 에서 옮겨 적은 값**이다(`<씬>__Manipulator_1_vm.xml` 의 `<Gain Kp=...>`). 새 빌드가
+씬 설정에서 옮겨 적은 값**이다(json 씬은 `JointDriver` 블록 + `ConstantModel/controls/
+joint_parameters_*.json`, 옛 빌드는 `<씬>__Manipulator_1_vm.xml` 의 `<Gain Kp=...>`). 새 빌드가
 그 값을 바꾸면 **보상량이 그만큼 틀어지는데 에러가 나지 않는다** — 증상은 "팔이 몇 mm
 어긋난 곳에 선다" 뿐이다.
 
-**같은 빌드 안에서도 씬마다 다르다.** 실측(`MMR-Build_260907`):
+**같은 빌드 안에서도 씬마다 다르다.** 실측(`MMR-Build_260907` — 그 뒤 `t1` 은 20000 이 됐다):
 
     t1 · r2   Kp 2000   ← 우리가 쓰는 값
     r1        Kp  200   ← **1/10**. 이 씬을 띄우면 보상이 1/10 만 걸린다
@@ -27,18 +28,15 @@ from __future__ import annotations
 
 from typing import Optional
 
-import json
 import os
 import re
 import sys
 
-# **지금 쓰는 빌드**를 가리킨다 — 새 빌드를 받으면 여기를 바꾸거나 `FB_MMR_DATABASE` 를 둔다.
-# 옛 빌드를 가리키면 그 빌드의 `SolverConfig.json` 으로 씬을 판별해 조용히 틀린다. `fb_wait_chart` 도 이 값을 쓴다.
-DEFAULT_DATABASE = '/mnt/d/MMR-Build_260929/MMR_Database'
 BACKEND = 'panda_functionbay'
-# 2026-09-11 실측. 새 빌드에서 달라지면 이 표와 비교해 드러낸다.
+# 직전에 확인한 값. 새 빌드에서 달라지면 이 표와 비교해 드러낸다 (t1 팔은 MMR-Build_260929 에서
+# 2000 → 20000, 나머지는 2026-09-11 실측).
 KNOWN = {
-    ('t1', 'arm'): 2000.0, ('t1', 'gripper'): 200.0,
+    ('t1', 'arm'): 20000.0, ('t1', 'gripper'): 200.0,
     ('r2', 'arm'): 2000.0, ('r2', 'gripper'): 200.0,
     ('r1', 'arm'): 200.0, ('r1', 'gripper'): 200.0}
 
@@ -54,26 +52,48 @@ def gains_of(path: str) -> tuple:
             [float(v) for v in match.group(2).split()])
 
 
+def default_database() -> str:
+    """**지금 쓰는 빌드**의 `MMR_Database` — `FB_MMR_DATABASE` > 프로파일 `simulator.database_dir`.
+
+    새 빌드를 받으면 프로파일의 그 한 줄을 바꾼다. 예전에는 여기 상수로 적혀 있어 빌드를
+    바꿀 때마다 스크립트를 고쳐야 했고, 옛 빌드를 가리킨 채 그 빌드의 `SolverConfig.json` 으로
+    씬을 판별해 조용히 틀렸다. `fb_wait_chart` 도 이 함수를 쓴다.
+    """
+    from robot_control.functionbay import sim_db
+
+    try:
+        return sim_db.database_root()
+    except FileNotFoundError as exc:
+        raise SystemExit(f'MMR_Database 를 정하지 못했다 — {exc}') from exc
+
+
 def active_scene(database: str) -> Optional[str]:
-    """`SolverConfig.json` 의 `MsFile` 에서 활성 씬 이름을 얻는다."""
-    path = os.path.join(database, 'Database', 'SolverConfig', 'SolverConfig.json')
-    if not os.path.isfile(path):
-        return None
-    with open(path, encoding='utf-8-sig', errors='ignore') as handle:
-        config = json.load(handle)
-    systems = config.get('RobotSystems') or []
-    if not systems:
-        return None
-    ms = str(systems[0].get('MsFile', ''))
-    return ms[:-len('_ms.xml')] if ms.endswith('_ms.xml') else (ms or None)
+    """`SolverConfig.json` 의 `MsFile` 에서 활성 씬 이름을 얻는다 (`sim_db.active_scene`)."""
+    from robot_control.functionbay import sim_db
+
+    return sim_db.active_scene(database)
 
 
 def scan(database: str) -> dict:
     """씬별 팔·그리퍼 게인을 모은다."""
+    found: dict = {}
+    from robot_control.functionbay import sim_db
+
+    # `MMR-Build_261120` 부터는 씬 json 의 `JointDriver` 블록 + 게인 표(`controls/`)에 있다.
+    # 활성 씬만 본다 — json 씬은 여럿이지만 팔 관절 이름이 씬마다 달라 일괄 비교가 어렵다.
+    scene = sim_db.active_scene(database)
+    if scene and sim_db.uses_json(database, scene):
+        gains = sim_db.joint_gains(database, scene)
+        source = os.path.basename(sim_db.scene_json_path(database, scene))
+        for role, pick in (('arm', lambda j: j.startswith('panda_joint')),
+                           ('gripper', lambda j: not j.startswith('panda_joint'))):
+            rows = [gains[j] for j in gains if pick(j)]
+            if rows:
+                found[(scene, role)] = ([kp for kp, _ in rows], [kd for _, kd in rows], source)
+        return found
     folder = os.path.join(database, 'Database', 'VariableModel')
     if not os.path.isdir(folder):
         raise SystemExit(f'{folder} 가 없다 — MMR_Database 경로를 확인한다')
-    found: dict = {}
     for name in sorted(os.listdir(folder)):
         match = re.match(r'(.+?)__(Manipulator|Gripper6?)_\d+_vm\.xml$', name)
         if not match:
@@ -99,8 +119,7 @@ def profile_kp() -> Optional[float]:
 
 
 def main() -> None:
-    database = (sys.argv[1] if len(sys.argv) > 1
-                else os.environ.get('FB_MMR_DATABASE', DEFAULT_DATABASE))
+    database = sys.argv[1] if len(sys.argv) > 1 else default_database()
     print(f'MMR_Database: {database}')
     found = scan(database)
     scene = active_scene(database)
@@ -116,7 +135,8 @@ def main() -> None:
         else:
             note = f'**바뀜 — 기록 {known:g}**'
         flag = ' ←활성' if name == scene else ''
-        print(f'{name:<10}{role:<9}{len(kp):>4}{kp[0]:>10.0f}{kd[0]:>9.0f}   {note}{flag}')
+        kd_text = f'{kd[0]:>9.0f}' if kd else f'{"-":>9}'
+        print(f'{name:<10}{role:<9}{len(kp):>4}{kp[0]:>10.0f}{kd_text}   {note}{flag}')
         if len(set(kp)) > 1:
             print(f'{"":<23}⚠ 축마다 다르다: {kp}')
 

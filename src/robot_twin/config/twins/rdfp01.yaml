@@ -7,9 +7,10 @@
 #
 # **mock·Isaac 과 다른 점 넷** — 전부 이 백엔드의 성질에서 온다.
 #
-#   ① `reset_scene` 이 **없다.** 펑션베이는 `/scene/reset` 을 제공하지 않는다 —
-#      런타임에 배치를 바꿀 수단 자체가 없어 넣으면 매번 실패한다. 물체를 잃으면
-#      **사람이 시뮬레이터를 재시작**해야 한다.
+#   ① `reset_scene` 은 **씬을 다시 시작한다** (2026-12-06). 런타임 배치 API 가 없어 scene 노드가
+#      시뮬레이터 씬 설정 파일(`<씬>_ms.json` · 옛 빌드는 vm.xml)을 고치고 `/scene/stop` → `/scene/start` 한다 — 한 번에 약
+#      10 s 이고 **시작 차트가 팔을 `ready` 로 데려가고 그리퍼를 연다.** 물체를 잃었을 때도
+#      이것으로 복구한다(쥔 채 허공에 있어도 됐다).
 #   ② 시계는 **벽시계**다(`use_sim_time` false — 프로파일이 채운다). `/clock` 이 발행되긴 하나 **경과시간**이고 `/output/*` 는
 #      회차에 따라 벽시계일 수 있어 시간축이 섞인다 (벤더 B-13, 체크리스트 §A-9 상세).
 #      수집 전에 `fb_checkup.py` 로 stamp 기준을 확인한다.
@@ -201,8 +202,11 @@ variables:
   # 전용이라 고정물을 구분할 필드가 없다. 그래서 조회할 프레임 자체가 없고, 이 변수가
   # 없으면 에이전트는 *"다른 hole"* 이 어디인지 알 길이 없다.
   #
-  # 값은 `config/functionbay_fixtures.json` 에서 오며 런타임 불변이다.
-  # ⚠️ 시뮬레이터 XML 을 고치면 **그 파일도 손으로 고쳐야 한다** — 자동으로 안 따라온다.
+  # **위치는 `/scene/fixtures`**(scene 노드가 시뮬레이터 설정 DB 의 씬 설정에서 읽어 2 Hz 로
+  # 낸다), **형상은 `config/functionbay_fixtures.json`** 이고 `fixture_map` 이 둘을 합친다.
+  # 예전에는 정적 소스라 트윈이 첫 읽기 값을 붙들어, 배치를 옮긴 뒤 팔이 옛 자리로 갔다
+  # (2026-12-06). 노드가 위치를 못 읽으면 발행을 멈추므로 값이 `staleness_ms` 뒤 stale 로
+  # 보인다 — 옛 위치가 신선한 값으로 나가는 길이 없다.
   - name: fixtures
     description: >-
       **물체를 꽂거나 올려놓을 수 있는 자리의 목록** — 구멍(hole)과 트레이(tray).
@@ -215,12 +219,16 @@ variables:
       그대로 내려간다.
       ⚠️ **outer_extent_xy 는 손끝이 닿는 실효 바닥을 정한다** — 고정물 위에서는 탁자면(0)이
       아니라 입구면(entry_point.z)이 바닥이다. 물체 바닥으로 판단하면 칼라를 파고든다.
-      런타임에 변하지 않는다.
+      ⚠️ **배치는 바뀔 수 있다** (시뮬레이터 배치를 바꾸고 씬을 다시 시작하면) — 쓸 때마다
+      새로 읽고, 이전에 읽은 좌표를 재사용하지 않는다.
     source:
-      type: static
-      backend: { method: get_fixtures }
-      timeout_sec: 2.0
-    staleness_ms: null      # 런타임 불변
+      type: topic
+      topic: /scene/fixtures
+      msg: rdfp_msgs/msg/SceneObjects
+      qos: { reliability: reliable, durability: transient_local, depth: 1 }
+    projection: fixture_map
+    # 2 Hz 발행 — 3 초(여섯 번)가 비면 노드가 죽었거나 위치를 못 읽는 것이다.
+    staleness_ms: 3000
 
   # SRDF named target 목록. 인자 없이 현재 값을 돌려주므로 연산이 아니라 변수다
   # (설계서 5.7). 최초 조회 시 backend.method 를 lazy 하게 호출해 무기한 캐시하며,
@@ -404,19 +412,80 @@ operations:
       additionalProperties: false
     default_timeout_sec: 60
 
-  # --- reset_scene 은 **없다** ---
+  # --- reset_scene ---
   #
-  # 펑션베이는 `/scene/reset` 을 제공하지 않는다 — 런타임에 물체 배치를 바꿀 수단
-  # 자체가 없다. 넣으면 서비스가 없어 매번 실패하므로 **연산 목록에서 뺐다.**
+  # 계약은 mock · Isaac 과 같다(`rdfp_msgs/ResetScene`). 다른 것은 그 아래다 — 펑션베이에는
+  # 런타임 배치 API 가 없어 `functionbay_scene_state_node` 가 **시뮬레이터 설정 파일
+  # (`<씬>_ms.json` 의 floating 조인트 · 옛 빌드는 `<씬>__floating_*_vm.xml`)을 고치고 씬을 다시 시작한다.** 그래서:
   #
-  # 귀결이 둘이다.
-  #   ① 에피소드마다 배치를 무작위화할 수 없다. 배치는 시뮬레이터 XML 이 정한다
-  #      (`<씬>__floating_*_vm.xml`).
-  #   ② **물체를 잃으면 사람이 시뮬레이터를 재시작해야 한다.** 안 앉은 채 그리퍼를
-  #      열면 물체가 씬 밖으로 튕겨 나가는데(재현 4/4), 우리 쪽 복구 수단이 없다 —
-  #      그래서 놓기 전 앉음 확인이 필수다.
+  #   1. **한 번에 약 10 s 걸린다** — stop/start + 시작 차트(4 s) + 멈춤 확인(3 s) + peg 앉음
+  #      확인(2 s). `sync_timeout_sec` 30 은 그 세 배다.
+  #   2. **시작 차트가 팔을 `ready` 로 데려가고 그리퍼를 연다** — 에피소드 중에 부르면 안 된다.
+  #      노드는 세션을 모르므로(제어 계층) 막지 않는다; 그래서 `resource: [scene, arm]` 으로 팔
+  #      연산과 겹치지 않게만 한다.
+  #   3. **세 물체를 모두 싣는다** — `peg_hole` · `peg_tray` · `peg`. 통째 교체라 빠지면 거부된다.
+  #   4. **peg 는 좌표가 아니라 `in:` 으로 준다** — 꽂혀 시작할 고정물. 탁자 위 시작은 아직
+  #      지원하지 않는다(설계서 O1; r2 씬은 탁자를 뚫고 떨어진다).
+  #   5. **z 는 주지 않는다(0)** — 고정물은 지금 높이에 두고 peg 는 그 바닥에 세우는 것을 노드가
+  #      정한다. 다른 높이를 주면 거부된다. 회전도 받지 않는다.
+  #   6. **`min_separation` 은 0.09 이상이다.** 노드는 고정물 발자국(40 mm)에 손가락 틈(20 mm)을
+  #      더해 **축마다** 60 mm 떨어지기를 요구한다 — 대각으로 놓이면 중심 거리 0.085(= 0.06·√2)
+  #      까지 거부될 수 있어, 그보다 크게 둔다(0.08 이면 가끔 노드가 거부한다).
+  #   7. `peg_layout` 범위(x 0.43–0.48, y 0.00–0.40)는 **작업 내내 카메라 1 에 그리퍼 · 손끝 ·
+  #      입구가 찍히는 범위**다(2026-12-07 새 t1 카메라 RealSenseD435_1 1280×720 실측, 설계서
+  #      §8.3). 카메라가 로봇 베이스 옆 위(y +0.37, z +0.77)에서 +x 쪽으로 내려다봐서 화면 위가
+  #      +x, 왼쪽이 +y 다 — x 를 키우면 이송 높이(0.15)에서 손끝이 윗변에 걸리고(0.52 에서 잘림),
+  #      x 를 줄이면 꽂는 높이에서 **손목이 그리퍼를 덮는다**(0.40 에서 오른쪽 절반, 0.35 는
+  #      고정물까지). y 가 0 아래로 가면 팔이 화면 오른쪽 밖으로 나간다.
+  #      노드 상한(x 0.35–0.60, y −0.25–0.40)은 닿는 범위라 더 넓다.
+  #   8. **`max_separation` 0.30** — 에피소드 시작 때 두 고정물 사이 거리 상한(사용자 요청,
+  #      2026-12-07). 범위가 x 로 좁고 y 로 길어(대각선 0.403) 이 상한이 실제로 묶는다.
   #
-  # 벤더 요청: 펑션베이_요청_목록.md · 체크리스트 §B-18
+  # 바뀐 고정물 위치는 `fixtures` 변수(`/scene/fixtures`)에 곧바로(약 1 s) 나온다.
+  # 설계: docs/backends/functionbay/펑션베이_고정물_배치_설계.md
+  - name: reset_scene
+    description: >-
+      peg_hole · peg_tray 의 자리와 peg 가 꽂혀 시작할 고정물을 레시피(scene)대로 바꾼다.
+      **initial** 은 처음 배치(구멍 (0.50, 0.00), 트레이 (0.50, −0.10), peg 는 트레이),
+      **peg_layout** 은 두 고정물을 무작위로 놓고 peg 를 **항상 트레이에** 꽂는다(그래서 수집은
+      트레이 → 구멍이다) — seed 를 주면 같은 배치가 재현된다.
+      **씬을 다시 시작하므로 약 10 초 걸리고, 팔이 ready 로 돌아가며 그리퍼가 열린다** —
+      에피소드를 시작하기 전에만 부른다. 물체를 떨어뜨렸거나 쥔 채 멈췄을 때 복구에도 쓴다.
+      **반환된 outputs.objects 가 실제 배치다** (peg 의 `in` 이 꽂힌 고정물) — 이 값을
+      stop_episode 의 metadata 에 넣는다. 이후 고정물 좌표는 fixtures 변수를 새로 읽는다.
+    kind: sync
+    resource: [scene, arm]
+    idempotent: false
+    backend:
+      service: /scene/reset
+      service_type: rdfp_msgs/srv/ResetScene
+      scenes:
+        # **지정 위치 — 처음 배치.** 시뮬레이터 원본 배치와 같다 (2026-12-06 t1, `MMR-Build_261002`).
+        # 복구용이다 — 이 자리(x 0.50)에서는 이송 중 손끝이 카메라 1 윗변에 걸리고 트레이(y −0.10)는
+        # 화면 오른쪽 끝이라 수집은 peg_layout 으로.
+        initial:
+          objects:
+            - { name: peg_hole, type: mesh, x: 0.50, y: 0.00 }
+            - { name: peg_tray, type: mesh, x: 0.50, y: -0.10 }
+            - { name: peg, type: cylinder, size: [0.05, 0.008], in: peg_tray }
+        # **무작위.** 두 고정물이 같은 영역을 공유하므로 자리가 서로 바뀔 수 있다.
+        peg_layout:
+          min_separation: 0.09
+          max_separation: 0.30
+          objects:
+            - { name: peg_hole, type: mesh, x: [0.43, 0.48], y: [0.00, 0.40] }
+            - { name: peg_tray, type: mesh, x: [0.43, 0.48], y: [0.00, 0.40] }
+            # peg 는 **항상 트레이에서** 시작한다(2026-12-07 사용자 결정) — 수집 클라이언트는
+            # peg 가 꽂힌 반대쪽으로 옮기므로 에피소드는 늘 트레이 → 구멍이 된다.
+            - { name: peg, type: cylinder, size: [0.05, 0.008], in: peg_tray }
+    inputs_schema:
+      type: object
+      required: [scene]
+      properties:
+        scene: { type: string }      # enum 은 backend.scenes 에서 파생된다
+        seed: { type: integer }
+      additionalProperties: false
+    sync_timeout_sec: 30.0
 
   - name: start_session
     description: >-

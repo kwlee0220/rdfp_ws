@@ -225,13 +225,26 @@ rdfpctl collect start panda_isaac     # 터미널 4 — 수집 계층과 rosbag 
 
 ### 4.2 펑션베이 수집
 
-펑션베이 시뮬레이터는 Windows 에서 따로 시작하고, 시작 차트가 끝난 뒤 로봇 스택을 시작한다. Isaac 과 마찬가지로 `collect start` 는 트윈이 실행 중이어야 진행된다.
+펑션베이 시뮬레이터는 Windows 에서 따로 시작하고, 시작 차트가 끝난 뒤 로봇 스택을 시작한다(솔버 · 시뮬레이터 · `ros_tcp_endpoint` · `/scene/start` 는 `rdfpctl` 이 띄우지 않는다 — [펑션베이 사용법](backends/functionbay/펑션베이_시뮬레이터_사용법.md) §2). Isaac 과 마찬가지로 `collect start` 는 트윈이 실행 중이어야 진행된다.
 
 ```bash
-# 각 명령은 별도 터미널에서 실행한다.
-rdfpctl stack up panda_functionbay        # 제어 스택
-rdfpctl twin up rdfp01                    # 수집에 필요한 REST 트윈
-rdfpctl collect start panda_functionbay   # 수집 계층과 rosbag 녹화
+# 터미널 1 — 스택 · 트윈 · 수집 계층 · rosbag 을 한 번에
+rdfpctl collect start panda_functionbay --with-stack --shutdown rdfp
+
+# 터미널 2 — 작업 구동 ("[collect] 준비됐다" 메시지를 확인한 뒤)
+cd ~/development/mdtpy/robot-twin-client && .venv/bin/robot-twin-collect-peg --repeat 20
+```
+
+구동기 `robot-twin-collect-peg` 는 회차마다 `reset_scene peg_layout` 으로 구멍 · 트레이 자리와 peg 의 시작 고정물을 바꾸고(에피소드 밖, 약 10 초 — 씬을 다시 시작해 팔이 `ready` 로 돌아간다), 에피소드를 열어 peg 를 반대쪽 고정물로 옮겨 꽂은 뒤 닫는다. 실패한 회차는 peg 를 쥔 채 두고 다음 회차의 리셋이 복구한다. `--seed 100` 을 주면 실행 전체가 재현되고, `-v` 는 단계별 진행을 보여 준다. `rdfpctl` 의 대상이 아니므로(§9.3) 그 저장소의 가상환경에서 실행한다.
+
+⚠️ **`--shutdown rdfp` 는 세션이 닫히면 수집 계층만이 아니라 로봇 스택과 트윈까지 내린다**(시뮬레이터 · endpoint 는 남긴다). 스택 · 트윈을 따로 띄워 두고 수집을 여러 번 나눠 돌릴 때는 빼고, 끝낼 때 터미널 1 에서 Ctrl-C 한다.
+
+스택과 트윈을 따로 시작하려면 다음과 같이 나눈다.
+
+```bash
+rdfpctl stack up panda_functionbay        # 터미널 1 — 제어 스택
+rdfpctl twin up rdfp01                    # 터미널 2 — 수집에 필요한 REST 트윈
+rdfpctl collect start panda_functionbay   # 터미널 3 — 수집 계층과 rosbag 녹화 (--with-stack 없이)
 ```
 
 ### 4.3 적재 확인과 학습 샘플 내보내기

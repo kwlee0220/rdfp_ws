@@ -203,8 +203,9 @@ def main() -> None:
         print('판정: **그리퍼만 무반응** — 팔이 대조군이므로 접촉·부하로는 설명되지 않는다.')
         print('      **A-4(고착)로 단정하지 말 것.** 2026-09-03 사례는 원인이 시뮬레이터가')
         print('      아니라 **모델 설정**이었고, Unity 재시작으로도 풀리지 않았다.')
-        print('      먼저 확인할 것 — VariableModel/t1__panda_robotiq_ref_1_vm.xml 의')
-        print('      <Input Type="SignalChart"> 가 가리키는 차트를 열어, 그 <Gripper> 절이')
+        print('      먼저 확인할 것 — 씬의 시작 차트(json 씬은 ModelSystem/<씬>_ms.json 의')
+        print('      Chart_File_Name, 옛 빌드는 VariableModel/<씬>__panda_robotiq_ref_1_vm.xml)를')
+        print('      SignalChart/ 에서 열어, 그 <Gripper> 절이')
         print('      유지하는 각도가 위에 찍힌 deg 값과 같은지 본다. 같으면 차트가 잡고')
         print('      있는 것이라 ROS 명령이 이길 수 없다 (실측: 37.242257 deg = 0.65 rad).')
     elif grip_ok and not arm_ok:

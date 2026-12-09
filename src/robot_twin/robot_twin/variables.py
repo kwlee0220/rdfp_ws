@@ -48,6 +48,17 @@ PROJECTIONS = {
     'scene_object_map': project_scene_object_map,
 }
 
+# 변환에 설정 값(백엔드 이름 등)이 필요한 projection. 함수를 `VariableCache(projections=…)` 로
+# 런타임이 넣는다 — 안 넣으면 원본 메시지를 내지 않고 **조회가 실패한다**.
+CONTEXT_PROJECTIONS = frozenset({'fixture_map'})
+
+
+def _unwired_projection(name: str) -> Callable[[dict], Any]:
+    def _fail(_value: dict) -> Any:
+        raise SerializationError(f'projection {name!r} is not wired by the runtime')
+
+    return _fail
+
 
 class StaticSourceUnavailable(RuntimeError):
     """정적 소스의 백엔드를 아직 쓸 수 없을 때 resolver 가 던진다.
@@ -150,6 +161,11 @@ class VariableEntry:
         # 세대당 1회만 변환한다 (설계서 8.1).
         self._memo: tuple[int, Any] = (-1, None)
         self._memo_lock = threading.Lock()
+        # 메시지 dict → 공개 값. 설정 값이 필요한 projection 은 `VariableCache` 가 바꿔 끼운다.
+        projection = config.projection
+        self.projector: Optional[Callable[[dict], Any]] = (
+            None if projection is None
+            else PROJECTIONS.get(projection) or _unwired_projection(projection))
         # 정적 소스 전용. `fetch_lock` 은 동시 조회를 하나로 합치고(single-flight),
         # `retry_after` 는 실패 후 재시도 가능 시각을 담는다. 두 값 모두
         # `VariableCache` 가 다룬다.
@@ -196,9 +212,8 @@ class VariableEntry:
                 return cached
 
         value = to_jsonable(snap.msg)
-        projection = self.config.projection
-        if projection is not None and isinstance(value, dict):
-            value = PROJECTIONS[projection](value)
+        if self.projector is not None and isinstance(value, dict):
+            value = self.projector(value)
         value = apply_enums(value, self.config.enums)
 
         with self._memo_lock:
@@ -220,7 +235,8 @@ class VariableCache:
 
     def __init__(self, node: Node, configs: list[VariableConfig], *,
                  clock: Callable[[], float] = time.time,
-                 static_resolver: Optional[Callable[[str, float], Any]] = None) -> None:
+                 static_resolver: Optional[Callable[[str, float], Any]] = None,
+                 projections: Optional[dict[str, Callable[[dict], Any]]] = None) -> None:
         """캐시를 만든다.
 
         Args:
@@ -232,11 +248,18 @@ class VariableCache:
                 준비되지 않았으면 :class:`StaticSourceUnavailable` 을 던진다.
                 캐시가 런타임을 직접 참조하면 순환 import 가 되므로 호출 가능
                 객체 하나만 주입받는다. ``None`` 이면 정적 변수는 값을 갖지 못한다.
+            projections: :data:`CONTEXT_PROJECTIONS` 의 구현. ``이름 → (dict → 값)``.
         """
         self._node = node
         self._clock = clock
         self._gen = GenerationCounter()
         self._entries: dict[str, VariableEntry] = {c.name: VariableEntry(c) for c in configs}
+        for name, fn in (projections or {}).items():
+            if name not in CONTEXT_PROJECTIONS:
+                raise ValueError(f'unknown context projection {name!r}')
+            for entry in self._entries.values():
+                if entry.config.projection == name:
+                    entry.projector = fn
         self._subscriptions: list[Any] = []
         self._logger = node.get_logger()
         self._static_resolver = static_resolver

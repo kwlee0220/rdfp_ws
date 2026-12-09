@@ -1,0 +1,77 @@
+[0m[INFO] [1796393366.458422093] [fb_ee]: Using MoveGroupJgpcClient (forward command streaming)[0m
+[0m[INFO] [1796393366.462011255] [fb_ee]: Gravity compensation enabled: Kp=20000, 7 joints (/home/kwlee/development/ros/rdfp_ws/install/panda_ftsensor_robotiq/share/panda_ftsensor_robotiq/urdf/panda_ftsensor_robotiq.urdf)[0m
+[0m[INFO] [1796393366.481178051] [fb_ee]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393366.481757874] [fb_ee]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393366.483405560] [fb_ee]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393366.484684183] [fb_ee]: Streaming 36 command(s) from 4 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393367.185890492] [fb_ee]: Trajectory streaming done: 36 command(s)[0m
+[0m[INFO] [1796393367.187359558] [fb_ee]: Cartesian path streaming done: 36 command(s)[0m
+[0m[INFO] [1796393381.765198183] [fb_ee]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393381.765546420] [fb_ee]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393381.767329174] [fb_ee]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393381.768036547] [fb_ee]: Streaming 36 command(s) from 4 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393382.456097048] [fb_ee]: Trajectory streaming done: 36 command(s)[0m
+[0m[INFO] [1796393382.456493695] [fb_ee]: Cartesian path streaming done: 36 command(s)[0m
+[0m[INFO] [1796393397.024227166] [fb_ee]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393397.024513917] [fb_ee]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393397.025980735] [fb_ee]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393397.026566039] [fb_ee]: Streaming 36 command(s) from 4 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393397.726504314] [fb_ee]: Trajectory streaming done: 36 command(s)[0m
+[0m[INFO] [1796393397.726892649] [fb_ee]: Cartesian path streaming done: 36 command(s)[0m
+[0m[INFO] [1796393412.303353129] [fb_ee]: Moving through 1 cartesian waypoints via command streaming...[0m
+[0m[INFO] [1796393412.303987997] [fb_ee]: Planning cartesian path through 1 waypoints...[0m
+[0m[INFO] [1796393412.306878800] [fb_ee]: Path planning successful (fraction: 1.0)[0m
+[0m[INFO] [1796393412.307316479] [fb_ee]: Streaming 36 command(s) from 4 trajectory point(s) to /input/panda_joint at 50 Hz (interpolated)[0m
+[0m[INFO] [1796393412.995045028] [fb_ee]: Trajectory streaming done: 36 command(s)[0m
+[0m[INFO] [1796393412.995395682] [fb_ee]: Cartesian path streaming done: 36 command(s)[0m
+[gripper] 규약 t1/Crisp 6축 (라디안, 위치만)
+[gripper] s 0.0000 → 0.0000, 2.0초 램프
+[gripper] 이동 전 최대 |effort| = 0.00438 N·m (접촉 없음)
+[gripper] 도착 s=0.0000, 최대 |effort| = 0.00438 N·m (접촉 없음)
+[gripper] 관절: [-0.0, -0.0, -0.0, -0.0, -0.0, -0.0]
+[gripper] effort: [-0.0, -0.0, 0.0, 0.004, 0.004, -0.0]
+[ready] 이동 전 관절 변화량 (rad):
+[ready]   panda_joint1: +0.0001 → +0.0000  (-0.0001)
+[ready]   panda_joint2: -0.0001 → -0.7850  (-0.7849)
+[ready]   panda_joint3: +0.0001 → +0.0000  (-0.0001)
+[ready]   panda_joint4: -0.0000 → -2.3560  (-2.3560)  ← 큰 이동
+[ready]   panda_joint5: +0.0000 → +0.0000  (-0.0000)
+[ready]   panda_joint6: +1.5711 → +1.5710  (-0.0001)
+[ready]   panda_joint7: +0.7850 → +0.7850  (-0.0000)
+[ready] 최대 변화 2.3560 rad, 5.0초에 걸쳐 이동한다
+[ready] 도착. 최대 정착 오차 panda_joint4 +0.0000 rad (중력 보상을 얹으므로 0 근처가 정상)
+client: MoveGroupJgpcClient
+
+    방향     지령(mm)     실제(mm)      달성률   기준선
+    up       20.0      20.00     100%   +10.0 mm (부족)
+  down      -20.0     -20.00     100%   -30.0 mm (초과)
+    up       20.0      20.00     100%   +10.0 mm (부족)
+  down      -20.0     -20.00     100%   -30.0 mm (초과)
+
+상승 평균 +20.00 mm / 지령 +20.0 mm  → 달성률 100%
+하강 평균 -20.00 mm / 지령 -20.0 mm  → 달성률 100%
+상승·하강 크기 차 0.00 mm  (기준선 20.0 mm — 상승 10.0 vs 하강 30.0)
+→ **방향 의존이 사라졌다.** 벤더 A-1 을 닫을 근거가 된다.
+
+참고 — 같은 순간의 EE 값들 (지령 프레임은 panda_link8)
+  panda_link0 -> panda_link8      x=+0.3070 y=-0.0000 z=+0.5903
+  /ee_pose (launch ee_frame)      x=+0.3068 y=-0.0002 z=+0.4410   → tip 대비 z -0.1493
+  /output/endeffector (미사용)    x=+0.3070 y=-0.0000 z=+0.5673   → tip 대비 z -0.0230
+[gripper] 규약 t1/Crisp 6축 (라디안, 위치만)
+[gripper] s 0.0000 → 0.0000, 2.0초 램프
+[gripper] 이동 전 최대 |effort| = 0.01 N·m (접촉 없음)
+[gripper] 도착 s=0.0000, 최대 |effort| = 0.01 N·m (접촉 없음)
+[gripper] 관절: [0.0001, 0.0, 0.0, -0.0, -0.0, -0.0]
+[gripper] effort: [-0.01, -0.005, 0.0, 0.01, 0.005, -0.0]
+[ready] 이동 전 관절 변화량 (rad):
+[ready]   panda_joint1: -0.0000 → +0.0000  (+0.0000)
+[ready]   panda_joint2: -0.7850 → -0.7850  (+0.0000)
+[ready]   panda_joint3: +0.0000 → +0.0000  (-0.0000)
+[ready]   panda_joint4: -2.3560 → -2.3560  (-0.0000)
+[ready]   panda_joint5: +0.0000 → +0.0000  (-0.0000)
+[ready]   panda_joint6: +1.5710 → +1.5710  (+0.0000)
+[ready]   panda_joint7: +0.7850 → +0.7850  (-0.0000)
+[ready] 최대 변화 0.0000 rad, 3.0초에 걸쳐 이동한다
+[ready] 도착. 최대 정착 오차 panda_joint4 +0.0000 rad (중력 보상을 얹으므로 0 근처가 정상)
+
+기준 자세 대비 최대 차 0.0000 rad

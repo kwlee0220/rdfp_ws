@@ -44,6 +44,13 @@
   "command_units": "deg",
   "command_packing": "pvf",
 
+  "_native_note": [
+    "합본 관절 토픽(`MMR-Build_261120`~)에서 이 씬의 그리퍼 관절 — 이름과 순서.",
+    "`fb_topic_adapter` 가 이 순서로 `/output/gripper_joint` 를 내고 명령 배열을 이 이름에 붙인다.",
+    "`native_label_map` 은 시뮬레이터가 이름을 잘못 붙이는 빌드의 보정이다(요청 B-15) — 벤더가 고치면 지운다."
+  ],
+  "native_joint_names": ["left_inner_knuckle_joint", "right_inner_knuckle_joint"],
+
   "_targets_note": [
     "심볼 → 구동 스칼라 s [rad]. **보고는 어느 규약에서도 라디안이라** 이 값도",
     "라디안이며, 도 변환은 명령을 만들 때만 한다.",

@@ -7,6 +7,7 @@ writer · loader 를 통한 끝까지의 검증은 `lerobot==0.4.4` 가 있는 �
 from __future__ import annotations
 
 import json
+import os
 import types
 
 import numpy as np
@@ -76,8 +77,10 @@ class _FakeDataset:
         self._n = _FakeDataset.created.meta.total_frames
 
     @classmethod
-    def create(cls, *_a, **_kw):
+    def create(cls, *_a, **kw):
         ds = cls.__new__(cls)
+        ds.features = kw.get('features')
+        ds.states = []
         ds.meta = types.SimpleNamespace(total_frames=0, total_episodes=0)
         ds.frames_by_episode = []
         ds._pending = 0
@@ -85,6 +88,7 @@ class _FakeDataset:
         return ds
 
     def add_frame(self, frame):
+        self.states.append(tuple(frame['observation.state']))
         self._pending += 1
         self.meta.total_frames += 1
 
@@ -128,6 +132,7 @@ def fake_env(monkeypatch):
     monkeypatch.setattr(m, 'load_joint_series', lambda *a, **kw: None)
     monkeypatch.setattr(m, '_build_label', lambda *a, **kw: (label, 0, 0, 0, ()))
     monkeypatch.setattr(m, 'load_gripper_width', lambda conn, ep: None)
+    monkeypatch.setattr(m, 'gripper_width_known', lambda conn, ids: True)
     monkeypatch.setattr(m, 'load_gripper_commands', lambda conn, ep: grip)
     monkeypatch.setattr(m, 'qpos', lambda joints, widths, t: (0.0, 0.0, 0.04))
     monkeypatch.setattr(m, '_task_label', lambda conn, ep: 'task')
@@ -154,3 +159,106 @@ def test_every_episode_over_the_limit_leaves_nothing(fake_env, tmp_path):
     with pytest.raises(ExportError, match='nothing to export'):
         export_lerobot_v3(None, [1], out_dir=str(tmp_path / 'lr'), fps=10, max_skew_sec=0.2)
     assert not (tmp_path / 'lr').exists()
+
+
+class _CopyFilter:
+    """변환 대신 표시를 붙여 쓴다 — 어디에 무엇을 썼는지 기록한다."""
+
+    def __init__(self):
+        self.calls = []
+
+    def apply(self, src, dst, episode_id):
+        self.calls.append((src, dst, episode_id))
+        with open(dst, 'wb') as fp:
+            fp.write(b'converted')
+        return 1
+
+    def describe(self):
+        return {'method': 'fake'}
+
+
+def test_media_filter_decodes_a_converted_copy_outside_the_tree(fake_env, tmp_path, monkeypatch):
+    opened = []
+
+    class _Recording(_FakeDecoder):
+        def __init__(self, path):
+            opened.append((path, open(path, 'rb').read()))
+
+    monkeypatch.setattr(lerobot_v3, '_ForwardDecoder', _Recording)
+    media = _CopyFilter()
+    out = tmp_path / 'lr'
+    result = export_lerobot_v3(None, [1, 2], out_dir=str(out), fps=10, max_skew_sec=0.2, media_filter=media)
+    assert result['kept'] == [2]
+    # 제외된 에피소드(1)는 변환하지 않는다 — 격자 검사가 먼저다.
+    assert [c[2] for c in media.calls] == [2]
+    assert opened == [(media.calls[0][1], b'converted')]
+    # 변환본은 트리 밖에 만들었다가 지운다 — 데이터셋에도 manifest 에도 없다.
+    assert not os.path.exists(media.calls[0][1])
+    assert not str(media.calls[0][1]).startswith(str(out))
+    manifest = json.loads((out / 'manifest.json').read_text())
+    assert manifest['sim2real'] == {'method': 'fake'}
+    assert not any(n.startswith('.rdfp-sim2real-') for n in os.listdir(tmp_path))
+
+
+def test_without_media_filter_the_manifest_has_no_sim2real(fake_env, tmp_path):
+    out = tmp_path / 'lr'
+    export_lerobot_v3(None, [2], out_dir=str(out), fps=10, max_skew_sec=0.2)
+    assert 'sim2real' not in json.loads((out / 'manifest.json').read_text())
+
+
+def test_width_stays_in_the_state_when_known(fake_env, tmp_path):
+    out = tmp_path / 'lr'
+    export_lerobot_v3(None, [2], out_dir=str(out), fps=10, max_skew_sec=0.2)
+    feature = _FakeDataset.created.features['observation.state']
+    assert feature['names'] == ['j1', 'j2', 'gripper_width_m'] and feature['shape'] == (3,)
+    assert all(len(s) == 3 for s in _FakeDataset.created.states)
+    manifest = json.loads((out / 'manifest.json').read_text())
+    assert manifest['state_names'] == ['j1', 'j2', 'gripper_width_m']
+    assert 'state_notes' not in manifest
+
+
+def test_width_is_dropped_when_no_episode_knows_it(fake_env, tmp_path, monkeypatch):
+    """펑션베이 — 폭이 전부 NaN 이면 상태는 팔 관절만이고, 뺀 사실을 manifest 에 남긴다 (O-7)."""
+    monkeypatch.setattr(lerobot_v3, 'gripper_width_known', lambda conn, ids: False)
+    monkeypatch.setattr(lerobot_v3, 'qpos', lambda joints, widths, t: (0.1, 0.2, float('nan')))
+    out = tmp_path / 'lr'
+    result = export_lerobot_v3(None, [2], out_dir=str(out), fps=10, max_skew_sec=0.2)
+    assert result['kept'] == [2]
+    feature = _FakeDataset.created.features['observation.state']
+    assert feature['names'] == ['j1', 'j2'] and feature['shape'] == (2,)
+    assert set(_FakeDataset.created.states) == {(np.float32(0.1), np.float32(0.2))}
+    manifest = json.loads((out / 'manifest.json').read_text())
+    assert manifest['state_names'] == ['j1', 'j2']
+    assert 'gripper_width_m omitted' in manifest['state_notes'][0]
+
+
+def test_a_partly_unknown_width_still_stops_the_export(fake_env, tmp_path, monkeypatch):
+    """일부 에피소드만 폭을 알면 차원을 유지하고, NaN 샘플은 지금처럼 거부한다."""
+    monkeypatch.setattr(lerobot_v3, 'qpos', lambda joints, widths, t: (0.1, 0.2, float('nan')))
+    with pytest.raises(ExportError, match='non-finite'):
+        export_lerobot_v3(None, [2], out_dir=str(tmp_path / 'lr'), fps=10, max_skew_sec=0.2)
+
+
+class _Cursor:
+    def __init__(self, result):
+        self.result, self.sql = result, None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, args):
+        self.sql, self.args = sql, args
+
+    def fetchone(self):
+        return (self.result,)
+
+
+def test_gripper_width_known_compares_against_nan_explicitly():
+    cursor = _Cursor(False)
+    conn = types.SimpleNamespace(cursor=lambda: cursor)
+    assert lerobot_v3.gripper_width_known(conn, (3, 4)) is False
+    # PostgreSQL 은 NaN = NaN 을 참으로 본다 — `width = width` 같은 관용구로는 못 거른다.
+    assert "'NaN'::float8" in cursor.sql and cursor.args == ([3, 4],)

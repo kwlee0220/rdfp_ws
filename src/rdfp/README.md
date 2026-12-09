@@ -539,6 +539,7 @@ rdfp_env      # install/setup.bash + RDFP_DB_DSN 등
 ros2 run rdfp import --config /data/rdfp/dataset.yaml
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_ok --result success   # 성공만 (그 밖의 예: rdfpctl 가이드 4.5절)
+ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_floor --floor-ref <실영상.png>   # Sim2Real 바닥 보정본으로 (RDFP_SIM2REAL_TRANSFER 필요, 저장_형식.md §4.5)
 
 # rosbag 조회 (DB 미사용)
 ros2 run rdfp rosbag list-topics --rosbag-dir /data/rdfp/rosbag

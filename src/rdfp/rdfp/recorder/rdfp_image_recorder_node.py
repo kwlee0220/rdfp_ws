@@ -87,7 +87,7 @@ from rdfp_msgs.msg import SessionCommand
 
 from robot_control.camera.qos import (  # noqa: F401 — 재수출: 시험 · 하위 호환
     RELIABILITY_AUTO, RELIABILITY_BEST_EFFORT, RELIABILITY_RELIABLE, RELIABILITY_SETTINGS,
-    choose_reliability, publisher_reliabilities, validate_setting)
+    choose_reliability, publisher_reliabilities, ready_to_subscribe, validate_setting)
 from robot_control.camera.qos import image_qos as _image_qos
 from robot_control.types import Fps, Resolution
 from robot_control.ros2_utils import (
@@ -105,10 +105,10 @@ from .ffmpeg_mp4_recorder import FFMpegMp4Recorder
 # (`config/recording_topics.list`).
 _DEFAULT_IMAGE_TOPIC: str = 'camera/image_raw'
 
-# 이미지 토픽의 타입을 알아낼 때까지 다시 보는 주기 (초). 레코더가 카메라보다 먼저
-# 뜰 수 있으므로 한 번 보고 포기하면 안 된다.
+# 이미지 토픽의 타입 · reliability(`auto`)를 알아낼 때까지 다시 보는 주기 (초). 레코더가
+# 카메라보다 먼저 뜰 수 있으므로 한 번 보고 포기하면 안 된다.
 _TYPE_PROBE_PERIOD_SEC: float = 0.5
-# 타입을 못 찾은 채 이만큼 지나면 경고를 낸다 — 조용히 0 프레임이 되는 것을 막는다.
+# 발행자를 못 찾은 채 이만큼 지나면 경고를 낸다 — 조용히 0 프레임이 되는 것을 막는다.
 _TYPE_PROBE_WARN_SEC: float = 10.0
 
 # recorder.stop() 의 타임아웃 (초). stop()이 이 시간 내에 완료되지 않으면 예외가 발생한다.
@@ -439,20 +439,31 @@ class RdfpImageRecorderNode(Node):
         return None
 
     def _subscribe_image(self) -> None:
-        """타입이 정해지면 구독하고, 아니면 타이머로 다시 본다.
+        """타입과 reliability 가 정해지면 구독하고, 아니면 타이머로 다시 본다.
 
         **레코더가 카메라보다 먼저 뜰 수 있어** 한 번 보고 포기하면 안 된다. 못 찾는
         동안에는 주기적으로 경고를 내 *조용한 0 프레임*이 되지 않게 한다.
+
+        기다리는 이유는 둘이다 — 타입을 모르거나(`rawvideo`), `image_reliability: auto` 인데
+        발행자가 아직 안 보이거나. `mjpeg` 는 타입을 이미 알지만 reliability 는 발행자에게서
+        오므로 `auto` 면 역시 기다린다. 발행자 없이 구독하면 BEST_EFFORT 로 굳는다
+        (2026-12-07 펑션베이 C-10 — RELIABLE 발행자에 BEST_EFFORT 로 붙었다).
         """
         msg_type = self._resolve_image_type()
-        if msg_type is None:
+        publishers = self._publisher_reliabilities() if msg_type is not None else []
+        if msg_type is None or not ready_to_subscribe(self._reliability_setting, publishers):
             if self._type_probe_timer is None:
                 self._probe_started_ns = time.monotonic_ns()
                 self._type_probe_timer = self.create_timer(
                     _TYPE_PROBE_PERIOD_SEC, self._subscribe_image)
-                self.get_logger().info(
-                    f'waiting for a publisher on {self._image_topic!r} to learn its type '
-                    f'(sensor_msgs/Image or sensor_msgs/CompressedImage)')
+                if msg_type is None:
+                    self.get_logger().info(
+                        f'waiting for a publisher on {self._image_topic!r} to learn its type '
+                        f'(sensor_msgs/Image or sensor_msgs/CompressedImage)')
+                else:
+                    self.get_logger().info(
+                        f'waiting for a publisher on {self._image_topic!r} to match its reliability '
+                        f'(image_reliability=auto)')
             elapsed = (time.monotonic_ns() - self._probe_started_ns) / 1e9
             if elapsed >= _TYPE_PROBE_WARN_SEC and not self._probe_warned:
                 self._probe_warned = True
@@ -467,7 +478,6 @@ class RdfpImageRecorderNode(Node):
             self._type_probe_timer = None
 
         compressed = msg_type is CompressedImage
-        publishers = self._publisher_reliabilities()
         self._qos_reliability = choose_reliability(self._reliability_setting, publishers)
         self._image_sub = self.create_subscription(
             msg_type, self._image_topic,

@@ -377,8 +377,10 @@ class VariableConfig(_Base):
     # 이름 붙인다 — 변환 방식처럼 이름 지으면 범용으로 오해받는다 (옛 `name_value_map`).
     #   joint_state_map   sensor_msgs/JointState 의 병렬 배열 → {관절이름: 값}
     #   scene_object_map  rdfp_msgs/SceneObjects 의 objects[] → {물체이름: {...}}
-    # 추가 시 `variables.PROJECTIONS` 표에도 함께 등록한다.
-    projection: Optional[Literal['joint_state_map', 'scene_object_map']] = None
+    #   fixture_map       `/scene/fixtures` 의 위치 + `twin.backend` 정의 json 의 형상
+    #                     → `{frame, fixtures: {이름: {entry_point, …}}}` (`twin.backend` 필수)
+    # 추가 시 `variables.PROJECTIONS` 표에도 함께 등록한다(백엔드가 필요한 것은 런타임이 주입).
+    projection: Optional[Literal['joint_state_map', 'scene_object_map', 'fixture_map']] = None
     units: dict[str, str] = Field(default_factory=dict)
     # 정수 enum 상수를 문자열 심볼로 바꾸기 위한 매핑 (설계서 5.5).
     enums: dict[str, dict[int, str]] = Field(default_factory=dict)
@@ -594,6 +596,14 @@ class TwinConfig(_Base):
                 var.stamp_clock = 'none'
             elif var.stamp_clock is None:
                 var.stamp_clock = default
+        return self
+
+    @model_validator(mode='after')
+    def _check_fixture_projection(self) -> 'TwinConfig':
+        """`fixture_map` 은 형상을 백엔드 정의에서 가져오므로 `twin.backend` 가 있어야 한다."""
+        users = [v.name for v in self.variables if v.projection == 'fixture_map']
+        if users and not self.twin.backend:
+            raise ValueError(f"variable(s) {users}: projection 'fixture_map' requires twin.backend")
         return self
 
     @model_validator(mode='after')

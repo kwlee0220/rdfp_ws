@@ -10,7 +10,8 @@ import math
 
 import pytest
 
-from robot_control.scene.pose_math import IDENTITY_QUAT, compose_pose, quat_multiply, quat_rotate
+from robot_control.scene.pose_math import (
+    IDENTITY_QUAT, compose_pose, quat_from_rpy, quat_multiply, quat_rotate, rpy_from_quat)
 
 
 # z축 +90° (ROS xyzw). x축 → y축.
@@ -113,3 +114,36 @@ def test_compose_is_associative_over_three_frames() -> None:
 
     _close(left[0], right[0])
     _close(left[1], right[1])
+
+
+# ----- URDF rpy ↔ 쿼터니언 (고정물 위치를 /scene/fixtures 로 낼 때) -------------------
+
+
+def test_rpy_yaw_matches_a_rotation_about_z() -> None:
+    _close(quat_from_rpy(0.0, 0.0, math.pi / 2), Z90)
+    _close(quat_from_rpy(0.0, 0.0, 0.0), IDENTITY_QUAT)
+
+
+def test_rpy_is_fixed_axis_x_then_y_then_z() -> None:
+    """URDF 규약: `Rz(yaw)·Ry(pitch)·Rx(roll)` — 축 순서가 뒤집히면 그럴듯하게 틀린다."""
+    roll, pitch, yaw = 0.3, -0.2, 1.1
+    qx = (math.sin(roll / 2), 0.0, 0.0, math.cos(roll / 2))
+    qy = (0.0, math.sin(pitch / 2), 0.0, math.cos(pitch / 2))
+    qz = (0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2))
+
+    _close(quat_from_rpy(roll, pitch, yaw), quat_multiply(qz, quat_multiply(qy, qx)))
+
+
+@pytest.mark.parametrize('rpy', [(0.0, 0.0, 0.0), (0.3, -0.2, 1.1), (-1.0, 0.4, -2.9)])
+def test_rpy_round_trips(rpy) -> None:
+    _close(rpy_from_quat(quat_from_rpy(*rpy)), rpy)
+
+
+def test_rpy_from_negated_quaternion_is_the_same_rotation() -> None:
+    """`q` 와 `-q` 는 같은 회전이다 — 펑션베이 TF 가 항등을 `(0,0,0,-1)` 로 준다."""
+    _close(rpy_from_quat((0.0, 0.0, 0.0, -1.0)), (0.0, 0.0, 0.0))
+
+
+def test_rpy_from_zero_quaternion_is_refused() -> None:
+    with pytest.raises(ValueError):
+        rpy_from_quat((0.0, 0.0, 0.0, 0.0))
