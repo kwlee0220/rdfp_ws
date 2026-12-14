@@ -161,7 +161,7 @@ def test_frames_after_stop_stamp_are_not_recorded(node):
     """정지 stamp 이후 프레임은 큐에 남아 있어도 기록하지 않는다."""
     node._on_session(_session('IN_EPISODE', 10))
     node._on_image(_image(11))
-    node._on_image(_image(30))       # 정지 이후 시각
+    node._on_image(_image(30))       # 정지 이후 시점
     node._on_session(_session('IN_SESSION', 20))
 
     assert _written_stamps(node) == [11_000_000_000]

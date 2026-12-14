@@ -238,7 +238,7 @@ rdfpctl bag record --topics-file config/recording_topics_custom.list
 
 ```text
 $RDFP_ROSBAG_DIR/
-└── 2026-10-17/                                   # 시작한 날 (로컬 시각)
+└── 2026-10-17/                                   # 시작한 날 (로컬 시간대 기준)
     └── session_2026-10-17_09-00-03/              # 실행할 때마다 새로 만든다 — 이어 쓰지 않는다
         ├── metadata.yaml                         # 정상 종료 후 확인한다 (§3.7)
         ├── session_2026-10-17_09-00-03_0.mcap
@@ -325,11 +325,11 @@ ros2 bag info "$RDFP_ROSBAG_DIR/2026-10-17/session_2026-10-17_09-00-03"    # 담
 >
 > | 기준 | 값 | 쓰이는 곳 |
 > |---|---|---|
-> | **log time** | rosbag 이 메시지를 **기록한** 시각. 언제나 녹화기의 벽시계 | 목록 정렬 · `--since` / `--until` |
+> | **log time** | rosbag 이 메시지를 **기록한** timestamp. 언제나 녹화기의 벽시계 | 목록 정렬 · `--since` / `--until` |
 > | **stamp** | 발행자가 찍은 `header.stamp` | 에피소드 자연키 · DB 조회 · `--start-ns` |
 >
 > 사용자가 지정하는 시간 범위는 **log time** 이다. `header.stamp` 는 발행자 시계라 시뮬레이터에 따라 경과시간이 섞이는 회차가 있어
-> 사람이 아는 시각과 어긋날 수 있다.
+> 사람이 아는 실제 시간과 어긋날 수 있다.
 
 | 인자 | 뜻 |
 |---|---|
@@ -359,7 +359,7 @@ rdfpctl bag topics
 rdfpctl bag topics --format json --sort count                    # --sort name|count|rate|type
 ```
 
-split 마다 MCAP `Summary` 를 열어 **토픽별 메시지 수 · 주기 · 타입 · 첫/마지막 시각**을 모아 `ls -l` 스타일로 낸다.
+split 마다 MCAP `Summary` 를 열어 **토픽별 메시지 수 · 주기 · 타입 · 첫/마지막 timestamp**를 모아 `ls -l` 스타일로 낸다.
 에피소드 경계는 보지 않는다. `metadata.yaml` 이 없는 세션은 여기서도 빠지므로(§3.7), 녹화 직후에는 `ros2 bag info <세션>` 으로 확인한다.
 
 ### 5.2 `list-episodes` — 무엇이 담겼나
@@ -380,7 +380,7 @@ rdfpctl bag episodes --result failure                 # 실패한 에피소드�
 3 episode(s)
 ```
 
-**기록 시각 오름차순**이다. `--format json` 은 같은 내용에 `log_start_ns` · `log_stop_ns` 까지 실어 기계가 읽을 형태로 낸다.
+**기록 timestamp 오름차순**이다. `--format json` 은 같은 내용에 `log_start_ns` · `log_stop_ns` 까지 실어 기계가 읽을 형태로 낸다.
 
 `result` 열은 `SessionCommand.outcome` 이다. **`-` 는 실패가 아니라 판정 없음**이다 — 성패를 기록하지 않은 에피소드가 실패로
 집계되면 학습셋에서 조용히 빠진다.
@@ -499,7 +499,7 @@ split 은 기본 **1시간** 단위라 에피소드 하나보다 훨씬 크다. 
 1. MCAP 를 읽어 **지울 구간의 메시지만 빼고** 임시 파일에 새로 쓴다. 메시지 본문은 역직렬화하지 않고 **바이트째 복사**하며,
    스키마 · 채널도 원본 레코드를 그대로 재등록한다 — 인코딩과 메타데이터가 보존된다.
 2. 원본을 그 파일로 **원자적으로 교체**한다 (`os.replace`).
-3. `metadata.yaml` 의 메시지 수 · 시작 시각 · 구간 · 토픽별 개수를 다시 계산한다. 세션 탐색(`discover_splits`)이 이 파일을 읽으므로,
+3. `metadata.yaml` 의 메시지 수 · 시작 timestamp · 구간 · 토픽별 개수를 다시 계산한다. 세션 탐색(`discover_splits`)이 이 파일을 읽으므로,
    고치지 않으면 카탈로그가 낡은 값을 보고한다.
 4. **에피소드를 다시 감지해 검증한다** — 지우려던 것만 사라지고 나머지가 그대로인지 본다. 어긋나면 `RuntimeError` 로 멈추고
    무엇이 어긋났는지 보고한다.
@@ -697,12 +697,12 @@ for v in picked:
 
 | 함수 | 하는 일 |
 |---|---|
-| `catalog.discover_splits(dir, dates=, topics=)` | `Split` 목록 (경로 · 세션 · 시각 · 건수 · 토픽) |
+| `catalog.discover_splits(dir, dates=, topics=)` | `Split` 목록 (경로 · 세션 · timestamp · 건수 · 토픽) |
 | `mcap_reader.iter_split_messages(path, topics=, time_range_ns=)` | split 하나를 `header.stamp` 순으로. `TimedMessage`(`stamp_ns` · `topic` · `type_name` · `msg` · `log_time_ns`) |
 | `merged_stream.merge_split_streams(paths, topics=, time_range_ns=)` | 여러 split 을 `heapq.merge` 로 stamp 순 단일 스트림 |
 
 > `mcap_ros2` 의 `start_time`/`end_time` 은 **`log_time` 기준**이라 `iter_split_messages` 는 그 인자를 쓰지 않고 `header.stamp` 로
-> 다시 필터한다. 두 시각은 같지 않다.
+> 다시 필터한다. 두 timestamp는 같지 않다.
 
 적재 파이프라인도 같은 API 를 쓴다 — split 수집(`discover_splits`), 에피소드 경계 검출(`episode.from_bag.episodes_from_splits`,
 **명령과 같은 함수**), 토픽 분류, 에피소드 구간 스트리밍 적재.
@@ -715,7 +715,7 @@ for v in picked:
 | `src/rdfp/rdfp/rosbag/episode_ops.py` | 선택 · 적재 여부 · 삭제(MCAP 재작성 · metadata 재계산 · 검증) |
 | `src/rdfp/rdfp/rosbag/catalog.py` | split 탐색 · `Split` · 세션 디렉터리 이름 규칙(`SESSION_DIR_RE`) |
 | `src/rdfp/rdfp/rosbag/mcap_reader.py` | split 하나 읽기 · `TimedMessage` |
-| `src/rdfp/rdfp/rosbag/merged_stream.py` | k-way 시각 머지 |
+| `src/rdfp/rdfp/rosbag/merged_stream.py` | k-way timestamp 머지 |
 | `src/rdfp/rdfp/dataset/episode_key.py` | 자연키 (`split_ns` / `join_ns` / `fetch_exported_keys`) |
 | `src/rdfp/rdfp/dataset/ingest/episode/from_bag.py` | split → 에피소드 (`BagEpisode`) |
 | `src/rdfp/rdfp/dataset/ingest/episode/detector.py` | `/session` 전이 → `Episode` |

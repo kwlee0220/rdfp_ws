@@ -2,7 +2,7 @@
 
 작성 2026-08-23 · **준비 단계 (미착수)**
 
-> `panda_mock` / `panda_gazebo` 처럼 **실기 Franka Panda 용 로봇 스택 launch** 를 만들려면 무엇이 필요한지 정리한다. 코드는 아직 없다 — 착수 조건과 확인해야 할 정보를 모아 둔 문서다.
+> `panda_mock` / `panda_isaac` 처럼 **실기 Franka Panda 용 로봇 스택 launch** 를 만들려면 무엇이 필요한지 정리한다. 코드는 아직 없다 — 착수 조건과 확인해야 할 정보를 모아 둔 문서다.
 >
 > 이 문서의 "현재 상태" 항목은 2026-08-23 에 이 개발 PC 에서 **실측**한 값이다.
 
@@ -30,9 +30,9 @@ launch 아키텍처에 백엔드 교체용 이음매가 둘 있다.
 | 이음매 | 위치 | 현재 값 |
 |---|---|---|
 | `ros2_control_hardware_type` 인자 | [launch_helpers/common.py](../../src/robot_control/robot_control/launch_helpers/common.py) | 기본 `mock_components`, xacro 로 전달 |
-| 백엔드별 helper | [launch_helpers/gazebo.py](../../src/robot_control/robot_control/launch_helpers/gazebo.py) | "mock 과의 **차이점만** 여기 모은다" |
+| 백엔드 프로파일 · 클래스 | [config/backends/](../../src/robot_control/config/backends/) · [backends/](../../src/robot_control/robot_control/backends/) | 값은 프로파일, 값 하나로 안 되는 고유 코드는 `factory` 클래스 |
 
-[panda_functionbay.launch.py](../../src/robot_control/launch/panda_functionbay.launch.py) 가 **비-mock 백엔드를 붙인 선례**다. 이미 세 번(mock / Gazebo / 펑션베이) 해 본 패턴이라 네 번째가 새로운 구조를 요구하지는 않는다.
+[panda_functionbay.launch.py](../../src/robot_control/launch/panda_functionbay.launch.py) 가 **비-mock 백엔드를 붙인 선례**다. 이미 세 번(mock / Isaac / 펑션베이) 해 본 패턴이라 네 번째가 새로운 구조를 요구하지는 않는다.
 
 > **"열려 있다"** 는 객체지향의 **개방-폐쇄 원칙**(Open/Closed Principle — "확장에는 **열려** 있고 수정에는 닫혀 있다")에서 온 표현이다. 새 백엔드를 꽂을 확장 지점이 미리 마련되어 있어, **기존 구조를 뜯어고치지 않고 더하기만 하면 된다**는 뜻이다. 닫혀 있다면 mock 전용으로 하드코딩되어 있어 launch·helper 를 전면 개편해야 했을 것이다.
 >
@@ -307,7 +307,7 @@ franka::ControlException: communication constraints violation
 ### 5.1 xacro 에 `franka` 분기 추가
 
 [description/panda.ros2_control.xacro](../../src/robot_control/description/panda.ros2_control.xacro) 가
-`mock_components` / `isaac` / `gazebo` 세 갈래뿐이다. 네 번째를 넣는다.
+`mock_components` / `isaac` 두 갈래뿐이다. 세 번째를 넣는다.
 
 ```xml
 <xacro:if value="${ros2_control_hardware_type == 'franka'}">
@@ -316,9 +316,9 @@ franka::ControlException: communication constraints violation
 </xacro:if>
 ```
 
-**`robot_ip` 라는 새 파라미터가 필요한 점이 앞선 셋과 다르다** — mock/gazebo/isaac 은 인자 하나로 끝났지만 실기는 접속 정보가 있어야 한다.
+**`robot_ip` 라는 새 파라미터가 필요한 점이 앞선 둘과 다르다** — mock/isaac 은 인자 하나로 끝났지만 실기는 접속 정보가 있어야 한다.
 
-> 상류 `moveit_resources_panda_moveit_config` 의 xacro 는 `mock_components` / `isaac` 두 갈래뿐이다. 그래서 Gazebo 백엔드가 이미 **자체 description** ([description/](../../src/robot_control/description/))을 쓰고 있고, franka 도 같은 경로를 탄다.
+> 상류 `moveit_resources_panda_moveit_config` 의 xacro 는 고칠 수 없는 외부 패키지다. 그래서 이 저장소는 이미 **자체 description** ([description/](../../src/robot_control/description/))을 쓰고 있고, franka 도 같은 경로를 탄다.
 
 ### 5.2 그리퍼 어댑터
 

@@ -189,6 +189,12 @@ remap 을 그쪽에서, servo 파라미터를 `servo.command_out_topic` 에서 �
 그것이 정확히 이 백엔드가 예전에 겪은 증상이라 원인을 못 가린다. 같은지 검사하는 곳도
 없었다. 그래서 `simulator` 블록에서 뺐다.
 
+**Isaac 도 이 키를 쓴다** (2026-12-11, teleop 레이블 통일 P1a) — 다만 뜻이 다르다. servo 가 JTC 입력
+(`/panda_arm_controller/joint_trajectory`)에 직접 쓰지 않고 `/servo_node/joint_trajectory` 로 내며,
+`servo_setpoint_recorder` 가 그것을 JTC 로 **relay** 하면서 `/servo_setpoints` 에 기록한다. JTC 입력은
+재생 GUI · 추론기도 쓰므로 거기서 엿들으면 기록에 비-servo 명령이 섞이기 때문이다. 펑션베이는 다리
+앞의 전용 토픽이 이미 있어 같은 노드가 구독만 더한다(탭).
+
 ### 값으로 표현 안 되는 것은 클래스에 둔다
 
 `factory: <module>:<Class>` 를 적으면 그 클래스가 만들어진다. 없으면 값만 읽는

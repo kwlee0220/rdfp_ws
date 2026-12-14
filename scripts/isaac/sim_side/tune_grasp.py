@@ -14,7 +14,16 @@ PhysX 안에서 블록은 손가락 사이로 미끄러져 빠진다. 빠진 것
     파지력 = stiffness x 오차
 
 에셋 기본 stiffness 로는 이 힘이 얼마인지 알 수 없으므로 **먼저 읽어서 로그에
-남긴다.** ``config/isaac_scene.json`` 의 ``gripper`` 블록이 목표값이며, scene 물체의
+남긴다.**
+
+**3. 오른손가락의 mimic** — Isaac 6.0 Franka 에셋은 ``panda_finger_joint1`` 에만 drive 가
+있고 ``panda_finger_joint2`` 는 drive 없이 ``PhysxMimicJointAPI`` (gearing −1)로 joint1 을
+따라간다. 한쪽은 drive 가 밀고 다른 쪽은 구속에 끌려가 파지가 비대칭이 된다 — 2026-12-13
+접촉 측정에서 왼손가락 접촉점만 패드 끝(손 z 110 mm)에서 밑(95 mm)으로 튀어 블록을
+손 x 축으로 약 0.33 N·m 비틀었고(손 −3.7°), 닿은 뒤 들어간 거리가 5.7 대 3.0 mm 였다.
+그래서 mimic 을 지우고 joint1 과 같은 drive 를 붙인다. ROS 쪽은 바꿀 것이 없다 —
+``topic_based_ros2_control`` 이 mimic 관절의 명령(= joint1 명령)도 ``/isaac/arm_command``
+에 싣는데, 지금까지는 drive 가 없어 버려지던 값이다. ``config/isaac_scene.json`` 의 ``gripper`` 블록이 목표값이며, scene 물체의
 마찰과 같은 파일에 있다 — 둘은 접촉면의 양쪽이라 따로 두면 어긋난다.
 
 사용법 — **Stop 상태에서 실행하고 다시 Play 한다.** 재생 중 변경은 물리 엔진에
@@ -119,8 +128,9 @@ def _tune_finger_drives(stage, config: dict) -> int:
         # 손가락은 prismatic 이므로 angular 가 아니라 **linear** drive 다.
         drive = UsdPhysics.DriveAPI.Get(prim, "linear")
         if not drive:
-            _log(f"[grasp] {joint}: no linear DriveAPI at {prim.GetPath()}")
-            continue
+            drive = _replace_mimic_with_drive(prim, joint)
+            if drive is None:
+                continue
 
         _log(f"[grasp] {joint}: stiffness={drive.GetStiffnessAttr().Get()} "
              f"damping={drive.GetDampingAttr().Get()} "
@@ -134,7 +144,60 @@ def _tune_finger_drives(stage, config: dict) -> int:
         touched += 1
         _log(f"[grasp]   -> stiffness={stiffness} damping={damping} maxForce={max_force} "
              f"(0.025 m 물림 = {stiffness * 0.025:.0f} N)")
+    _match_max_joint_velocity([prims[j] for j in spec["finger_joints"] if j in prims])
     return touched
+
+
+def _replace_mimic_with_drive(prim, joint: str):
+    """mimic 으로만 움직이는 손가락 관절에서 mimic 을 지우고 linear drive 를 붙인다.
+
+    drive 도 mimic 도 없으면 None 을 돌려준다(손댈 근거가 없다). ``DRY_RUN`` 이면 무엇을
+    할지만 남기고 None 을 돌려준다. 지우는 것은 root layer 의 ``apiSchemas`` delete 로
+    남으므로 참조한 에셋 파일은 그대로다.
+    """
+    from pxr import UsdPhysics
+
+    mimics = [str(name) for name in prim.GetAppliedSchemas()
+              if str(name).startswith("PhysxMimicJointAPI")]
+    if not mimics:
+        _log(f"[grasp] {joint}: no linear DriveAPI and no mimic at {prim.GetPath()} - left as is")
+        return None
+    _log(f"[grasp] {joint}: no linear DriveAPI, follows by {mimics} - replacing with a drive")
+    if DRY_RUN:
+        return None
+    for name in mimics:
+        if not prim.RemoveAppliedSchema(name):
+            _log(f"[grasp] ERROR: {joint}: could not remove {name} - left as is")
+            return None
+    drive = UsdPhysics.DriveAPI.Apply(prim, "linear")
+    drive.CreateTypeAttr("force")
+    drive.CreateTargetPositionAttr(0.0)
+    drive.CreateTargetVelocityAttr(0.0)
+    _log(f"[grasp]   {joint}: mimic removed, linear drive added")
+    return drive
+
+
+def _match_max_joint_velocity(prims: list) -> None:
+    """손가락 관절의 최대 속도를 가장 작은 값으로 맞춘다.
+
+    에셋은 joint1 이 0.2 m/s, mimic 이던 joint2 가 10 m/s 다. mimic 일 때는 joint2 가 joint1
+    을 따라가 상관없었지만 drive 가 따로 돌면 joint2 만 빨리 닫혀 먼저 닿는다.
+    """
+    attr_name = "physxJoint:maxJointVelocity"
+    values = {}
+    for prim in prims:
+        attr = prim.GetAttribute(attr_name)
+        if attr and attr.HasValue():
+            values[prim] = float(attr.Get())
+    if len(values) < 2:
+        return
+    target = min(values.values())
+    for prim, value in values.items():
+        if value == target:
+            continue
+        _log(f"[grasp] {prim.GetName()}: maxJointVelocity {value} -> {target}")
+        if not DRY_RUN:
+            prim.GetAttribute(attr_name).Set(target)
 
 
 def _tune_finger_friction(stage, config: dict) -> int:

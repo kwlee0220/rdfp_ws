@@ -41,7 +41,7 @@ class PoseSample:
     orientation: tuple[float, float, float, float]
     # 원본 ``header.stamp`` (ns). 헤더가 없으면 ``None`` 이고 stamp 검사를 건너뛴다.
     stamp_ns: Optional[int]
-    # 트윈이 수신한 벽시계 시각(초).
+    # 트윈이 수신한 벽시계 timestamp(초).
     received_at: float
 
 
@@ -147,7 +147,7 @@ def wait_until_settled(entry: Any, *, timeout_sec: float, position_tol_m: float,
         entry: ``ee_pose`` 변수의 캐시 슬롯(:class:`robot_twin.variables.VariableEntry`).
         timeout_sec: 최대 대기 시간(초). 0 이하면 기다리지 않고 정착하지 않은 것으로 끝낸다.
         should_stop: ``True`` 를 돌려주면 대기를 바로 끝낸다 — 취소 · 세션 종료.
-        clock: 수신 시각(``received_at``)과 같은 벽시계.
+        clock: 수신 timestamp(``received_at``)과 같은 벽시계.
 
     Returns:
         정착했으면 ``settled=True`` 와 걸린 시간.

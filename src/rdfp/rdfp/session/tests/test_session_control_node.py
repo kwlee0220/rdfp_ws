@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import Iterator
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +23,7 @@ import pytest
 pytest.importorskip('rclpy', reason='requires ROS 2 runtime')
 
 import rclpy                                                        # noqa: E402
+import rclpy.parameter                                              # noqa: E402
 from rclpy.qos import DurabilityPolicy, ReliabilityPolicy           # noqa: E402
 from rdfp_msgs.srv import GetSessionState, SetString, StopEpisode   # noqa: E402
 from std_srvs.srv import Trigger                                    # noqa: E402
@@ -290,3 +292,75 @@ def test_topic_name_constant_is_absolute():
     """상수가 상대로 되돌아가면 네임스페이스 면역이 조용히 사라진다."""
     from rdfp.session import session_control_node as module
     assert module._DEFAULT_SESSION_TOPIC.startswith('/')
+
+
+# ---------- 시스템 기본 metadata (열린_결정.md R4.7 1단계) ----------
+
+def _node_with_defaults(defaults: str) -> SessionControlNode:
+    n = SessionControlNode(parameter_overrides=[
+        rclpy.parameter.Parameter('default_metadata', value=defaults)])
+    n._pub = MagicMock(name='session_pub')
+    return n
+
+
+def test_default_metadata_fills_an_empty_stop():
+    """teleop 처럼 아무것도 안 넘겨도 백엔드 · 출처가 남는다."""
+    n = _node_with_defaults('{"backend": "panda_isaac", "demonstration_source": "teleop_keyboard"}')
+    try:
+        n._state = IN_EPISODE
+        assert _call(n, 'stop_episode').success is True
+        assert json.loads(_published(n)[-1].metadata) == {
+            'backend': 'panda_isaac', 'demonstration_source': 'teleop_keyboard'}
+    finally:
+        n.destroy_node()
+
+
+def test_caller_metadata_wins_over_defaults():
+    """호출자가 준 키는 시스템이 덮지 않는다 — 기본값은 빠진 키만 채운다."""
+    n = _node_with_defaults('{"backend": "panda_isaac", "demonstration_source": "leader_follower"}')
+    try:
+        n._state = IN_EPISODE
+        _call(n, 'stop_episode', metadata='{"demonstration_source": "twin", "seed": 3}')
+        assert json.loads(_published(n)[-1].metadata) == {
+            'demonstration_source': 'twin', 'seed': 3, 'backend': 'panda_isaac'}
+    finally:
+        n.destroy_node()
+
+
+def test_stop_session_inside_an_episode_still_carries_defaults():
+    """IN_EPISODE 의 stop_session 도 에피소드를 닫는다 — 그 종료에만 기본값이 실린다."""
+    n = _node_with_defaults('{"backend": "panda_isaac"}')
+    try:
+        n._state = IN_EPISODE
+        _call(n, 'stop_session')
+        assert [m.metadata for m in _published(n)] == ['{"backend": "panda_isaac"}', '']
+    finally:
+        n.destroy_node()
+
+
+def test_missing_expected_keys_warn_but_never_reject(node):
+    """빠진 키 때문에 종료를 거부하면 이미 녹화된 에피소드를 고칠 방법이 없다 (R4.5)."""
+    node._state = IN_EPISODE
+    node.get_logger = MagicMock()
+    assert _call(node, 'stop_episode', metadata='{"seed": 1}').success is True
+    assert _published(node)[-1].metadata == '{"seed": 1}'   # 기본값이 없으면 바이트 그대로
+    warned = ' '.join(str(c.args[0]) for c in node.get_logger().warning.call_args_list)
+    assert 'backend' in warned and 'demonstration_source' in warned
+
+
+@pytest.mark.parametrize('bad', ['[]', 'not json', '3'])
+def test_malformed_default_metadata_stops_startup(bad):
+    with pytest.raises(ValueError, match='default_metadata'):
+        _node_with_defaults(bad)
+
+
+def test_stop_session_inside_an_episode_warns_about_missing_keys(node):
+    """`stop_session` 은 `Trigger` 라 호출자가 출처를 못 싣는다 — 그 빈자리를 경고로 드러낸다.
+
+    2026-12-11 Isaac 실측에서 teleop 의 `>` 로 닫힌 에피소드가 출처 없이 경고도 없이 남았다.
+    """
+    node._state = IN_EPISODE
+    node.get_logger = MagicMock()
+    assert _call(node, 'stop_session').success is True
+    warned = ' '.join(str(c.args[0]) for c in node.get_logger().warning.call_args_list)
+    assert 'demonstration_source' in warned and 'stop_session' in warned

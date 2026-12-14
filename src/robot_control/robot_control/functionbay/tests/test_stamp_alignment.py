@@ -1,7 +1,7 @@
 """`stamp_alignment` 의 오프셋 추적과 sim stamp 짝 찾기 테스트 (ROS 불필요).
 
 합성 스트림은 2026-09-17 실측 조건을 흉내 낸다 — 관절 50 Hz 가 약 48 ms 마다 묶여 도착하고
-(체크리스트 A-21), 주기적 정지 동안 벽시계는 1 s 흐르는데 sim 시각은 0.1 s 만 간다(A-17).
+(체크리스트 A-21), 주기적 정지 동안 벽시계는 1 s 흐르는데 sim time는 0.1 s 만 간다(A-17).
 """
 
 from __future__ import annotations
@@ -56,19 +56,19 @@ def test_offset_absorbs_elapsed_epoch_and_keeps_spacing():
     settled = rows[0][0] + 500 * MS               # 창(0.5 s)이 찬 뒤
     steady = [a for (recv, _), a in zip(rows, aligned) if recv > settled]
     assert {b - a for a, b in zip(steady, steady[1:])} == {PERIOD}
-    # 수신 시각을 stamp 로 쓰면 묶음 안의 표본이 같은 시각에 몰린다 — 그와 대조한다.
+    # 수신 timestamp를 stamp 로 쓰면 묶음 안의 표본이 같은 시점에 몰린다 — 그와 대조한다.
     assert len({recv for recv, _ in rows}) < len(rows) / 2
 
 
 def test_spacing_never_goes_backwards_while_the_window_fills():
-    """창이 차는 동안에는 간격이 좁아질 수 있지만(같은 묶음이 한 시각에 모인다) 역순은 없다."""
+    """창이 차는 동안에는 간격이 좁아질 수 있지만(같은 묶음이 한 시점에 모인다) 역순은 없다."""
     rows = _stream(6 * SEC, ELAPSED_EPOCH, stall_at_ns=3 * SEC)
     _, aligned = _align_all(rows)
     assert min(b - a for a, b in zip(aligned, aligned[1:])) >= 0
 
 
 def test_aligned_stamp_never_runs_ahead_of_reception():
-    """정렬 시각은 수신 시각보다 늦을 수 없고, 묶음 대기 + 지연 이내로 앞선다."""
+    """정렬 timestamp는 수신 timestamp보다 늦을 수 없고, 묶음 대기 + 지연 이내로 앞선다."""
     rows = _stream(5 * SEC, ELAPSED_EPOCH)
     _, aligned = _align_all(rows)
     lags = [recv - stamp for (recv, _), stamp in zip(rows, aligned)]

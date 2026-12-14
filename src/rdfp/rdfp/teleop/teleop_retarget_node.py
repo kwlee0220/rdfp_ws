@@ -61,7 +61,7 @@ _DEFAULT_LEADER_POSE_TOPIC = 'leader/ee_pose'
 _DEFAULT_FOLLOWER_POSE_TOPIC = 'ee_pose'
 _DEFAULT_TARGET_POSE_TOPIC = 'follower/target_pose'
 
-# (수신 시각[sec], 위치, 쿼터니언, 메시지 stamp) 형태의 pose 표본
+# (수신 timestamp[sec], 위치, 쿼터니언, 메시지 stamp) 형태의 pose 표본
 _Sample = Tuple[float, Vec3, Quat, TimeMsg]
 
 
@@ -406,7 +406,7 @@ class TeleopRetargetNode(Node):
         self._pub.publish(msg)
 
     def _now_sec(self) -> float:
-        """노드 클럭의 현재 시각을 초 단위 float 으로 반환한다."""
+        """노드 클럭의 현재 시간을 초 단위 float 으로 반환한다."""
         return self.get_clock().now().nanoseconds * 1e-9
 
 

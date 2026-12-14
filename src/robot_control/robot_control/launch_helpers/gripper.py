@@ -4,7 +4,7 @@
 
 **구현이 둘이고 갈리는 축은 실행 수단이다** — 백엔드가 아니다.
 
-  `create_gripper_node()`        액션 서버가 있는 스택 (mock · Gazebo · Isaac)
+  `create_gripper_node()`        액션 서버가 있는 스택 (mock · Isaac)
   `create_robotiq_2f_gripper_node()`  Robotiq 2F 를 직접 구동 (펑션베이)
 
 **노드가 하나다.** 예전에는 명령을 받는 `gripper_control_node` 와 상태를 내는

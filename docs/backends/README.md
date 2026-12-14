@@ -9,23 +9,22 @@
 | **Isaac Sim** (1차 학습의 줄) | [isaac/isaac_bringup_runbook.md](isaac/isaac_bringup_runbook.md) 절차 · [isaac/isaac_backend.md](isaac/isaac_backend.md) 설계·함정 · [isaac/isaac_windows_setup.md](isaac/isaac_windows_setup.md) · [isaac/isaac_scene_reset.md](isaac/isaac_scene_reset.md) | 현행 — 수집 · 적재 · export 전 과정 실측 |
 | **펑션베이** (Panda + Robotiq 2F-85, peg-in-hole) | [functionbay/펑션베이_시뮬레이터_사용법.md](functionbay/펑션베이_시뮬레이터_사용법.md) (띄우는 순서) · [functionbay/펑션베이_백엔드_설계.md](functionbay/펑션베이_백엔드_설계.md) · [펑션베이_인수_체크리스트.md](functionbay/펑션베이_인수_체크리스트.md) (인수 절차 — 결과는 루트 `checklist_results/`) · [펑션베이_요청_목록.md](functionbay/펑션베이_요청_목록.md) · [펑션베이_남은_작업.md](functionbay/펑션베이_남은_작업.md) · [펑션베이_중력_보상.md](functionbay/펑션베이_중력_보상.md) · [grasp_center_frame.md](functionbay/grasp_center_frame.md) · [peg_in_hole_via_mcp_plan.md](functionbay/peg_in_hole_via_mcp_plan.md) | 현행 — 벤더 빌드에 따라 회차마다 다르다 |
 | mock (`panda_mock` · `panda_mock_jgpc`) | [../../src/robot_control/launch/README.md](../../src/robot_control/launch/README.md) — 별도 문서 없음 | 현행 — 배관 검증용, 물체를 파지할 수 없다 |
-| Gazebo Fortress | [gazebo_bringup_guide.md](gazebo_bringup_guide.md) | **미검증 · 보류** — `ros_gz_sim` 미설치, 프로파일 없음 |
 | 실기 Franka Panda | [franka_panda_bringup_prep.md](franka_panda_bringup_prep.md) | 설계안 — 착수 조건 정리 |
 
 프로파일의 블록 스키마와 함정은 [../../src/robot_control/config/backends/README.md](../../src/robot_control/config/backends/README.md) 가 정본이다.
 
 ## 백엔드 비교
 
-| | mock / mock_jgpc | Isaac | 펑션베이 | Gazebo |
-|---|---|---|---|---|
-| 팔 제어 | ros2_control `GenericSystem` — JTC / **JGPC** | ros2_control `TopicBasedSystem` + JTC (`open_loop_control: true`) | **ros2_control 없음** — `MoveGroupJgpcClient` 가 `/input/panda_joint` 로 50 Hz 스트리밍. 처짐 보상은 현재 씬 `r2` 에서 벤더 솔버가 하고, 우리 중력 보상은 `t1` 씬에서만 켠다 | `ign_ros2_control` + JTC |
-| 관절 상태 | `joint_state_broadcaster` 100 Hz | `joint_state_broadcaster` 100 Hz (Isaac 은 `/isaac_joint_states` 로 비킨다) | `joint_state_fusion` ← `/output/panda_joint` 50 Hz, 벽시계로 정렬 | broadcaster |
-| 시각 | 벽시계 | **`use_sim_time: true`** (`/clock`) | 벽시계 (`/clock` 은 쓰지 않는다) | `/clock` |
-| `/scene/objects` · `/scene/reset` | `mock_scene_state_node` — 둘 다 | `isaac_scene_state_node` — 둘 다 (`simulation_interfaces`) | `functionbay_scene_state_node` — 둘 다 (`/scene/reset` 은 설정 파일 쓰기 + 씬 재시작, 약 10 s) · `/scene/fixtures` | 미구현 |
-| 카메라 | OpenCV `camera_node` (장치) `bgr8` | Isaac 그래프 `/isaac/camera/image_raw` **`rgb8`** 640×480 10 fps (실측 프레임 누락 있음) | `/camera_image/compressed` (JPEG) → `fb_camera_restamp` | gz 센서 640×480 |
-| 그리퍼 | `GripperActionNode` (mock 은 effort 없어 `grasp` 판정 불가) | `GripperActionNode` (`stall_effort` 1.0, 속도 조건 끔) | `Robotiq2FGripperNode` — 씬마다 축 수 · 단위 다름 | `GripperActionNode` |
-| 기본 속도 배율 | 1.0 | 1.0 | 0.4 | — |
-| 학습 데이터 | ✗ (파지 불가) | **○ — 1차 학습** | ○ (peg-in-hole 환경 대기) | ✗ |
+| | mock / mock_jgpc | Isaac | 펑션베이 |
+|---|---|---|---|
+| 팔 제어 | ros2_control `GenericSystem` — JTC / **JGPC** | ros2_control `TopicBasedSystem` + JTC (`open_loop_control: true`) | **ros2_control 없음** — `MoveGroupJgpcClient` 가 `/input/panda_joint` 로 50 Hz 스트리밍. 처짐 보상은 현재 씬 `r2` 에서 벤더 솔버가 하고, 우리 중력 보상은 `t1` 씬에서만 켠다 |
+| 관절 상태 | `joint_state_broadcaster` 100 Hz | `joint_state_broadcaster` 100 Hz (Isaac 은 `/isaac_joint_states` 로 비킨다) | `joint_state_fusion` ← `/output/panda_joint` 50 Hz, 벽시계로 정렬 |
+| 시계 | 벽시계 | **`use_sim_time: true`** (`/clock`) | 벽시계 (`/clock` 은 쓰지 않는다) |
+| `/scene/objects` · `/scene/reset` | `mock_scene_state_node` — 둘 다 | `isaac_scene_state_node` — 둘 다 (`simulation_interfaces`) | `functionbay_scene_state_node` — 둘 다 (`/scene/reset` 은 설정 파일 쓰기 + 씬 재시작, 약 10 s) · `/scene/fixtures` |
+| 카메라 | OpenCV `camera_node` (장치) `bgr8` | Isaac 그래프 `/isaac/camera/image_raw` **`rgb8`** 640×480 10 fps (실측 프레임 누락 있음) | `/camera_image/compressed` (JPEG) → `fb_camera_restamp` |
+| 그리퍼 | `GripperActionNode` (mock 은 effort 없어 `grasp` 판정 불가) | `GripperActionNode` (`stall_effort` 1.0, 속도 조건 끔) | `Robotiq2FGripperNode` — 씬마다 축 수 · 단위 다름 |
+| 기본 속도 배율 | 1.0 | 1.0 | 0.4 |
+| 학습 데이터 | ✗ (파지 불가) | **○ — 1차 학습** | ○ (peg-in-hole 환경 대기) |
 
 `backend:=<이름>` 이 arm 명령 채널 · 카메라 토픽 · 해상도 · fps · `pixel_format` · `use_sim_time` 을 프로파일에서
 가져오므로 소비자가 백엔드를 각자 알 필요가 없다 — 어긋남은 에러가 아니라 "명령이 안 먹는다" · "0 프레임" 으로만 나타난다.
@@ -54,6 +53,6 @@
 - **시뮬레이터를 프로세스째 재시작하면 ROS 스택도 다시 띄운다.** sim 시계가 0 으로 되감겨 TF 버퍼가 옛 stamp 를 들고
   있고(`TF_OLD_DATA`), `/ee_pose` 가 굳으며, 컨트롤러는 `active` 라고 거짓 보고한다. Isaac 의 타임라인 Stop/Play 는
   다르다(되감지 않는다).
-- **같은 `ROS_DOMAIN_ID` 에 시뮬레이터 인스턴스가 둘이면** `/clock` · `/tf` 발행자가 겹쳐 작은 시각에서
+- **같은 `ROS_DOMAIN_ID` 에 시뮬레이터 인스턴스가 둘이면** `/clock` · `/tf` 발행자가 겹쳐 작은 timestamp에서
   `TF_OLD_DATA` 가 쏟아지고 배치가 seed 와 무관하게 같아진다 — `kill_stack.sh` 로 전부 내리고 하나만 띄운다.
 - 파일을 지웠을 때는 재빌드로 부족하다 — colcon 이 없어진 프로파일을 설치본에서 안 치운다.

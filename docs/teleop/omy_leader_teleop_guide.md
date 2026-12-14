@@ -424,7 +424,7 @@ ros2 bag play data/ee_pose_bag -l --remap /leader/ee_pose_states:=/leader/ee_pos
 [../replay/replay_mock_stack_guide.md](../collect/replay_mock_stack_guide.md) §3-4-1.
 
 bag 은 3일 전 stamp 를 그대로 내보내므로 실제 브릿지와 달리 restamp 되지 않는다.
-`ee_twist_publisher` 가 출력 stamp 를 발행 시각으로 갈아끼우므로 servo 까지는
+`ee_twist_publisher` 가 출력 stamp 를 발행 timestamp로 갈아끼우므로 servo 까지는
 문제없지만, 계약(§3-2)을 만족하지 않는 시험용 구성임을 인지한다.
 
 ---

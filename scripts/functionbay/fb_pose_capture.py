@@ -25,7 +25,7 @@
 
 **정착 판정은 고정 대기가 아니다** — 보고가 `STILL_SEC` 동안 `STILL_RAD` 안에 머물러야
 한다. 시뮬레이터 주기적 정지(체크리스트 A-17) 중에는 보고가 안 오므로, 최근 보고가 끊긴
-구간은 멈춤으로 세지 않는다. 카메라 프레임도 정착 시각 **뒤에 받은** 것만 쓴다.
+구간은 멈춤으로 세지 않는다. 카메라 프레임도 정착 시점 **뒤에 받은** 것만 쓴다.
 
 **안전 확인**(움직이기 전, 전 자세): URDF 관절 한계 밖이면 거부, `panda_joint6` 이 하한
 (손목 특이점) 0.1 rad 안이면 경고, FK 로 구한 손끝(`panda_link7` + 0.30 m)이 탁자면
@@ -37,7 +37,7 @@
     ./fb_pose_capture.py poses.json                      # 전 자세
     ./fb_pose_capture.py poses.json --indices 0,3,5-7 --via-ready
 
-출력(`--out-dir`, 기본 `misc/fb_camera_calib/pose_replay_<시각>/`):
+출력(`--out-dir`, 기본 `misc/fb_camera_calib/pose_replay_<timestamp>/`):
 ``sim_<번호>.jpg`` · 실 사진과 크기 비율이 같으면 ``blend_<번호>.jpg``(반반 겹침) ·
 ``pose_replay.json``(자세별 실 사진 · 시뮬레이터 사진 · 지령 · 실제 관절값 · 정착 여부).
 Ctrl-C 로 멈춰도 그때까지 찍은 것은 기록한다.

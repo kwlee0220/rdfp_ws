@@ -137,3 +137,49 @@ def test_topics_file_missing_and_absent(tmp_path) -> None:
     assert _codes(check_topics_file(cfg)) == {'topics_file_missing'}
     cfg.write_text('rosbag_dir: /x\n')
     assert _codes(check_topics_file(cfg)) == {'topics_all'}
+
+
+# ----- check_export: 실행 궤적(R1)이 없는 에피소드 ---------------------------------
+
+@pytest.fixture
+def export_env(monkeypatch):
+    """DB 없이 `check_export` 를 돌린다 — R1 이 있는 에피소드 id 집합을 돌려준다."""
+    from rdfp.dataset.export import frame_clock, writer
+
+    with_plan: set = set()
+    monkeypatch.setattr(frame_clock, 'available_clock_topics', lambda conn, eid: ['/cam'])
+    monkeypatch.setattr(writer, 'trajectory_joint_names',
+                        lambda conn, eid: ('j1',) if eid in with_plan else ())
+    # servo 설정값 스트림이 있는 에피소드는 id 를 음수로 표시한다(시험 전용 약속).
+    monkeypatch.setattr(writer, 'servo_joint_names',
+                        lambda conn, eid: ('j1',) if -eid in with_plan else ())
+    return with_plan
+
+
+def test_export_check_warns_on_an_episode_without_trajectories(export_env) -> None:
+    """export 가 그 에피소드만 빼므로 멈출 이유가 아니다 — 경고로 알린다."""
+    from rdfp.dataset.inspect.preflight import check_export
+
+    export_env.add(1)
+    findings = check_export(None, [1, 2])
+    assert not has_errors(findings)
+    assert [f.level for f in findings if f.code == 'no_usable_operation'] == [LEVEL_WARNING]
+
+
+def test_export_check_errors_when_no_episode_has_trajectories(export_env) -> None:
+    from rdfp.dataset.inspect.preflight import check_export
+
+    findings = check_export(None, [1, 2])
+    assert has_errors(findings)
+    assert 'arm_joints' in _codes(findings)
+
+
+def test_export_check_accepts_a_servo_only_episode(export_env) -> None:
+    """R1 이 없어도 servo 설정값 스트림(`/servo_setpoints`)이 있으면 레이블이 선다(teleop P1b)."""
+    from rdfp.dataset.inspect.preflight import check_export
+
+    export_env.add(-3)       # 에피소드 3 은 servo 스트림만 있다
+    findings = check_export(None, [3])
+    assert not has_errors(findings)
+    assert 'no_usable_operation' not in _codes(findings)
+

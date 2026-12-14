@@ -9,7 +9,7 @@
         -> /gripper_states (rdfp_msgs/GripperState)  주기 발행
 
 **백엔드가 아니라 실행 수단으로 이름 붙였다.** `control_msgs/GripperCommand` 액션
-서버만 있으면 되므로 mock · Gazebo · Isaac 이 같은 노드를 쓴다 — 셋 다 ros2_control 의
+서버만 있으면 되므로 mock · Isaac 이 같은 노드를 쓴다 — 둘 다 ros2_control 의
 `panda_hand_controller` 가 그 서버를 연다. 액션 서버가 없는 펑션베이는 별도 구현이
 필요하다. (예전 이름 `MockGripperNode` 는 Isaac 이 쓰는 순간 거짓이 됐다.)
 

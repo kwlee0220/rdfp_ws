@@ -389,3 +389,75 @@ def test_close_after_start_failure_is_safe(monkeypatch: pytest.MonkeyPatch) -> N
         m.TopicMessageReplayer(node, conn, episode_id=1, topic_names=['/cam'])
     # __init__ 실패 시 publisher / 스레드 자원이 만들어지지 않음 → 별도 정리 불필요.
     assert node.destroyed_publishers == []
+
+
+# --------------------------------------------------------------------------
+# 6) sink — 원래 이름으로 발행하지 않고 함수로 돌린다
+# --------------------------------------------------------------------------
+
+def test_sink_topic_goes_to_the_function_and_is_not_published(
+        monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sink 로 돌린 토픽은 발행자를 만들지도, 발행하지도 않는다 — 다른 토픽은 그대로다.
+
+    녹화된 ``/joint_states`` 를 라이브 스택의 ``/joint_states`` 에 섞지 않고 팔 명령으로
+    돌리는 경로다. 발행자를 만들기만 해도 구독자와 연결되므로 만들지 않는 것까지 본다.
+    """
+    from rdfp.dataset.db import topic_message_replayer as m
+
+    _patch_db(monkeypatch, messages_by_topic={
+        '/joint_states': [_FakeMsg(0, 1), _FakeMsg(0, 3)],
+        '/gripper_cmds': [_FakeMsg(0, 2)]})
+    created: list[str] = []
+    node = _FakeNode()
+    original = node.create_publisher
+
+    def recording_create(msg_type: Any, topic: str, qos: Any) -> _FakePublisher:
+        created.append(topic)
+        return original(msg_type, topic, qos)
+
+    node.create_publisher = recording_create   # type: ignore[method-assign]
+    routed: list[Any] = []
+    r = m.TopicMessageReplayer(node, _FakeConn(), episode_id=1,
+                               topic_names=['/joint_states', '/gripper_cmds'],
+                               sinks={'/joint_states': routed.append})
+    assert created == ['/gripper_cmds']
+
+    r.start(_zero_time(), _zero_time())
+    r.join(timeout=2.0)
+    assert len(routed) == 2
+    assert [t for t, _ in node.published] == ['/gripper_cmds']
+    assert r.published_count == 3
+    r.close()
+
+
+def test_a_failing_sink_stops_the_replay_with_its_error(
+        monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sink 가 던진 예외(예: 팔 관절 누락)는 조용히 지나가지 않고 ``join()`` 에서 다시 나온다."""
+    from rdfp.dataset.db import topic_message_replayer as m
+
+    _patch_db(monkeypatch, messages_by_topic={'/joint_states': [_FakeMsg(0, 1)]})
+
+    def bad_sink(_msg: Any) -> None:
+        raise ValueError('missing arm joint(s)')
+
+    r = m.TopicMessageReplayer(_FakeNode(), _FakeConn(), episode_id=1,
+                               topic_names=['/joint_states'], sinks={'/joint_states': bad_sink})
+    r.start(_zero_time(), _zero_time())
+    with pytest.raises(ValueError, match='missing arm joint'):
+        r.join(timeout=2.0)
+    r.close()
+
+
+def test_first_message_is_the_earliest_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``first_message`` 는 그 토픽의 첫 행이고, 없는 토픽은 ``None`` 이다 (시작 자세의 근거)."""
+    from rdfp.dataset.db import topic_message_replayer as m
+
+    first = _FakeMsg(0, 1)
+    _patch_db(monkeypatch, messages_by_topic={'/joint_states': [first, _FakeMsg(0, 2)]})
+    r = m.TopicMessageReplayer(_FakeNode(), _FakeConn(), episode_id=1,
+                               topic_names=['/joint_states'])
+    assert r.first_message('/joint_states') is first
+    assert r.first_message('/other') is None
+    r.close()

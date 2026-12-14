@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS gripper_states (
                                       + stamp_nanosec::double precision / 1e9))
                         STORED,
     -- 마지막으로 받은 GripperCommand.goal. 명령 이전에는 ''.
-    -- 이것이 있어서 상태가 자기 완결적이다 — 명령 토픽과 시각으로 짝지을 필요가 없다.
+    -- 이것이 있어서 상태가 자기 완결적이다 — 명령 토픽과 timestamp로 짝지을 필요가 없다.
     goal            TEXT                NOT NULL,
     -- **개구 폭(m)이며 관절값이 아니다.** 같은 데이터셋의 scene_objects.dimensions
     -- 와 같은 단위라 직접 비교된다. 구할 수 없으면 NaN 이다 — 0 은 '닫혀 있다'는
@@ -230,8 +230,8 @@ CREATE INDEX IF NOT EXISTS idx_pose_stampeds_stamp_ts ON pose_stampeds (stamp_ts
 -- **주기 토픽이 아니라 이벤트다** — 연산마다 한 행이고, 궤적 전체가 그 한 행에 들어간다.
 -- 그래서 다른 테이블과 달리 행 수가 에피소드 길이가 아니라 **연산 수**를 따른다.
 --
--- ⚠️ `stamp_*` 는 발행 시각이 아니라 **궤적의 0초가 시작된 시각(t₀)** 이다. export 는
--- `t₀ + points[i].t` 로 각 경유점의 절대 시각을 만든다. 그 값이 틀리면 레이블 전체가
+-- ⚠️ `stamp_*` 는 발행 timestamp가 아니라 **궤적의 0초가 시작된 시점(t₀)** 이다. export 는
+-- `t₀ + points[i].t` 로 각 경유점의 절대 timestamp를 만든다. 그 값이 틀리면 레이블 전체가
 -- 통째로 밀리므로, 적재는 이 stamp 를 다른 테이블과 같은 방식으로 다루면 안 된다.
 --
 -- **경유점을 jsonb 로 둔다** — scene_objects 와 같은 이유다. 경유점마다 관절 수만큼의
@@ -263,7 +263,7 @@ CREATE TABLE IF NOT EXISTS motion_trajectories (
     -- 섞을 수 없다).
     points          JSONB         NOT NULL,
     point_count     INTEGER       GENERATED ALWAYS AS (jsonb_array_length(points)) STORED,
-    -- 궤적 길이(초) = 마지막 경유점의 t. 연산 이벤트의 중단 시각을 이 안으로 자르는
+    -- 궤적 길이(초) = 마지막 경유점의 t. 연산 이벤트의 중단 시점을 이 안으로 자르는
     -- 기준이며, 레이블 규칙이 "정상 종료 뒤에는 끝점 유지" 라 자주 조회된다.
     -- GENERATED 로 두어 points 와 어긋날 수 없게 한다. 빈 궤적이면 NULL 이다.
     duration_sec    DOUBLE PRECISION GENERATED ALWAYS AS
@@ -286,7 +286,7 @@ CREATE INDEX IF NOT EXISTS idx_motion_trajectories_op ON motion_trajectories (ep
 -- 멈췄는지도 모른다. 그 정보가 없으면 중단된 연산 뒤의 레이블이 **팔이 가지 않은 자리**를
 -- 가리킨다.
 --
--- ⚠️ `stamp_*` 는 **레이블 구간의 끝이 아니다.** 결과를 받은 시각이라 컨트롤러의 goal
+-- ⚠️ `stamp_*` 는 **레이블 구간의 끝이 아니다.** 결과를 받은 timestamp라 컨트롤러의 goal
 -- tolerance 확인과 팔의 물리 지연(isaac 실측 120 ms)이 들어 있다. 구간 끝은 짝 궤적의
 -- `stamp_ts + truncated_at_sec` 으로 계산한다. 이 값은 에피소드 창을 거르는 용도다.
 CREATE TABLE IF NOT EXISTS motion_events (
@@ -315,7 +315,7 @@ CREATE TABLE IF NOT EXISTS motion_events (
     result          TEXT          NOT NULL,
     -- 왜 그렇게 끝났는지. 사람이 읽는 값이고 레이블 계산에는 쓰지 않는다.
     reason          TEXT          NOT NULL DEFAULT '',
-    -- **궤적 기준** 중단 시각(초). 정상 종료면 궤적 길이와 같고 'failed' 면 0 이다.
+    -- **궤적 기준** 중단 시점(초). 정상 종료면 궤적 길이와 같고 'failed' 면 0 이다.
     -- export 는 `L2(truncated_at_sec)` 로 중단 자세를 얻는다.
     truncated_at_sec DOUBLE PRECISION NOT NULL,
     -- 해석된 목표 — 클라이언트가 **실제로 겨냥한** 값이지 사용자가 준 입력이 아니다.
@@ -350,7 +350,7 @@ CREATE INDEX IF NOT EXISTS idx_motion_events_op ON motion_events (episode_id, op
 -- **정책의 학습 입력(observation)으로 쓸지는 export 단계의 별도 결정**이며 적재 단계에서
 -- 정하지 않는다 — 시뮬레이터의 ground truth 는 실기에 존재하지 않으므로 그대로 관측에
 -- 넣으면 sim 에서만 도는 정책이 된다. 비교는
--- docs/rosbag2/scene_objects_observation_decision.md 에 있다.
+-- docs/learning/scene_objects_observation_decision.md 에 있다 (결정 19 — 관측에 넣지 않는다).
 --
 -- **한 메시지가 한 행이다.** 물체마다 행을 나누지 않는 이유는 둘이다.
 --   1. reader 계약이 **row 1개 → 메시지 1개** 이므로(db/readers/base.py), 물체별 행은
@@ -379,8 +379,10 @@ CREATE TABLE IF NOT EXISTS scene_objects (
     -- 이며 orientation 은 **ROS 규약 xyzw** 다 (Isaac 의 wxyz 가 아니다).
     -- 물체가 없으면 빈 배열이고, 그것도 'scene 이 비었다'는 유효한 상태다.
     --
-    -- **여기 실리는 것은 조작 대상뿐이다.** 탁자 같은 환경 물체는 발행 노드가
-    -- 걸러내므로 들어오지 않는다 — 2026-09-01 결정 (docs/scene/scene_objects_guide.md).
+    -- `/scene/objects` 행에는 조작 대상만 실린다. 탁자 같은 환경 물체는 발행 노드가
+    -- 걸러내므로 들어오지 않는다 — 2026-09-01 결정 (docs/control/scene_objects_guide.md).
+    -- 펑션베이 고정물(구멍 · 트레이)은 `/scene/fixtures` 로 따로 와서 같은 테이블에
+    -- `topic_id` 로 구분되어 들어간다 — 조회할 때 토픽을 지정한다.
     -- `fixture` 키가 있는 행은 그 이전에 적재된 것이며, reader 는 무시한다.
     objects         JSONB         NOT NULL,
     -- 빈 scene 제외 같은 필터를 매번 배열을 풀지 않고 걸 수 있게 한다.
@@ -396,7 +398,7 @@ CREATE INDEX IF NOT EXISTS idx_scene_objects_stamp_ts ON scene_objects (stamp_ts
 
 -- /camera/image_raw 등 sensor_msgs/msg/Image 토픽의 mp4 sidecar (글로벌 메타).
 -- 에피소드×토픽 당 한 행. mp4 파일 자체의 정보 (경로, 코덱, 해상도, fps, frame_id,
--- 총 프레임 수, 생성 시각) 를 보관한다. 프레임별 stamp 는 image_frames 테이블
+-- 총 프레임 수, 생성 timestamp) 를 보관한다. 프레임별 stamp 는 image_frames 테이블
 -- 에 1:1 로 저장된다.
 CREATE TABLE IF NOT EXISTS image_streams (
     id              BIGSERIAL     PRIMARY KEY,
@@ -448,7 +450,7 @@ CREATE INDEX IF NOT EXISTS idx_image_frames_stamp_ts ON image_frames (stamp_ts);
 -- 기존 행은 그대로다). 없으면 `import` 가 그 안내와 함께 멈춘다.
 
 -- 녹화본. **식별자는 세션 디렉터리 이름**(`session_YYYY-MM-DD_HH-MM-SS`)이다 — 녹화를 시작한
--- 벽시계 시각이라 녹화본마다 다르고, 디렉터리를 옮기거나 `rosbag delete` 가 split 을 다시 써도
+-- 벽시계 timestamp라 녹화본마다 다르고, 디렉터리를 옮기거나 `rosbag delete` 가 split 을 다시 써도
 -- 바뀌지 않는다. 내용 해시를 쓰지 않는 이유가 그 둘째다: 에피소드 하나를 bag 에서 지우면 해시가
 -- 바뀌어, 같은 녹화본의 다른 에피소드에 토픽을 보탤 때 '다른 출처'로 오판한다.
 CREATE TABLE IF NOT EXISTS ingest_sources (
@@ -462,7 +464,7 @@ CREATE TABLE IF NOT EXISTS ingest_sources (
 -- 유일하지 않기 때문에 있다** — sim 시계는 시뮬레이터 재기동마다 0 으로 되감긴다. 출처가 다른
 -- 녹화본이 같은 키를 내밀면 적재가 **거부한다** (예전에는 조용히 속이 빈 에피소드가 됐다).
 -- `adopted` 는 이 테이블 이전에 적재된 에피소드를 나중에 연결했다는 표시다 — 그때는 출처를
--- 몰랐으므로 '시작·종료 시각이 일치한다'는 근거로만 연결했다.
+-- 몰랐으므로 '시작·종료 timestamp가 일치한다'는 근거로만 연결했다.
 CREATE TABLE IF NOT EXISTS episode_sources (
     episode_id      BIGINT        PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     source_id       TEXT          NOT NULL REFERENCES ingest_sources(source_id) ON DELETE RESTRICT,

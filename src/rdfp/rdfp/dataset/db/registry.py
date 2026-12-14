@@ -73,7 +73,7 @@ MESSAGE_TYPE_REGISTRY: dict[str, TypeBinding] = {
     ),
     # 관련 토픽: /target_joint_states
     #   - target_joint_states_publisher 가 servo/controller trajectory 의
-    #     마지막 point 를 현재 시각 stamp 와 함께 재발행.
+    #     마지막 point 를 현재 시간 stamp 와 함께 재발행.
     'rdfp_msgs/msg/TargetJointStates': TypeBinding(
         table='target_joint_states',
         writer_cls=TargetJointStatesWriter,
@@ -81,7 +81,7 @@ MESSAGE_TYPE_REGISTRY: dict[str, TypeBinding] = {
     ),
     # 관련 토픽: /motion/trajectory
     #   - 팔 동작 연산마다 한 건. 컨트롤러로 **실제로 보낸** 궤적(L2)이고
-    #     `header.stamp` 는 발행 시각이 아니라 **궤적의 0초가 시작된 시각(t₀)** 이다.
+    #     `header.stamp` 는 발행 timestamp가 아니라 **궤적의 0초가 시작된 시점(t₀)** 이다.
     #   - 학습 데이터의 관절-계획 레이블이 여기서 나온다. 주기 토픽이 아니라 이벤트다.
     'rdfp_msgs/msg/MotionTrajectory': TypeBinding(
         table='motion_trajectories',

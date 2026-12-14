@@ -33,6 +33,14 @@
 /target_joint_cmds
 /joint_states
 
+# servo 설정값 스트림 — teleop · leader-follower 의 관절-계획 레이블 원천 (teleop 레이블 통일 P1a).
+#   `servo_setpoint_recorder` 가 servo 가 컨트롤러에 낸 설정값을 한 건씩 싣는다.
+#   `header.stamp` 는 수신이 아니라 **목표 timestamp**(Isaac: stamp + time_from_start,
+#   펑션베이: 수신)라 적재 · export 가 같은 값으로 에피소드를 배정하고 경유점을 놓는다.
+#   `sensor_msgs/JointState` 라 `joint_states` 테이블에 `topic_id` 로 갈려 들어간다.
+#   teleop 을 안 쓰면 발행이 없어 rosbag2 가 건너뛴다.
+/servo_setpoints
+
 # MoveIt hand 관련 토픽
 /gripper_cmds
 # 그리퍼 연속 상태. **/joint_states 로 대신할 수 없다** — 펑션베이는 TF 성립용
@@ -41,7 +49,7 @@
 /gripper_states
 
 # Scene 물체 상태 (ground truth)
-#   백엔드별 scene 상태 노드가 2 Hz 로 발행한다. **학습 입력(observation)이 아니라**
+#   백엔드별 scene 상태 노드가 10 Hz(launch 의 scene_publish_rate 기본값)로 발행한다. **학습 입력(observation)이 아니라**
 #   자동 라벨링(place 성공 판정)·오프라인 큐레이션·pose estimator 학습 라벨용이다.
 #   관측에 넣을지는 export 단계의 별도 결정이다
 #   (docs/learning/scene_objects_observation_decision.md).

@@ -16,7 +16,7 @@
 **chunk 는 미리 계산해 저장한다**(설계 §3.3). frame clock 이 고정 격자가 아니라 실제
 카메라 stamp 라(펑션베이 실측 9.54~9.60 Hz) 로더가 행을 이어 붙여 chunk 를 만들면
 레이블이 조금씩 밀리는데, **틀린 양이 작아서 에러가 아니라 "학습이 잘 안 된다"로만
-나타난다.** `plan(τ)` 는 시각의 함수라 τ_j 를 그대로 평가하면 그 문제가 사라진다.
+나타난다.** `plan(τ)` 는 시간의 함수라 τ_j 를 그대로 평가하면 그 문제가 사라진다.
 
 **정규화는 걸지 않는다**(설계 §6.4). 통계만 `metadata.json` 에 남기고 값은 원값이다 —
 에피소드를 더해 통계가 바뀌어도 저장본을 다시 안 써도 되고, 원값이라야 사람이 읽는다.
@@ -24,7 +24,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, NamedTuple, Optional, Sequence
 
 import dataclasses
 import hashlib
@@ -41,13 +41,25 @@ import numpy as np
 from .command_label import CommandLabel
 from .dataset_meta import ExportSpec, RunningStats, build_metadata, episode_backend
 from .frame_clock import FrameClock, load_frame_clock
-from .motion_label import PlanLabel, load_operations
+from .motion_label import SOURCE_SERVO, SOURCE_TWIN, PlanLabel, load_operations
 from .observation import (GRIPPER_SYMBOLS, JointSeries, load_gripper_commands,
                           load_gripper_width, load_joint_series, qpos)
+from .perturbation_mask import MASK_RULE, UnsupportedPerturbation, mask_episode
+from .perturbation_mask import parse as parse_perturbation
+from .servo_stream import SERVO_SETPOINT_TOPIC, load_servo_operations, servo_joint_names
 
 #: 레이블 종류. `ExportSpec.label` 에 그대로 들어간다.
 LABEL_PLAN = 'joint_plan'
 LABEL_COMMAND = 'joint_command'
+
+#: 에피소드 기본 제외 사유 — `manifest.json` 의 `excluded[].reason` 에 남는다.
+EXCLUDE_NO_USABLE_OPERATION = 'no_usable_operation'
+EXCLUDE_MIXED_COMMAND_SOURCES = 'mixed_command_sources'
+EXCLUDE_ASSUMED_FULL_DURATION = 'assumed_full_duration'
+#: 바로잡기 시연 — 가릴 연산을 찾지 못했거나(`perturbation_unmatched`), 수집이 가릴 연산을
+#: 빠짐없이 남겼다고 장담하지 못했다(`perturbation_incomplete`). 그대로 쓰면 섭동 동작이 학습된다.
+EXCLUDE_PERTURBATION_UNMATCHED = 'perturbation_unmatched'
+EXCLUDE_PERTURBATION_INCOMPLETE = 'perturbation_incomplete'
 
 #: 관절-계획(경우 B)의 원천 토픽과, 관절-명령(경우 A)의 원천 토픽.
 DEFAULT_JOINT_TOPIC = '/joint_states'
@@ -155,19 +167,54 @@ class EpisodeExport:
     overlapping: int = 0
     #: 궤적이 없어 시간축에서 뺀 연산 수. 짝이 없는 것이 **정상**이다(`failed`).
     skipped_failed: int = 0
+    #: 레이블이 실제로 쓰는 연산 수(관절-계획). **0 이면 레이블이 내내 시작 자세다.**
+    #: 관절-명령 레이블에는 연산이 없으므로 ``None`` 이다.
+    usable_operations: Optional[int] = None
+    #: 출처별 연산 수 — 트윈(R1) · servo 설정값 스트림. 관절-명령은 ``None`` 이다.
+    twin_operations: Optional[int] = None
+    servo_operations: Optional[int] = None
+    #: 출처가 다른 연산이 겹친 수. 0 보다 크면 기본 제외다(`mixed_command_sources`).
+    cross_source_overlap: int = 0
     #: `sessions.metadata` 를 **그대로** 통과시킨다 (설계 §6.1).
     metadata: dict = dataclasses.field(default_factory=dict)
     notes: tuple = ()
+    #: 바로잡기 시연의 가림 요약(`perturbation_mask.MaskResult.to_dict`). metadata 에
+    #: `perturbation` 이 없는 에피소드는 ``None`` 이다.
+    perturbation_mask: Optional[dict] = None
+    #: 수집 기록이 미완이다(`perturbation.complete` 가 False).
+    perturbation_incomplete: bool = False
 
     @property
-    def trustworthy(self) -> bool:
-        """가정으로 만든 레이블이 섞이지 않았는가.
+    def exclusion_reason(self) -> Optional[str]:
+        """기본 제외 사유. 없으면 ``None``.
 
-        **정책: `assumed_full_duration > 0` 이면 기본 제외한다**(설계 §6.1).
+        * :data:`EXCLUDE_NO_USABLE_OPERATION` — 쓸 수 있는 연산이 하나도 없다. 레이블이
+          에피소드 내내 시작 자세가 되어 "아무것도 하지 말라"를 정상처럼 가르친다
+          (R1 도 servo 설정값 스트림도 없는 에피소드가 그렇다).
+        * :data:`EXCLUDE_MIXED_COMMAND_SOURCES` — 트윈 연산과 servo 가 같은 시간에 팔을
+          몰았다. "나중 연산이 이긴다"가 컨트롤러에 실제로 반영된 것을 보장하지 못한다.
+        * :data:`EXCLUDE_ASSUMED_FULL_DURATION` — 이벤트가 없어 정상 종료로 **가정한**
+          연산이 있다(설계 §6.1).
+
         `overlapping` 은 경고만 한다 — 값 자체는 나중 연산이 이긴다는 규칙으로
         정해지므로 레이블이 없는 것은 아니다.
         """
-        return self.assumed_full_duration == 0
+        if self.usable_operations == 0:
+            return EXCLUDE_NO_USABLE_OPERATION
+        if self.cross_source_overlap:
+            return EXCLUDE_MIXED_COMMAND_SOURCES
+        if self.assumed_full_duration:
+            return EXCLUDE_ASSUMED_FULL_DURATION
+        if self.perturbation_incomplete:
+            return EXCLUDE_PERTURBATION_INCOMPLETE
+        if self.perturbation_mask and self.perturbation_mask.get('unmatched'):
+            return EXCLUDE_PERTURBATION_UNMATCHED
+        return None
+
+    @property
+    def trustworthy(self) -> bool:
+        """기본 제외 사유가 없는가 (:attr:`exclusion_reason`)."""
+        return self.exclusion_reason is None
 
     def to_dict(self) -> dict:
         return {'episode_id': self.episode_id, 'samples': self.samples,
@@ -175,7 +222,13 @@ class EpisodeExport:
                 'assumed_full_duration': self.assumed_full_duration,
                 'overlapping': self.overlapping,
                 'skipped_failed': self.skipped_failed,
-                'metadata': self.metadata, 'notes': list(self.notes)}
+                'usable_operations': self.usable_operations,
+                'twin_operations': self.twin_operations,
+                'servo_operations': self.servo_operations,
+                'cross_source_overlap': self.cross_source_overlap,
+                'metadata': self.metadata, 'notes': list(self.notes),
+                **({'perturbation_mask': self.perturbation_mask}
+                   if self.perturbation_mask is not None else {})}
 
 
 @dataclass(frozen=True)
@@ -183,7 +236,7 @@ class EpisodeArrays:
     """한 에피소드의 `.npz` 내용. 모양은 설계 §6.2 다."""
 
     frame_index: Any     # [N] int32 — mp4 안의 프레임 번호
-    t: Any               # [N] float64 — 프레임 시각(초)
+    t: Any               # [N] float64 — 프레임 timestamp(초)
     qpos: Any            # [N, n+1] float32 — 팔 관절 + 그리퍼 폭
     action_arm: Any      # [N, k, n] float32
     action_gripper: Any  # [N, k, 3] float32 one-hot
@@ -197,8 +250,28 @@ class EpisodeArrays:
 
 # ----- 레이블 만들기 -------------------------------------------------------
 
+class BuiltLabel(NamedTuple):
+    """:func:`_build_label` 의 결과 — 레이블 함수와 에피소드를 거를 카운트."""
+
+    fn: Any
+    assumed_full_duration: int
+    overlapping: int
+    skipped_failed: int
+    #: 관절-계획: 시간축에 올라간 연산 수. 관절-명령: ``None`` (연산 개념이 없다).
+    usable_operations: Optional[int]
+    notes: tuple
+    #: 출처가 다른 연산이 겹친 수(관절-계획만).
+    cross_source_overlap: int = 0
+    #: 출처별 연산 수(관절-계획만). 관절-명령은 ``None``.
+    twin_operations: Optional[int] = None
+    servo_operations: Optional[int] = None
+    #: 레이블에 올린 연산(관절-계획만) — 바로잡기 가림이 "다음 연산"을 찾을 때 쓴다.
+    operations: tuple = ()
+
+
 def _build_label(conn: Any, episode_id: int, clock: FrameClock, joints: JointSeries,
-                 *, label: str, arm_joints: Sequence[str], command_topic: str):
+                 *, label: str, arm_joints: Sequence[str], command_topic: str,
+                 servo_topic: str = SERVO_SETPOINT_TOPIC) -> BuiltLabel:
     """레이블 함수와 `LabelStats` 성격의 카운트를 만든다.
 
     **두 레이블은 같은 인터페이스다**(`at` · `chunk`) — 그래서 이 함수가 무엇을
@@ -208,14 +281,30 @@ def _build_label(conn: Any, episode_id: int, clock: FrameClock, joints: JointSer
     initial = joints.at(start)
     if label == LABEL_PLAN:
         operations, loaded = load_operations(conn, episode_id)
-        plan = PlanLabel(operations, joint_names=arm_joints, initial_positions=initial,
-                         episode_end=clock.episode_end)
+        # 두 입력 경로를 한 목록으로 합친다 — 레이블 함수는 하나다(teleop 레이블 통일 §2).
+        servo_ops, stream = load_servo_operations(conn, episode_id, joint_names=arm_joints,
+                                                  topic=servo_topic)
+        plan = PlanLabel(operations + servo_ops, joint_names=arm_joints,
+                         initial_positions=initial, episode_end=clock.episode_end)
+        notes = tuple(loaded.notes) + tuple(plan.stats.notes) + tuple(stream.notes)
+        if servo_ops:
+            notes += (f'servo stream: {stream.setpoints} setpoint(s) -> {stream.operations} '
+                      f'operation(s); gap threshold {stream.gap_sec:.3f} s (median period '
+                      f'{stream.period_sec:.3f} s); first setpoint '
+                      f'{servo_ops[0].t0 - start:.3f} s after episode start',)
+        if plan.stats.cross_source_overlap:
+            notes += (f'{plan.stats.cross_source_overlap} operation(s) overlap one from '
+                      f'another command source (twin vs servo)',)
+        by_source = plan.usable_by_source()
         # **카운트가 두 군데서 나온다** — `load_operations` 는 이벤트가 없어 정상
         # 종료로 *가정한* 건수를, `PlanLabel` 은 궤적이 없어 뺀 건수와 겹친 건수를
         # 센다. 한쪽만 보면 조용히 절반을 잃는다.
-        return (plan, loaded.assumed_full_duration, plan.stats.overlapping,
-                plan.stats.skipped_failed,
-                tuple(loaded.notes) + tuple(plan.stats.notes))
+        return BuiltLabel(plan, loaded.assumed_full_duration, plan.stats.overlapping,
+                          plan.stats.skipped_failed, plan.usable_operations, notes,
+                          cross_source_overlap=plan.stats.cross_source_overlap,
+                          twin_operations=by_source.get(SOURCE_TWIN, 0),
+                          servo_operations=by_source.get(SOURCE_SERVO, 0),
+                          operations=tuple(operations) + tuple(servo_ops))
     if label == LABEL_COMMAND:
         series = load_joint_series(conn, episode_id, command_topic, joint_names=arm_joints)
         cmd = CommandLabel(series, initial_positions=initial,
@@ -226,7 +315,7 @@ def _build_label(conn: Any, episode_id: int, clock: FrameClock, joints: JointSer
         note = (f'command label: gap threshold {cmd.gap_sec:.3f} s '
                 f'(median period {cmd.period_sec:.3f} s); single-backend only — '
                 f'gravity-offset inclusion is not recorded in the spec (E7 Q13-prime)')
-        return cmd, 0, 0, 0, (note,)
+        return BuiltLabel(cmd, 0, 0, 0, None, (note,))
     raise ExportError(f'unknown label {label!r}; expected {LABEL_PLAN!r} or {LABEL_COMMAND!r}')
 
 
@@ -239,24 +328,64 @@ def default_arm_joints(conn: Any, episode_id: int, *, label: str,
     팔 관절로 쓰면 ① 실행 궤적과 이름이 안 맞아 레이블이 서지 않고, ② `qpos` 가
     그리퍼를 **두 번** 싣는다(손가락 관절 + `width`).
 
-    그래서 정본은 행동 채널이다 — 관절-계획은 실행 궤적(R1), 관절-명령은
-    `/target_joint_cmds` 다. 고른 레이블의 채널에 이름이 없으면 **넘겨짚지 않고 올린다**
+    그래서 정본은 행동 채널이다 — 관절-계획은 실행 궤적(R1)이고 없으면 servo 설정값
+    스트림(`/servo_setpoints`)이며, 관절-명령은 `/target_joint_cmds` 다. 고른 레이블의
+    채널에 이름이 없으면 **넘겨짚지 않고 올린다**
     (다른 채널로 대체하지 않는다): 이름으로 손가락을 걸러내는 것은 백엔드마다 다른
     추측이고, 틀려도 조용하다.
     """
     if label == LABEL_PLAN:
-        with conn.cursor() as cur:
-            cur.execute('SELECT joint_names FROM motion_trajectories '
-                        'WHERE episode_id = %s ORDER BY stamp_sec, stamp_nanosec LIMIT 1',
-                        (episode_id,))
-            row = cur.fetchone()
-        if row and row[0]:
-            return tuple(row[0])
+        names = plan_joint_names(conn, episode_id)
+        if names:
+            return names
         raise ExportError(
-            f'episode {episode_id} has no motion_trajectories to take the arm joint '
-            f'order from; pass arm_joints explicitly (--arm-joints)')
+            f'episode {episode_id} has neither motion_trajectories nor '
+            f'{SERVO_SETPOINT_TOPIC} rows to take the arm joint order from; pass '
+            f'arm_joints explicitly (--arm-joints)')
     series = load_joint_series(conn, episode_id, command_topic)
     return series.joint_names
+
+
+def trajectory_joint_names(conn: Any, episode_id: int) -> tuple:
+    """그 에피소드의 첫 실행 궤적(R1)의 관절 이름. R1 이 없으면 빈 튜플이다."""
+    with conn.cursor() as cur:
+        cur.execute('SELECT joint_names FROM motion_trajectories '
+                    'WHERE episode_id = %s ORDER BY stamp_sec, stamp_nanosec LIMIT 1',
+                    (episode_id,))
+        row = cur.fetchone()
+    return tuple(row[0]) if row and row[0] else ()
+
+
+def plan_joint_names(conn: Any, episode_id: int) -> tuple:
+    """관절-계획 레이블의 관절 순서 원천 — R1 이 우선이고, 없으면 servo 설정값 스트림이다.
+
+    둘 다 없으면 빈 튜플이다. `/joint_states` 는 보지 않는다(:func:`default_arm_joints`).
+    """
+    return trajectory_joint_names(conn, episode_id) or servo_joint_names(conn, episode_id)
+
+
+def dataset_arm_joints(conn: Any, episode_ids: Sequence[int], *, label: str,
+                       command_topic: str = DEFAULT_COMMAND_TOPIC) -> tuple:
+    """데이터셋 하나의 팔 관절 순서를 정한다.
+
+    관절-계획이면 **R1 이 있는 첫 에피소드**에서 가져오고, 어느 에피소드에도 R1 이 없으면
+    **servo 설정값 스트림이 있는 첫 에피소드**에서 가져온다(teleop 전용 데이터셋). 둘 다
+    없는 에피소드는 에피소드 단위로 제외되므로(:attr:`EpisodeExport.exclusion_reason`),
+    그것이 목록 맨 앞에 있다는 이유로 export 전체가 멈추면 안 된다. 모든 에피소드에 둘 다
+    없으면 :class:`ExportError` 다. 관절-명령은 첫 에피소드의 명령 채널에서 가져온다.
+    """
+    ids = list(episode_ids)
+    if label == LABEL_PLAN:
+        for lookup in (trajectory_joint_names, servo_joint_names):
+            for episode_id in ids:
+                names = lookup(conn, episode_id)
+                if names:
+                    return names
+        raise ExportError(
+            f'none of episodes {ids} has motion_trajectories or {SERVO_SETPOINT_TOPIC} rows '
+            f'to take the arm joint order from — joint_plan labels need executed '
+            f'trajectories (R1) or recorded servo setpoints')
+    return default_arm_joints(conn, ids[0], label=label, command_topic=command_topic)
 
 
 def _relative_mp4(mp4_path: str, recordings_dir: Optional[str]) -> str:
@@ -307,9 +436,14 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
     widths = load_gripper_width(conn, episode_id)
     grip = load_gripper_commands(conn, episode_id)
 
-    label, assumed, overlapping, skipped, notes = _build_label(
-        conn, episode_id, clock, joints, label=spec.label, arm_joints=arm,
-        command_topic=command_topic)
+    built = _build_label(conn, episode_id, clock, joints, label=spec.label, arm_joints=arm,
+                         command_topic=command_topic)
+    label, notes = built.fn, built.notes
+    metadata = _session_metadata(conn, episode_id)
+    try:
+        perturbation = parse_perturbation(metadata)
+    except UnsupportedPerturbation as exc:
+        raise ExportError(f'episode {episode_id}: {exc}') from exc
 
     n, k = len(arm), spec.chunk_len
     rows = len(clock)
@@ -329,16 +463,33 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
         act_arm[i] = values
         pad[i] = is_pad
         # 그리퍼는 팔과 **같은 τ_j 격자**에서 뽑는다 — 다르면 한 샘플 안에서 팔과
-        # 손이 서로 다른 시각을 가리킨다.
+        # 손이 서로 다른 시점을 가리킨다.
         for j in range(k):
             act_grip[i, j] = grip.one_hot(t + spec.delta_sec + j * spec.step_sec)
+
+    # **바로잡기 시연** — 섭동 연산(P)의 시작부터 다음 연산의 시작 직전까지를 가린다
+    # (docs/learning/바로잡기_시연_수집_설계.md §4.3). 관절-명령 레이블은 연산을 안 쓰지만
+    # 구간은 연산에서 정하므로 따로 읽는다.
+    mask = None
+    stats_rows = np.ones(rows, dtype=bool)
+    if perturbation is not None:
+        operations = (built.operations if spec.label == LABEL_PLAN
+                      else tuple(load_operations(conn, episode_id)[0]))
+        mask = mask_episode(pad, taus, delta=spec.delta_sec, step=spec.step_sec,
+                            perturbation=perturbation, operations=operations)
+        # 첫 스텝이 섭동 목표인 행은 행동 통계에서 뺀다 — 정규화가 빗나간 목표에 끌리지 않게.
+        # 원래 패딩(에피소드 끝 뒤)은 건드리지 않아 깨끗한 에피소드의 통계는 그대로다.
+        stats_rows = ~mask.first_step_masked
+        notes = notes + (f'perturbation: {mask.masked_elements} chunk element(s) masked from '
+                         f'{mask.masked_operations} operation(s)'
+                         + (f'; unmatched {list(mask.unmatched)}' if mask.unmatched else ''),)
 
     if qpos_stats is not None:
         qpos_stats.update_many(obs.tolist())
     if action_stats is not None:
         # 행동 통계는 **첫 스텝**으로 센다 — chunk 는 이웃끼리 겹쳐 같은 값을 k 번
         # 세게 되고, 그러면 겹치는 구간에 가중치가 실려 분포가 틀어진다.
-        action_stats.update_many(act_arm[:, 0, :].tolist())
+        action_stats.update_many(act_arm[stats_rows, 0, :].tolist())
 
     episodes_dir = os.path.join(out_dir, 'episodes')
     os.makedirs(episodes_dir, exist_ok=True)
@@ -352,9 +503,16 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                          f'(gaps {gaps["min"]:.3f}~{gaps["max"]:.3f} s)',)
     return EpisodeExport(episode_id=episode_id, samples=rows,
                          mp4=_relative_mp4(clock.stream.mp4_path, recordings_dir),
-                         assumed_full_duration=assumed, overlapping=overlapping,
-                         skipped_failed=skipped,
-                         metadata=_session_metadata(conn, episode_id), notes=notes)
+                         assumed_full_duration=built.assumed_full_duration,
+                         overlapping=built.overlapping,
+                         skipped_failed=built.skipped_failed,
+                         usable_operations=built.usable_operations,
+                         twin_operations=built.twin_operations,
+                         servo_operations=built.servo_operations,
+                         cross_source_overlap=built.cross_source_overlap,
+                         metadata=metadata, notes=notes,
+                         perturbation_mask=mask.to_dict() if mask is not None else None,
+                         perturbation_incomplete=bool(perturbation and not perturbation.complete))
 
 
 def _stream_path(conn: Any, episode_id: int, camera_topic: str) -> str:
@@ -387,7 +545,8 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                    skip_untrustworthy: bool = True,
                    copy_media: bool = False,
                    media_roots: Sequence[str] = (),
-                   media_filter: Optional[Any] = None) -> tuple:
+                   media_filter: Optional[Any] = None,
+                   selection: Optional[dict] = None) -> tuple:
     """에피소드 여러 개를 하나의 데이터셋 트리로 내보낸다.
 
     **`skip_untrustworthy` 는 파일을 안 쓰는 것이 아니라 통계와 목록에서 뺀다** —
@@ -402,6 +561,9 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
     변환한 사본을 `videos/` 에 쓴다 — 그래서 `copy_media` 를 켠 것과 같고, `manifest.sim2real` 에
     변환 내용(`media_filter.describe()`)이 남는다. 변환본은 프레임 수가 원본과 같아야 한다
     (`frame_index` 가 그대로 쓰인다).
+
+    `selection` 은 에피소드를 고른 조건(`--result` · `--demonstration-source` 와 출처별 건수)이다
+    — `manifest.selection` 에 그대로 남아, 데이터셋만 보고도 무엇을 빼고 만들었는지 안다.
 
     Returns:
         `(DatasetMetadata, [EpisodeExport])`. 뒤엣것은 **뺀 것까지 전부**이고 각
@@ -424,11 +586,34 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
         write_manifest(staging, fmt='rdfp_npz',
                        media_root=MEDIA_ROOT_DATASET if copy_media else MEDIA_ROOT_RECORDINGS,
                        requested=ids, kept=meta.episodes,
-                       excluded=[{'episode_id': e.episode_id,
-                                  'reason': 'assumed_full_duration'}
+                       excluded=[{'episode_id': e.episode_id, 'reason': e.exclusion_reason}
                                  for e in lines if e.episode_id not in meta.episodes],
-                       extra={'sim2real': media_filter.describe()} if media_filter is not None else None)
+                       extra=_manifest_extra(media_filter, selection, lines, meta.episodes))
     return meta, lines
+
+
+def _manifest_extra(media_filter: Optional[Any], selection: Optional[dict],
+                    lines: Sequence[EpisodeExport] = (), kept: Sequence[int] = ()) -> dict:
+    """`manifest.json` 에 덧붙일 것 — 영상 변환 · 에피소드 선택 조건 · 바로잡기 가림 규칙.
+
+    가림 규칙(`perturbation_mask`)은 `perturbation` 이 있는 에피소드가 하나라도 있을 때만 남긴다
+    — 규칙이 바뀌면 값이 달라져, 다른 규칙으로 만든 데이터셋을 섞었는지 학습 쪽에서 알 수 있다.
+    """
+    extra: dict = {}
+    if media_filter is not None:
+        extra['sim2real'] = media_filter.describe()
+    if selection:
+        extra['selection'] = selection
+    recorded = [e for e in lines if e.perturbation_mask is not None]
+    if recorded:
+        included = [e for e in recorded if e.episode_id in set(kept)]
+        extra['perturbation_mask'] = {
+            **MASK_RULE,
+            'episodes_with_metadata': len(included),
+            'perturbed_episodes': sum(1 for e in included
+                                      if e.perturbation_mask['masked_operations']),
+            'masked_elements': sum(e.perturbation_mask['masked_elements'] for e in included)}
+    return extra
 
 
 def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: float,
@@ -439,8 +624,8 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
     """`export_dataset` 의 본문 — `out_dir` 는 임시 디렉터리다."""
 
     first = load_frame_clock(conn, ids[0], topic=camera_topic or None)
-    arm = tuple(arm_joints) or default_arm_joints(
-        conn, ids[0], label=label, command_topic=command_topic)
+    arm = tuple(arm_joints) or dataset_arm_joints(
+        conn, ids, label=label, command_topic=command_topic)
     hz = (first.interval_stats() or {}).get('hz', 0.0)
     spec = ExportSpec(label=label, delta_sec=delta_sec, step_sec=step_sec,
                       chunk_len=chunk_len, arm_joints=arm,
@@ -479,11 +664,13 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
 
     meta = build_metadata(spec, qpos_stats, action_stats, episodes=tuple(kept),
                           samples=samples)
-    dropped = [e.episode_id for e in lines if e.episode_id not in kept]
-    if dropped:
+    dropped: dict = {}
+    for e in lines:
+        if e.episode_id not in kept:
+            dropped.setdefault(e.exclusion_reason, []).append(e.episode_id)
+    for reason, episode_ids in dropped.items():
         meta = dataclasses.replace(meta, notes=meta.notes + (
-            f'{len(dropped)} episode(s) excluded for assumed-full-duration '
-            f'operations: {dropped}',))
+            f'{len(episode_ids)} episode(s) excluded ({reason}): {episode_ids}',))
     if label == LABEL_COMMAND:
         meta = dataclasses.replace(meta, notes=meta.notes + (
             'joint_command label: do not mix backends — interpolation differs and '
@@ -507,8 +694,12 @@ def load_episode(path: str) -> EpisodeArrays:
                              action_gripper=z['action_gripper'], is_pad=z['is_pad'])
 
 
-__all__ = ['DEFAULT_COMMAND_TOPIC', 'DEFAULT_JOINT_TOPIC', 'EpisodeArrays',
+__all__ = ['BuiltLabel', 'DEFAULT_COMMAND_TOPIC', 'DEFAULT_JOINT_TOPIC',
+           'EXCLUDE_ASSUMED_FULL_DURATION', 'EXCLUDE_MIXED_COMMAND_SOURCES',
+           'EXCLUDE_NO_USABLE_OPERATION', 'EpisodeArrays',
            'EpisodeExport', 'ExportError', 'LABEL_COMMAND', 'LABEL_PLAN', 'MANIFEST_NAME',
-           'MEDIA_ROOT_DATASET', 'MEDIA_ROOT_RECORDINGS', 'default_arm_joints',
-           'export_dataset', 'export_episode', 'load_episode', 'resolve_media',
-           'sha256_file', 'staged_output', 'write_manifest']
+           'MEDIA_ROOT_DATASET', 'MEDIA_ROOT_RECORDINGS', 'dataset_arm_joints',
+           'default_arm_joints', 'export_dataset', 'export_episode', 'load_episode',
+           'plan_joint_names',
+           'resolve_media', 'sha256_file', 'staged_output', 'trajectory_joint_names',
+           'write_manifest']

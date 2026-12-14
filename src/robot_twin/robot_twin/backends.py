@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 # 목표 표(`backend.targets`) 와 명령 토픽 없이는 아무것도 할 수 없는 연산.
 _TARGET_BACKED_OPERATIONS = frozenset({'move_gripper_to_target'})
 
+# 서비스 하나를 부르는 연산 — 서비스 이름 · 타입이 설정에 없으면 아무것도 할 수 없다.
+_SERVICE_BACKED_OPERATIONS = frozenset({'reset_scene', 'set_policy_active'})
+
 # `move_linear` 가 실행을 허락하는 최소 계획 비율의 기본값. 클라이언트 라이브러리 기본
 # (0.60)보다 엄격하다 — 트윈의 호출자는 `COMPLETED` 를 믿고 다음 단계로 넘어가는데,
 # 0.60 이면 그 성공이 요청 거리의 40 % 를 못 간 것일 수 있다. 부분 경로를 감수할
@@ -95,6 +98,11 @@ def validate_operation_config(op: OperationConfig) -> None:
             _sample_scene(recipe if isinstance(recipe, dict) else {}, 0)
         except (ValueError, TypeError) as exc:
             raise ValueError(f"operation '{op.name}': scene recipe {scene_name!r}: {exc}") from exc
+
+    if op.name in _SERVICE_BACKED_OPERATIONS:
+        for key in ('service', 'service_type'):
+            if not op.backend.get(key):
+                raise ValueError(f"operation '{op.name}' requires 'backend.{key}'")
 
     if op.name in _TARGET_BACKED_OPERATIONS:
         if not (isinstance(labels, list) and labels):
@@ -170,6 +178,10 @@ def validate_inputs(op_name: str, inputs: dict[str, Any],
         _require_outcome(inputs.get('outcome'))
         _require_metadata(inputs.get('metadata'))
 
+    elif op_name == 'set_policy_active':
+        if not isinstance(inputs.get('active'), bool):
+            raise ValueError("input 'active' (true to enable, false to disable) must be a boolean")
+
     raw = inputs.get('velocity_scaling')
     if raw is not None and not isinstance(raw, (int, float)):
         raise ValueError('velocity_scaling must be a number')
@@ -237,6 +249,7 @@ def _move_to_named_target(runtime: 'RobotTwinRuntime', client: Optional[Any],
     settle = _settle(runtime, session, timeout=timeout)
     outputs = _motion_outputs(runtime, closed_loop=_is_closed_loop(runtime), settle=settle)
     _attach_durations(outputs, session, executed_until)
+    _attach_operation_id(outputs, session)
     # 목표 관절값은 방금 이동이 읽어 둔 SRDF 캐시에서 꺼낸다 — 새 조회를 하지 않는다.
     lookup = getattr(client, 'cached_named_target_values', None)
     goal = lookup(target) if callable(lookup) else None
@@ -261,6 +274,7 @@ def _move_to_joints(runtime: 'RobotTwinRuntime', client: Optional[Any],
     settle = _settle(runtime, session, timeout=timeout)
     outputs = _motion_outputs(runtime, closed_loop=_is_closed_loop(runtime), settle=settle)
     _attach_durations(outputs, session, executed_until)
+    _attach_operation_id(outputs, session)
     _attach_goal_error(outputs, joint_error=_joint_goal_error(outputs, joints))
     return outputs
 
@@ -330,6 +344,7 @@ def _move_linear(runtime: 'RobotTwinRuntime', client: Optional[Any],
     settle = _settle(runtime, session, timeout=timeout)
     outputs = _motion_outputs(runtime, closed_loop=_is_closed_loop(runtime), settle=settle)
     _attach_durations(outputs, session, executed_until)
+    _attach_operation_id(outputs, session)
     fraction = getattr(result, 'fraction', None)
     if fraction is not None:
         outputs['fraction'] = float(fraction)
@@ -368,7 +383,7 @@ def _make_command(node: Any, label: str) -> Any:
     from rdfp_msgs.msg import GripperCommand
 
     msg = GripperCommand()
-    # **stamp 를 반드시 채운다.** 저장기가 에피소드를 시각으로 자르므로, 비워 두면
+    # **stamp 를 반드시 채운다.** 저장기가 에피소드를 timestamp로 자르므로, 비워 두면
     # 이 명령이 epoch 0 에 적재되어 어느 에피소드에도 속하지 않는다.
     msg.header.stamp = node.get_clock().now().to_msg()
     msg.goal = str(label)
@@ -415,6 +430,7 @@ def _send_gripper_command(runtime: 'RobotTwinRuntime', op: OperationConfig, *,
         )
 
     deadline = time.monotonic() + timeout
+    _wait_for_subscriber(publisher, deadline, op.name, topic, timeout)
     # 발행 **전에** 현재 세대를 기록한다. 발행 이전 스냅샷은 이전 명령의 것이므로
     # goal 이 우연히 같아도 (같은 목표를 두 번 보내면 그렇다) 자기 것으로 삼지 않는다.
     before = _snapshot_gen(entry)
@@ -431,6 +447,26 @@ def _send_gripper_command(runtime: 'RobotTwinRuntime', op: OperationConfig, *,
                 return {'goal': str(state.goal), 'width': float(state.width),
                         'stalled': bool(state.stalled), 'at_goal': True}
         _remaining(deadline, f"{op.name} at_goal on '{topic}'", timeout)
+        time.sleep(0.02)
+
+
+def _wait_for_subscriber(publisher: Any, deadline: float, name: str, topic: str,
+                         budget: float) -> None:
+    """명령 토픽에 **구독자가 붙을 때까지** 기다린다 — 연산 예산 안에서.
+
+    퍼블리셔를 기동 시점에 만들어 두어도 DDS 매칭에는 시간이 걸린다. 트윈이 뜨자마자
+    (실측 0.28 초 뒤) 들어온 첫 그리퍼 명령이 그리퍼 노드에 **닿지 않고 사라졌고**,
+    증상은 `at_goal` 시간 초과뿐이었다(2026-12-09, 노드 로그에 수신 기록 없음).
+    volatile 토픽이라 매칭 전에 낸 메시지는 되살릴 길이 없으므로 **내기 전에** 기다린다.
+
+    예산이 다 가도록 구독자가 없으면 그리퍼 노드가 없는 것이다 — `at_goal` 시간 초과로
+    뭉뚱그리지 않고 그 이유로 실패한다.
+    """
+    while publisher.get_subscription_count() == 0:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"operation '{name}': nobody subscribes '{topic}' within {budget}s "
+                '(is the gripper node running?)')
         time.sleep(0.02)
 
 
@@ -707,39 +743,55 @@ def _send_scene_command(runtime: 'RobotTwinRuntime', op: OperationConfig, *, sce
     넘기는 경로로 한다. 물리 시뮬레이터에서는 **명령한 배치와 실제 안착 위치가
     다르므로** 재현의 근거는 어차피 실제 위치(`/scene/objects`)여야 한다.
     """
+    def fill(request: Any) -> None:
+        request.scene = str(scene)
+        request.seed = int(seed)
+        request.objects = [_make_scene_object(o) for o in objects]
+
+    response = _call_operation_service(
+        runtime, op, fill, timeout=timeout,
+        absent="scene reset service '{service}' is not available; is the scene node running?")
+    if not response.success:
+        raise BackendUnavailable(
+            f'scene reset failed: {response.message or "unknown"}')
+    return {'applied_count': int(response.applied_count)}
+
+
+def _call_operation_service(runtime: 'RobotTwinRuntime', op: OperationConfig,
+                            fill: Callable[[Any], None], *, timeout: float, absent: str) -> Any:
+    """연산의 ``backend.service`` 를 한 번 부르고 응답을 돌려준다.
+
+    Args:
+        fill: 요청 객체를 채우는 함수.
+        absent: 서버가 없을 때의 메시지. ``{service}`` 를 서비스 이름으로 바꾼다.
+
+    Raises:
+        BackendUnavailable: 설정이 비었거나 서버가 없거나 응답이 없을 때.
+        TimeoutError: 상한 안에 응답이 오지 않을 때.
+    """
     service = op.backend.get('service')
     type_name = op.backend.get('service_type')
     if not service or not type_name:
         raise BackendUnavailable(
             f"operation '{op.name}': backend.service / backend.service_type are required")
-
     try:
         client = runtime.service_client(service, type_name)
     except ValueError as exc:
         raise BackendUnavailable(f"operation '{op.name}': {exc}") from exc
-
     if not client.service_is_ready():
-        raise BackendUnavailable(
-            f"scene reset service '{service}' is not available; is the scene node running?")
+        raise BackendUnavailable(absent.format(service=service))
 
     request = client.srv_type.Request()
-    request.scene = str(scene)
-    request.seed = int(seed)
-    request.objects = [_make_scene_object(o) for o in objects]
-
+    fill(request)
     future = client.call_async(request)
     deadline = time.monotonic() + timeout
     while not future.done():
         _remaining(deadline, f"{op.name} response from '{service}'", timeout)
         time.sleep(0.02)
-
     response = future.result()
     if response is None:
-        raise BackendUnavailable(f"scene reset service '{service}' returned no response")
-    if not response.success:
-        raise BackendUnavailable(
-            f'scene reset failed: {response.message or "unknown"}')
-    return {'applied_count': int(response.applied_count)}
+        raise BackendUnavailable(f"operation '{op.name}': '{service}' returned no response")
+    return response
 
 
 def _make_scene_object(spec: dict[str, Any]) -> Any:
@@ -869,6 +921,12 @@ def _start_episode(runtime: 'RobotTwinRuntime', client: Optional[Any],
     return {}
 
 
+#: 에피소드 metadata 의 시연 출처 키와 트윈의 값. 정본은 수집 계층의 `rdfp.episode_metadata` 인데
+#: 제어 계층은 그것을 import 할 수 없어(`test_layer_boundary`) 문자열을 그대로 적는다.
+DEMONSTRATION_SOURCE_KEY = 'demonstration_source'
+DEMONSTRATION_SOURCE_TWIN = 'twin'
+
+
 def _stop_episode(runtime: 'RobotTwinRuntime', client: Optional[Any],
                   op: OperationConfig, session: Session, timeout: float) -> dict[str, Any]:
     """에피소드를 닫고 성패·부가정보를 함께 남긴다.
@@ -882,13 +940,42 @@ def _stop_episode(runtime: 'RobotTwinRuntime', client: Optional[Any],
     실패도 학습 데이터다) 트윈이 판단하면 유효한 실패 에피소드를 잘라먹는다.
     """
     outcome = session.inputs.get('outcome')
-    metadata = session.inputs.get('metadata')
+    # 시연 출처는 **트윈이 스스로** 싣는다 — 수집 스택의 기본값은 하나뿐이라 같은 스택에
+    # teleop 이 함께 붙으면 구분이 안 된다. 클라이언트가 주면 그쪽이 이긴다.
+    metadata = dict(session.inputs.get('metadata') or {})
+    metadata.setdefault(DEMONSTRATION_SOURCE_KEY, DEMONSTRATION_SOURCE_TWIN)
     _call_session(
         _session_client(runtime).stop_episode_async(
             outcome='' if outcome is None else str(outcome),
-            metadata='' if metadata is None else json.dumps(metadata)),
+            metadata=json.dumps(metadata)),
         timeout=timeout, what='stop_episode')
     return {'outcome': '' if outcome is None else str(outcome)}
+
+
+# ----------------------------------------------------------------------
+# 정책 — 학습된 정책(추론 노드)을 켜고 끈다
+# ----------------------------------------------------------------------
+
+def _set_policy_active(runtime: 'RobotTwinRuntime', client: Optional[Any],
+                       op: OperationConfig, session: Session, timeout: float) -> dict[str, Any]:
+    """추론 노드의 켜기 서비스(``std_srvs/SetBool``)를 부른다.
+
+    트윈은 정책을 모른다 — 서비스 이름과 타입은 설정(``backend.service``)이 갖고, 켜는 조건
+    (배치 규약 대조 · 관절 상태 수신)은 노드가 판정한다. 노드가 거절하면 그 사유를
+    ``PRECONDITION_FAILED`` 로 올린다 — 실행된 것이 없고, 대개 기다렸다 다시 부르면 된다
+    (카메라 주기 측정 중).
+
+    **켜져 있는 동안 팔은 정책이 움직인다.** 트윈의 팔 연산을 함께 부르면 같은 컨트롤러 토픽을
+    두고 싸운다 — 끄고 나서 부른다.
+    """
+    active = bool(session.inputs.get('active'))
+    response = _call_operation_service(
+        runtime, op, lambda request: setattr(request, 'data', active), timeout=timeout,
+        absent="policy service '{service}' is not available; is the inference node running?")
+    if not response.success:
+        verb = 'enable' if active else 'disable'
+        raise PreconditionFailed(f'policy {verb} rejected: {response.message or "no reason given"}')
+    return {'active': active, 'message': str(response.message)}
 
 
 _HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
@@ -900,7 +987,8 @@ _HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     'start_session': _start_session,
     'stop_session': _stop_session,
     'start_episode': _start_episode,
-    'stop_episode': _stop_episode
+    'stop_episode': _stop_episode,
+    'set_policy_active': _set_policy_active
 }
 
 
@@ -1066,12 +1154,17 @@ def _is_closed_loop(runtime: 'RobotTwinRuntime') -> bool:
 
 
 def _execution_recorder(runtime: 'RobotTwinRuntime', session: Session) -> Callable[[Any], None]:
-    """이동이 실행을 시작하는 순간 세션에 궤적 길이와 시작 시각을 적는 콜백 (설계서 6.3 · 6.6 · 6.7).
+    """이동이 실행을 시작하는 순간 세션에 궤적 길이와 시작 timestamp를 적는 콜백 (설계서 6.3 · 6.6 · 6.7).
 
     MoveGroup 클라이언트가 계획을 끝내고 궤적을 넘기기 직전에 executor · 스트리밍 스레드에서 부른다.
     진행률 · 409 의 예상 잔여 시간 · 결과의 실제 소요 시간이 이 값에서 나온다.
     """
     def _on_start(info: Any) -> None:
+        # 식별자는 궤적 길이와 따로 적는다 — 길이가 비정상이라 시간 정보를 버려도, 어느 궤적을
+        # 실행했는지는 남아야 한다.
+        operation_id = getattr(info, 'operation_id', None)
+        if isinstance(operation_id, str) and operation_id:
+            runtime.sessions.update(session.id, operation_id=operation_id)
         duration = getattr(info, 'duration_sec', None)
         if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
             return
@@ -1083,13 +1176,25 @@ def _execution_recorder(runtime: 'RobotTwinRuntime', session: Session) -> Callab
 def _attach_durations(outputs: dict[str, Any], session: Session, executed_until: float) -> None:
     """``planned_duration_ms`` · ``actual_duration_ms`` 를 싣는다 (설계서 6.7).
 
-    실제 소요 시간은 실행 시작부터 실행 완료(백엔드가 끝을 보고한 시각)까지다 — 계획 시간과 정착
+    실제 소요 시간은 실행 시작부터 실행 완료(백엔드가 끝을 보고한 timestamp)까지다 — 계획 시간과 정착
     대기는 들어 있지 않다. 실행을 시작하지 않았으면(알림이 없었으면) 둘 다 싣지 않는다.
     """
     if session.planned_duration_ms is None or session.execution_started_at is None:
         return
     outputs['planned_duration_ms'] = session.planned_duration_ms
     outputs['actual_duration_ms'] = max(0, round((executed_until - session.execution_started_at) * 1000.0))
+
+
+def _attach_operation_id(outputs: dict[str, Any], session: Session) -> None:
+    """실행한 궤적의 ``operation_id`` 를 싣는다 — 모르면 싣지 않는다.
+
+    `_attach_durations` 와 나눈 이유: 그쪽은 실행 시작 알림이 없거나 궤적 길이가 비정상이면 일찍
+    돌아간다. 같은 함수에 넣으면 그때 식별자도 함께 사라진다. 수집 클라이언트는 이 값이 없으면
+    가릴 연산을 지목할 수 없으므로 그 에피소드를 실패로 닫는다
+    (docs/learning/바로잡기_시연_수집_설계.md §3.3 · §4.2).
+    """
+    if session.operation_id:
+        outputs['operation_id'] = session.operation_id
 
 
 # 정착 대기를 워치독 시한보다 이만큼 먼저 끝낸다(초). 결과를 만들 시간을 남겨, 대기가
@@ -1157,7 +1262,7 @@ def _motion_outputs(runtime: 'RobotTwinRuntime', *, closed_loop: bool,
     """이동 연산의 공통 ``outputs`` 를 만든다 (설계서 6.7).
 
     측정은 상태 캐시의 최신 스냅샷을 쓴다 — 별도 조회를 하지 않으므로 추가 지연이
-    없다. 다만 종료 시각과 정확히 일치하지 않으므로 ``measured_age_ms`` 로
+    없다. 다만 종료 시점과 정확히 일치하지 않으므로 ``measured_age_ms`` 로
     신선도를 함께 드러낸다. 정착 대기를 했으면 그 판정(또는 만료) 시점의 값이다.
     """
     outputs: dict[str, Any] = {'closed_loop': closed_loop}

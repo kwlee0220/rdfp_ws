@@ -18,7 +18,7 @@
 #
 # readiness_gate 가 `/isaac_joint_states` 의 첫 메시지를 기다린다. isaac_ready_timeout
 # (기본 60s) 안에 안 오면 launch 전체가 실패한다. 게이트를 CM 앞에 둔 이유는
-# `use_sim_time` 인데 `/clock` 이 없으면 controller_manager 가 시각 0 에서 멈추기
+# `use_sim_time` 인데 `/clock` 이 없으면 controller_manager 가 시간 0 에서 멈추기
 # 때문이다 — 에러 없이 멈춘다.
 #
 # **② 도메인을 맞춘다. `run_isaac_sim.sh` 는 기본 31 이다.**

@@ -18,9 +18,9 @@ JTC 스택과 JGPC 스택은 arm 명령의 메시지 타입이 서로 다르다.
     joint 이름은 ``joint_names`` 파라미터 또는 컨트롤러의 ``joints`` 파라미터 조회로
     확정한다.
 
-header.stamp 는 두 경우 모두 **수신 시각** 으로 채운다. JGPC 의
+header.stamp 는 두 경우 모두 **수신 timestamp** 으로 채운다. JGPC 의
 ``Float64MultiArray`` 에는 stamp 가 없어 달리 방법이 없고, JTC 쪽도 같은 규약을 써야
-두 스택의 데이터가 동일한 의미를 갖기 때문이다. 원본 발행 시각이 아니므로 DDS 전달
+두 스택의 데이터가 동일한 의미를 갖기 때문이다. 원본 발행 timestamp가 아니므로 DDS 전달
 지연이 포함된다.
 
 토픽 이름은 상대 이름으로 선언하므로 launch 에서 remap 한다.
@@ -112,8 +112,8 @@ class TargetJointCmdsPublisher(Node):
             self._sub = self.create_subscription(
                 JointTrajectory, input_topic, self._on_joint_trajectory, _DEFAULT_QUEUE_SIZE)
         elif self._source == _SOURCE_JOINT_STATE:
-            # 이미 JointState 이므로 재stamp 만 해서 흘린다. 명령 시각을 관측
-            # 시각과 같은 기준(수신 시점)으로 맞추기 위해 header 는 새로 찍는다.
+            # 이미 JointState 이므로 재stamp 만 해서 흘린다. 명령 timestamp를 관측
+            # timestamp와 같은 기준(수신 시점)으로 맞추기 위해 header 는 새로 찍는다.
             input_topic = _DEFAULT_JOINT_STATE_TOPIC
             self._sub = self.create_subscription(
                 JointState, input_topic, self._on_joint_state, _DEFAULT_QUEUE_SIZE)
@@ -218,8 +218,8 @@ class TargetJointCmdsPublisher(Node):
     def _on_float64_multi_array(self, msg: Float64MultiArray) -> None:
         """Float64MultiArray 를 JointState 로 변환해 발행한다.
 
-        배열에는 이름도 시각도 없으므로 이름은 조회/파라미터 값으로, stamp 는 수신
-        시각으로 채운다. velocity / effort 는 원본에 없으므로 빈 배열이다.
+        배열에는 이름도 timestamp도 없으므로 이름은 조회/파라미터 값으로, stamp 는 수신
+        timestamp로 채운다. velocity / effort 는 원본에 없으므로 빈 배열이다.
         """
         out = JointState()
         out.header.stamp = self.get_clock().now().to_msg()

@@ -1,10 +1,10 @@
 """관측 `qpos` 와 그리퍼 행동 (E2 · E4).
 
-ACT 샘플의 나머지 절반이다 — 팔 행동은 `motion_label` 이, 기준 시각열은 `frame_clock`
+ACT 샘플의 나머지 절반이다 — 팔 행동은 `motion_label` 이, 기준 timestamp 열은 `frame_clock`
 이 맡는다.
 
 ======================  ====================================================
-채널                    frame clock 시각 t 에서의 값
+채널                    frame clock timestamp t 에서의 값
 ======================  ====================================================
 팔 관측 (`/joint_states`)  t 에서 **선형 보간** (연속·조밀)
 그리퍼 관측 (`width`)      t 에 **가장 가까운** 샘플 (주기 발행)
@@ -51,7 +51,7 @@ class JointSeries:
     positions: tuple
 
     def at(self, t: float) -> tuple:
-        """시각 ``t`` 에서 **선형 보간**한 관절 위치.
+        """시점 ``t`` 에서 **선형 보간**한 관절 위치.
 
         범위 밖은 **양 끝 값을 유지한다**(Q8 결정) — 첫 프레임이 첫 관측보다 이르거나
         마지막 프레임이 마지막 관측보다 늦는 일이 실제로 생긴다(카메라와 관절이 다른
@@ -83,7 +83,7 @@ class GripperWidthSeries:
     widths: tuple
 
     def at(self, t: float) -> float:
-        """시각 ``t`` 에 **가장 가까운** 샘플의 폭.
+        """시점 ``t`` 에 **가장 가까운** 샘플의 폭.
 
         보간하지 않는 이유는 개폐가 계단에 가깝고(램프 구간이 짧다) 보간이 없는
         중간값을 만들기 때문이다. 샘플이 없으면 ``NaN`` 이다 — **0 을 돌려주면
@@ -109,7 +109,7 @@ class GripperCommandSeries:
     goals: tuple
 
     def at(self, t: float) -> str:
-        """시각 ``t`` 이전의 **마지막 명령을 0차 유지**한다.
+        """시점 ``t`` 이전의 **마지막 명령을 0차 유지**한다.
 
         심볼은 경유점이 아니라 **유지되는 의도 상태**다 — `grasp` 를 한 번 보내면
         다음 명령까지 쥐고 있는 것이 사실이다. (팔에서 0차 유지를 금지하는 것과
@@ -162,7 +162,9 @@ def load_joint_series(conn: Any, episode_id: int, topic: str, *,
     sql = ('SELECT j.stamp_sec, j.stamp_nanosec, j.joint_names, j.position '
            'FROM joint_states j JOIN topics t ON t.id = j.topic_id '
            'WHERE j.episode_id = %s AND t.topic_name = %s '
-           'ORDER BY j.stamp_sec, j.stamp_nanosec')
+           # stamp 가 같은 행의 순서를 정한다 — 적재 순서(= bag 기록 순서)다. 없으면 PostgreSQL 이
+           # 아무 순서로나 돌려줘, '같은 timestamp 의 마지막 값'(servo 설정값)이 실행마다 바뀐다.
+           'ORDER BY j.stamp_sec, j.stamp_nanosec, j.id')
     with conn.cursor() as cur:
         cur.execute(sql, (episode_id, topic))
         rows = cur.fetchall()

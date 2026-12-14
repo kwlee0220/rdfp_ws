@@ -116,7 +116,7 @@ def test_drops_frames_when_no_pair_ever_arrives(node):
 
 
 def test_zero_stamp_frames_get_the_reception_time(node):
-    """stamp 가 0 인 프레임은 정렬할 원본이 없어 수신 시각으로 내보낸다."""
+    """stamp 가 0 인 프레임은 정렬할 원본이 없어 수신 timestamp로 내보낸다."""
     sent = _capture(node)
     node._on_image(_image(0))
     assert len(sent) == 1

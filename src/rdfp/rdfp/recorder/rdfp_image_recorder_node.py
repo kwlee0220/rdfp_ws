@@ -974,7 +974,7 @@ class RdfpImageRecorderNode(Node):
         metadata: dict[str, Any] = {
             # **에피소드 키** — `/session` 의 IN_EPISODE 메시지 `header.stamp` 다.
             # 적재가 에피소드를 이 값으로 식별하므로(`sessions` 의 UNIQUE 키), 이것이
-            # 없으면 mp4 를 어느 에피소드에 붙일지 알 수 없다. **파일 이름의 시각과
+            # 없으면 mp4 를 어느 에피소드에 붙일지 알 수 없다. **파일 이름의 timestamp와
             # 다르다** — 이름은 벽시계이고 이 값은 스택 시계(sim time 이면 sim)다.
             'episode_key': {
                 'sec': self._start_ts // 1_000_000_000,

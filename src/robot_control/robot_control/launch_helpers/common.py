@@ -57,7 +57,7 @@ def build_moveit_config(joint_limits_file: Optional[str] = None,
 
     **URDF 는 `robot_control/description/` 의 포크를 쓴다.** moveit_resources 원본과
     링크·관절·한계·충돌형상이 완전히 같고(구조 비교로 확인), 더해지는 것은 inertial
-    12개와 `gazebo`/`isaac` 하드웨어 분기뿐이다. 원본을 쓰면 백엔드별 분기를 넣을
+    12개와 `isaac` 하드웨어 분기뿐이다. 원본을 쓰면 백엔드별 분기를 넣을
     자리가 없어 — 외부 패키지를 고칠 수는 없으므로 — 포크가 단일 출처가 된다.
 
     Args:

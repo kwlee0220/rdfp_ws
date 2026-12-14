@@ -16,7 +16,7 @@ import pytest
 from rdfp.dataset.export.frame_clock import FrameClock, FrameRef, ImageStream
 from rdfp.dataset.export import lerobot_v3
 from rdfp.dataset.export.lerobot_v3 import ImageGapError, export_lerobot_v3, grid_frames
-from rdfp.dataset.export.writer import ExportError
+from rdfp.dataset.export.writer import BuiltLabel, ExportError
 
 NS = 1_000_000_000
 
@@ -127,15 +127,18 @@ def fake_env(monkeypatch):
     m = lerobot_v3
     monkeypatch.setattr(m, '_lerobot', lambda: _FakeDataset)
     monkeypatch.setattr(m, 'load_frame_clock', lambda conn, ep, topic=None: clocks[ep])
+    monkeypatch.setattr(m, 'dataset_arm_joints', lambda *a, **kw: ('j1', 'j2'))
     monkeypatch.setattr(m, 'default_arm_joints', lambda *a, **kw: ('j1', 'j2'))
+    monkeypatch.setattr(m, 'trajectory_joint_names', lambda conn, ep: ('j1', 'j2'))
     monkeypatch.setattr(m, 'episode_backend', lambda conn, ep: None)
     monkeypatch.setattr(m, 'load_joint_series', lambda *a, **kw: None)
-    monkeypatch.setattr(m, '_build_label', lambda *a, **kw: (label, 0, 0, 0, ()))
+    monkeypatch.setattr(m, '_build_label', lambda *a, **kw: BuiltLabel(label, 0, 0, 0, 1, ()))
     monkeypatch.setattr(m, 'load_gripper_width', lambda conn, ep: None)
     monkeypatch.setattr(m, 'gripper_width_known', lambda conn, ids: True)
     monkeypatch.setattr(m, 'load_gripper_commands', lambda conn, ep: grip)
     monkeypatch.setattr(m, 'qpos', lambda joints, widths, t: (0.0, 0.0, 0.04))
     monkeypatch.setattr(m, '_task_label', lambda conn, ep: 'task')
+    monkeypatch.setattr(m, '_session_metadata', lambda conn, ep: {})
     monkeypatch.setattr(m, 'resolve_media', lambda path, roots: path)
     monkeypatch.setattr(m, '_ForwardDecoder', _FakeDecoder)
     monkeypatch.setattr(m.importlib.metadata, 'version', lambda name: '0.4.4')
@@ -153,6 +156,25 @@ def test_an_episode_over_the_skew_limit_is_excluded_and_the_rest_exported(fake_e
     assert _FakeDataset.created.frames_by_episode == [result['frames']]
     manifest = json.loads((out / 'manifest.json').read_text())
     assert manifest['excluded'][0]['reason'] == 'image_gap'
+
+
+def test_an_episode_without_usable_operations_is_excluded(fake_env, tmp_path, monkeypatch):
+    """R1 이 없는 에피소드(servo · teleop)는 export 전체를 멈추지 않고 **그것만** 빠진다.
+
+    남겨 두면 레이블이 내내 시작 자세라 "아무것도 하지 말라"를 정상처럼 가르친다.
+    """
+    label = types.SimpleNamespace(at=lambda t: (0.0, 0.0))
+    monkeypatch.setattr(lerobot_v3, 'trajectory_joint_names',
+                        lambda conn, ep: () if ep == 3 else ('j1', 'j2'))
+    monkeypatch.setattr(lerobot_v3, '_build_label', lambda conn, ep, *a, **kw: BuiltLabel(
+        label, 0, 0, 0, 0 if ep == 3 else 1, ()))
+    fake_env[3] = _clock([0.0, 0.1, 0.2, 0.3, 0.4])
+    out = tmp_path / 'lr'
+    result = export_lerobot_v3(None, [3, 2], out_dir=str(out), fps=10, max_skew_sec=0.2)
+    assert result['kept'] == [2]
+    assert result['excluded'] == [{'episode_id': 3, 'reason': 'no_usable_operation'}]
+    manifest = json.loads((out / 'manifest.json').read_text())
+    assert manifest['excluded'][0]['reason'] == 'no_usable_operation'
 
 
 def test_every_episode_over_the_limit_leaves_nothing(fake_env, tmp_path):
@@ -262,3 +284,38 @@ def test_gripper_width_known_compares_against_nan_explicitly():
     assert lerobot_v3.gripper_width_known(conn, (3, 4)) is False
     # PostgreSQL 은 NaN = NaN 을 참으로 본다 — `width = width` 같은 관용구로는 못 거른다.
     assert "'NaN'::float8" in cursor.sql and cursor.args == ([3, 4],)
+
+
+def test_an_episode_with_mixed_command_sources_is_excluded(fake_env, tmp_path, monkeypatch):
+    """트윈 연산과 servo 가 같은 시간에 팔을 몬 에피소드는 NPZ 와 같은 사유로 빠진다 (P1b)."""
+    label = types.SimpleNamespace(at=lambda t: (0.0, 0.0))
+    monkeypatch.setattr(lerobot_v3, '_build_label', lambda conn, ep, *a, **kw: BuiltLabel(
+        label, 0, 0, 0, 2, (), cross_source_overlap=1 if ep == 3 else 0))
+    fake_env[3] = _clock([0.0, 0.1, 0.2, 0.3, 0.4])
+    result = export_lerobot_v3(None, [3, 2], out_dir=str(tmp_path / 'lr'), fps=10,
+                               max_skew_sec=0.2)
+    assert result['kept'] == [2]
+    assert result['excluded'] == [{'episode_id': 3, 'reason': 'mixed_command_sources',
+                                   'count': 1}]
+
+
+@pytest.mark.parametrize('perturbation, excluded', [
+    ({'version': 1, 'masked_operations': ['op-p'], 'complete': True}, True),
+    ({'version': 1, 'masked_operations': [], 'complete': False}, True),
+    ({'version': 1, 'masked_operations': [], 'complete': True}, False)])
+def test_a_perturbed_episode_cannot_go_into_lerobot(fake_env, tmp_path, monkeypatch,
+                                                    perturbation, excluded):
+    """프레임마다 행동 하나뿐이라 섭동 연산을 가릴 수 없다 — 그대로 넣으면 빗나간 동작이 학습된다.
+
+    가릴 것이 없는 에피소드(확률로 깨끗하게 뽑힌 회차)는 그대로 들어간다.
+    """
+    fake_env[3] = _clock([0.0, 0.1, 0.2, 0.3, 0.4])
+    monkeypatch.setattr(lerobot_v3, '_session_metadata',
+                        lambda conn, ep: {'perturbation': perturbation} if ep == 3 else {})
+    result = export_lerobot_v3(None, [3, 2], out_dir=str(tmp_path / 'lr'), fps=10,
+                               max_skew_sec=0.2)
+    if excluded:
+        assert result['kept'] == [2]
+        assert result['excluded'][0]['reason'] == 'perturbation_unsupported_by_format'
+    else:
+        assert result['kept'] == [3, 2]

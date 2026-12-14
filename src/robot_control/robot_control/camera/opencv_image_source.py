@@ -94,7 +94,7 @@ class OpenCvImageSource(Ros2ImageSource):
     def read(self) -> Optional[Image]:
         """카메라에서 프레임을 읽어 sensor_msgs/Image 메시지로 변환하여 반환한다.
 
-        ``header.stamp`` 는 생성자에 전달된 ``Clock`` 의 현재 시각으로,
+        ``header.stamp`` 는 생성자에 전달된 ``Clock`` 의 현재 시간으로,
         ``header.frame_id`` 는 ``frame_id`` 파라미터 값으로 채운다.
 
         Returns:

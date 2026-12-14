@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""`/output/panda_joint` 의 수신 공백을 **벽시계 시각과 함께** 찍는다.
+"""`/output/panda_joint` 의 수신 공백을 **벽시계 timestamp와 함께** 찍는다.
 
 `fb_checkup` 은 정지 횟수·합계만 내고 각 정지가 *언제* 일어났는지는 안 준다.
-Player.log 의 `[SolverTCPConnector] ... 뒤처짐` 줄과 시각으로 맞춰 보려면
+Player.log 의 `[SolverTCPConnector] ... 뒤처짐` 줄과 timestamp로 맞춰 보려면
 정지마다 시작·끝이 필요해서 따로 만들었다.
 
     ./fb_stall_when.py 150          # 150초 관측, 공백 0.3s 이상을 정지로 본다

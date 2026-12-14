@@ -8,7 +8,7 @@
 | JGPC 스택(`panda_mock_jgpc` · 펑션베이)에서 움직인다 / 명령을 직접 스트리밍한다 — **JGPC 전용 내용은 전부 여기** | [move_group_jgpc_client_user_guide.md](move_group_jgpc_client_user_guide.md) |
 | 텔레옵·replay 에서 servo 를 켜고 상태를 확인한다 | [servo_client_user_guide.md](servo_client_user_guide.md) |
 | **그리퍼** — 코드에서 쓴다 (명령 발행 · 상태 구독 · 성공 판정) / 필드의 뜻 (`width` / `stalled` / `at_goal`) | [gripper_node_design.md](gripper_node_design.md) **§5** / §2 |
-| mock · Gazebo · Isaac 에서 그리퍼 노드를 띄우고 파라미터를 맞춘다 / 액션 서버 계층을 파고든다 | [gripper_action_node_guide.md](gripper_action_node_guide.md) (§9 가 액션 서버 노트) |
+| mock · Isaac 에서 그리퍼 노드를 띄우고 파라미터를 맞춘다 / 액션 서버 계층을 파고든다 | [gripper_action_node_guide.md](gripper_action_node_guide.md) (§9 가 액션 서버 노트) |
 | 펑션베이(Robotiq 2F)에서 같은 일을 한다 | [robotiq_2f_gripper_node_guide.md](robotiq_2f_gripper_node_guide.md) |
 | **카메라** — 노드 셋 중 무엇을 쓸지 고른다 / `camera_node` · `image_capture_node` 를 띄운다 | [camera_nodes_guide.md](camera_nodes_guide.md) §0 / §A · §B |
 | 이미지 토픽을 창에 띄운다 | [camera_nodes_guide.md](camera_nodes_guide.md) §C |
@@ -61,7 +61,7 @@
               │  ← gripper_action_node_guide §9            │
               ▼                                            ▼
      ros2_control 컨트롤러                        시뮬레이터 (컨트롤러 없음)
-     mock · Gazebo · Isaac                        펑션베이
+     mock · Isaac                                 펑션베이
 ```
 
 **세 가지만 기억한다.**

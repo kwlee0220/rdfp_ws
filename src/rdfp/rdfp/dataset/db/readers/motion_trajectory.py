@@ -11,7 +11,7 @@ class MotionTrajectoryReader(ReaderBase):
     """motion_trajectories 행을 MotionTrajectory 메시지로 복원한다.
 
     `header.stamp` 는 **t₀**(궤적의 0초)이고, 안쪽 `trajectory.header` 는 비운다 —
-    시각을 두 곳에 두면 어느 쪽이 t₀ 인지 모호해진다(메시지 계약).
+    timestamp를 두 곳에 두면 어느 쪽이 t₀ 인지 모호해진다(메시지 계약).
     """
 
     select_cols = ('stamp_sec', 'stamp_nanosec', 'operation_id',

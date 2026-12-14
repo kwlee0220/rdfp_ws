@@ -145,7 +145,7 @@ variables:
   # (derived 소스는 아직 배선되지 않아 NO_DATA 로 보고된다 — 설계서 9장)
 
   # scene 안의 물체 상태. 백엔드별 발행 노드(mock 은 `mock_scene_state_node`)가 planning
-  # scene / Gazebo / Isaac 을 각자 변환해 하나의 토픽으로 낸다 — 트윈은 어느 백엔드인지
+  # scene / Isaac / 펑션베이를 각자 변환해 하나의 토픽으로 낸다 — 트윈은 어느 백엔드인지
   # 모른다.
   #
   # **`durability: transient_local` 필수** — 원본이 TRANSIENT_LOCAL 이라 volatile 로

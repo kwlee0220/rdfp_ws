@@ -2,8 +2,8 @@
 <!--
   moveit_resources_panda_description 의 panda.urdf 를 포크하여 각 링크에
   `<inertial>` 을 추가한 버전이다. 원본은 플래닝/시각화용이라 inertial 이
-  전혀 없어 Gazebo 물리 시뮬레이션이 불가능하므로, 물리 백엔드(Gazebo /
-  Isaac)용으로 질량/관성을 보강한다.
+  전혀 없어 물리 시뮬레이션이 불가능하므로, 물리 백엔드(Isaac)용으로
+  질량/관성을 보강한다.
 
   - 링크/조인트 이름·기구학(origin/axis/limit)은 원본과 100% 동일하게 유지한다
     (SRDF / kinematics.yaml / ros2_controllers.yaml 의 `panda_*` 이름 계약 보존).
@@ -206,8 +206,8 @@
         <axis xyz="0 0 1" />
         <limit effort="12" lower="-2.9671" upper="2.9671" velocity="2.8710" />
     </joint>
-    <!-- panda_link8 은 고정 플랜지다. fixed joint 의 child 라 Gazebo 가 부모로
-         lumping 하므로 작은 질량만 부여해 0-질량 경고를 피한다. -->
+    <!-- panda_link8 은 고정 플랜지다. fixed joint 의 child 라 물리 시뮬레이터가
+         부모로 합치는(lumping) 경우가 많으므로 작은 질량만 부여해 0-질량 경고를 피한다. -->
     <link name="panda_link8">
         <inertial>
             <origin rpy="0 0 0" xyz="0 0 0" />

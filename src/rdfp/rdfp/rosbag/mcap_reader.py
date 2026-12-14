@@ -26,7 +26,7 @@ class TimedMessage(NamedTuple):
     topic: str             # 토픽 이름 (예: '/ee_pose_publisher/ee_pose')
     type_name: str         # 메시지 타입 (예: 'geometry_msgs/msg/PoseStamped')
     msg: Any               # mcap_ros2 가 동적 생성한 메시지 인스턴스
-    log_time_ns: int       # rosbag 에 기록된 시각 (참고용)
+    log_time_ns: int       # rosbag 에 기록된 timestamp (참고용)
 
 
 def iter_split_messages(split_path: str | Path, *,

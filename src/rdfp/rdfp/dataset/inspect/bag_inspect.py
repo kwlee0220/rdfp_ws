@@ -174,7 +174,7 @@ class _McapSummary:
 
 
 def _summarize_mcaps(paths: Sequence[Path]) -> _McapSummary:
-    """MCAP 파일들의 summary 섹션만 읽어 토픽 · 수 · 시각을 합친다 (메시지는 안 푼다).
+    """MCAP 파일들의 summary 섹션만 읽어 토픽 · 수 · timestamp를 합친다 (메시지는 안 푼다).
 
     summary 가 없는 파일(쓰다 끊긴 파일)은 세지 못하므로 `note` 에 적는다 — 0 이 '비었다'로
     읽히면 안 된다.

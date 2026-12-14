@@ -98,7 +98,7 @@ def _qos() -> QoSProfile:
 
 
 class Checkup(Node):
-    """관측 대상 토픽을 모두 구독해 수신 시각·스탬프·마지막 메시지를 모은다."""
+    """관측 대상 토픽을 모두 구독해 수신 timestamp·스탬프·마지막 메시지를 모은다."""
 
     def __init__(self):
         super().__init__('fb_checkup')
@@ -141,7 +141,7 @@ class Checkup(Node):
     def _make_cb(self, topic: str):
         def cb(msg):
             now = self.get_clock().now().nanoseconds * 1e-9
-            # ``/clock`` 은 ``header`` 가 없다 — sim 시각 자체가 스탬프 자리에 온다.
+            # ``/clock`` 은 ``header`` 가 없다 — sim time 자체가 스탬프 자리에 온다.
             # 그 덕에 아래 [3] 표가 '경과시간 vs 벽시계' 를 나란히 보여 준다.
             src = msg.clock if isinstance(msg, Clock) else msg.header.stamp
             self.rows[topic].append((now, src.sec + src.nanosec * 1e-9))

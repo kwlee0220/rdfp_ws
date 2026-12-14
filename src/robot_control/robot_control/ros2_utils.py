@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Optional, TypeVar
 
 import threading
 import time
 
 import rclpy
+from rclpy.client import Client
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
@@ -210,7 +212,7 @@ def check_timeout_and_get_remains(start_time: float, timeout: float) -> float:
     """경과 시간을 확인하고 남은 시간을 반환한다.
 
     Args:
-        start_time: ``time.monotonic()`` 으로 기록한 시작 시각.
+        start_time: ``time.monotonic()`` 으로 기록한 시작 timestamp.
         timeout: 허용된 총 시간(초).
 
     Returns:
@@ -223,3 +225,159 @@ def check_timeout_and_get_remains(start_time: float, timeout: float) -> float:
     if remains <= 0:
         raise TimeoutError(f'Operation timed out (timeout={timeout:.3f}s)')
     return remains
+
+
+# 조회 서비스의 응답을 기다리다 같은 요청을 다시 보내기까지의 간격(초).
+QUERY_RESEND_INTERVAL_SEC = 2.0
+
+
+def call_query_with_resend(
+    node: Node,
+    client: Client,
+    request: Any,
+    timeout_sec: float,
+    what: str,
+    *,
+    externally_spun: bool = False,
+    resend_interval_sec: float = QUERY_RESEND_INTERVAL_SEC,
+) -> Any:
+    """상태를 바꾸지 않는 조회 서비스를 부르고, 응답이 없으면 같은 클라이언트로 다시 보낸다.
+
+    새로 만든 클라이언트의 첫 요청은 응답을 잃을 수 있다. ``wait_for_service`` 는
+    클라이언트가 서버를 찾았는지만 보고, 서버가 클라이언트의 응답 수신자를 찾았는지는 보지
+    않는다. Humble 의 FastDDS 서버는 그 연결을 최대 100 ms 만 기다린 뒤 응답을 보내 버리므로,
+    발견이 느린 호스트(WSL 실측: ``wait_for_service`` 250~1250 ms)에서는 응답이 받을 곳 없이
+    사라지고 future 가 영영 끝나지 않는다. mock 스택의 ``/move_group/get_parameters`` 에서 새
+    프로세스의 첫 요청이 3~7 % 로 그랬고, 같은 클라이언트로 다시 보낸 요청은 매번 바로 왔다.
+
+    **상태를 바꾸는 서비스에는 쓰면 안 된다** — 다시 보낸 요청이 두 번 실행될 수 있다.
+
+    Args:
+        node: spin 및 로깅에 사용할 rclpy Node.
+        client: 서비스 클라이언트. 호출 전에 ``wait_for_service`` 를 마쳐 두는 것이 좋다.
+        request: 보낼 요청.
+        timeout_sec: 전체 대기 한도(초).
+        what: 로그에 표시할 작업 설명 문자열.
+        externally_spun: 다른 스레드의 executor 가 Node 를 spin 중이면 ``True``
+            (콜백만 기다린다). ``False`` 면 직접 spin 한다.
+        resend_interval_sec: 응답이 없을 때 다시 보내기까지의 간격(초).
+
+    Returns:
+        응답. 서비스가 예외로 끝나면 로그를 남기고 ``None`` (``await_future_spin`` 과 같다).
+
+    Raises:
+        TimeoutError: ``timeout_sec`` 안에 어느 요청의 응답도 오지 않았을 때.
+    """
+    started = time.monotonic()
+    deadline = started + timeout_sec
+    pending: list[rclpy.Future] = []
+    # 어느 요청이든 응답이 오면 끝나는 Future — 첫 요청의 응답이 늦게 와도 그것을 쓴다.
+    any_done = rclpy.Future()
+    arrived = threading.Event()
+
+    def _on_done(future: rclpy.Future) -> None:
+        if not any_done.done():
+            any_done.set_result(future)
+        arrived.set()
+
+    try:
+        while not any_done.done():
+            now = time.monotonic()
+            if now >= deadline:
+                node.get_logger().error(
+                    f'Timeout while waiting for {what} ({len(pending)} request(s) sent)')
+                raise TimeoutError(f'Timed out waiting for {what}: timeout={timeout_sec}s')
+            future = client.call_async(request)
+            pending.append(future)
+            future.add_done_callback(_on_done)
+            wait = min(deadline, now + resend_interval_sec) - now
+            if externally_spun:
+                arrived.wait(timeout=wait)
+            else:
+                # spin_once 를 짧게 되풀이하면 안 된다 — 매번 준비된 콜백 하나만 처리하고 구독이
+                # 늘 앞에 서므로, 고빈도 토픽을 구독하는 노드에서 응답 처리가 밀려 굶는다.
+                rclpy.spin_until_future_complete(node, any_done, timeout_sec=wait)
+        done = any_done.result()
+        if len(pending) > 1:
+            node.get_logger().warning(
+                f'{what}: answered after {len(pending)} request(s) '
+                f'({time.monotonic() - started:.1f}s) — an earlier response was lost')
+        exception = done.exception()
+        if exception is not None:
+            node.get_logger().error(f'{what} failed with exception: {exception}')
+            return None
+        return done.result()
+    finally:
+        for future in pending:
+            if not future.done():
+                client.remove_pending_request(future)
+
+
+def call_query_with_resend_async(
+    node: Node,
+    client: Client,
+    request: Any,
+    timeout_sec: float,
+    what: str,
+    *,
+    resend_interval_sec: float = QUERY_RESEND_INTERVAL_SEC,
+) -> rclpy.Future:
+    """:func:`call_query_with_resend` 의 비동기 버전 — 응답(또는 예외)으로 끝나는 Future 를 돌려준다.
+
+    Node 가 다른 곳에서 spin 중이어야 한다. 다시 보내기는 steady 시계 타이머가 하므로
+    ``use_sim_time`` 노드에서 sim 시계가 멈춰 있어도 돈다. 서비스가 아직 발견되지 않았어도
+    부를 수 있다 — 그때 나간 요청은 버려지고 다음 다시 보내기가 맡는다.
+
+    **상태를 바꾸는 서비스에는 쓰면 안 된다** — 다시 보낸 요청이 두 번 실행될 수 있다.
+    """
+    result = rclpy.Future()
+    started = time.monotonic()
+    pending: list[rclpy.Future] = []
+    lock = threading.Lock()
+    timer = None
+
+    def _finish(value: Any = None, exc: Optional[BaseException] = None) -> None:
+        with lock:
+            if result.done():
+                return
+            if timer is not None:
+                timer.cancel()
+                node.destroy_timer(timer)
+            for future in pending:
+                if not future.done():
+                    client.remove_pending_request(future)
+            if exc is not None:
+                result.set_exception(exc)
+            else:
+                result.set_result(value)
+        if len(pending) > 1 and exc is None:
+            node.get_logger().warning(
+                f'{what}: answered after {len(pending)} request(s) '
+                f'({time.monotonic() - started:.1f}s) — an earlier response was lost')
+
+    def _on_response(future: rclpy.Future) -> None:
+        exception = future.exception()
+        if exception is not None:
+            _finish(exc=exception)
+        else:
+            _finish(value=future.result())
+
+    def _send() -> None:
+        future = client.call_async(request)
+        pending.append(future)
+        future.add_done_callback(_on_response)
+
+    def _on_timer() -> None:
+        if result.done():
+            return
+        if time.monotonic() - started >= timeout_sec:
+            node.get_logger().error(
+                f'Timeout while waiting for {what} ({len(pending)} request(s) sent)')
+            _finish(exc=TimeoutError(f'Timed out waiting for {what}: timeout={timeout_sec}s'))
+            return
+        _send()
+
+    timer = node.create_timer(resend_interval_sec, _on_timer,
+                              clock=Clock(clock_type=ClockType.STEADY_TIME))
+    _send()
+    return result

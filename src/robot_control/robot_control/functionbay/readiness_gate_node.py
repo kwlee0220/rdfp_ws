@@ -1,6 +1,6 @@
 """시뮬레이터 기동 완료를 기다렸다가 종료하는 게이트 노드.
 
-mock / Gazebo 백엔드는 `panda_hand_controller` spawner 가 종료되는 것을 "백엔드가
+mock / Isaac 백엔드는 `panda_hand_controller` spawner 가 종료되는 것을 "백엔드가
 준비됨" 신호로 쓰고, launch 가 `OnProcessExit` 로 상위 노드를 spawn 한다
 (`launch_helpers/controller_startup.py`). 펑션베이는 ros2_control 을 쓰지 않아
 spawner 자체가 없으므로 그 신호를 만들 주체가 필요하다.

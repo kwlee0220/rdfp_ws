@@ -1,0 +1,402 @@
+"""ACT 추론 노드 (P1) — 카메라 프레임마다 정책을 돌려 앞으로의 관절 목표 열을 낸다.
+
+설계: docs/learning/추론기_배치_스택_구성.md, 앙상블: docs/learning/Temporal_Ensembling_설명.md.
+
+흐름(활성 상태에서 프레임 하나)::
+
+    프레임 stamp t_i ─▶ qpos(t_i) 보간 ─▶ 정책 chunk (정규화)
+        ─▶ planner 에 넣음 (슬롯 = stamp 격자) ─▶ 슬롯 n0+Δ … 의 목표 열
+        ─▶ 지난 점(τ ≤ now) 제외 ─▶ 역정규화 ─▶ ~/arm_targets · ~/gripper_cmd
+
+**출력은 팔을 움직이지 않는다.** ``~/arm_targets`` 는 비공개 토픽이고, 그것을 JTC 로 넘기는 것은
+어댑터(P2)의 일이다 — 관절 한계 클램핑 · 스텝당 변화량 제한 같은 안전 가드도 P2 에 있다.
+``~/gripper_cmd`` 도 비공개다 — 그리퍼를 실제로 움직이려면 ``/gripper_cmds`` 로 remap 한다.
+
+``~/arm_targets`` (``trajectory_msgs/JointTrajectory``) 의 시간 규약:
+``header.stamp`` = 프레임 stamp ``t_i``, 점 k 의 목표 timestamp = ``header.stamp +
+time_from_start``. 이미 지난 점은 싣지 않는다. 다점 궤적이라 다음 메시지가 올 때까지 쓸
+목표가 들어 있다(발행 트리거 — 스택 구성 문서 §4.1).
+
+서비스 ``~/enable`` (``std_srvs/SetBool``): ``true`` 면 P3 대조를 통과했을 때만 켜고, 켤 때마다
+정책 · planner · 그리퍼 래치를 비운다(회차 시작). ``false`` 면 끈다. 켜진 지
+``max_duration_sec`` 가 지나면 스스로 끈다. 상태는 ``~/active`` (TRANSIENT_LOCAL) 로 낸다.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+import statistics
+import sys
+import time
+
+import numpy as np
+import rclpy
+from builtin_interfaces.msg import Duration
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rdfp_msgs.msg import GripperCommand, GripperState
+from sensor_msgs.msg import Image, JointState
+from std_msgs.msg import Bool
+from std_srvs.srv import SetBool
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+from robot_control.backends import get_backend
+from robot_control.camera.qos import (
+    image_qos, publisher_reliabilities, choose_reliability, ready_to_subscribe, validate_setting)
+
+from .checkpoint import MetadataError, build_deploy_spec, check_deploy, load_checkpoint_info
+from .observation import FrameRateMeter, GripperWidthBuffer, JointStateBuffer, ObservationError, rgb_from_image
+from .planner import GripperLatch, NonMonotonicFrameError, OffGridError, make_planner
+
+
+def _stamp_sec(stamp) -> float:
+    return stamp.sec + stamp.nanosec * 1e-9
+
+
+def _duration(sec: float) -> Duration:
+    """초를 ``Duration`` 으로 바꾼다. 정수 나노초로 먼저 반올림한다.
+
+    소수부만 반올림하면 1.9999999999 s 가 (1 s, 1e9 ns) → ``% 1e9`` 로 (1 s, 0) 이 되어 1 초를
+    잃는다 — 격자 시간의 부동소수 오차로 실제로 났고, 다점 궤적의 시간이 뒤로 가서 메시지째 거부됐다.
+    """
+    total = int(round(max(0.0, sec) * 1e9))
+    return Duration(sec=total // 1_000_000_000, nanosec=total % 1_000_000_000)
+
+
+class ActInferenceNode(Node):
+
+    def __init__(self) -> None:
+        super().__init__('act_inference')
+        self._declare_parameters()
+        p = self.get_parameter
+        self.backend = p('backend').value or ''
+        if self.backend:
+            self._follow_profile_clock()
+
+        self.info = load_checkpoint_info(p('checkpoint_dir').value)
+        spec = self.info.spec
+        self.delta_sec = float(p('delta_sec').value)
+        self.step_sec = float(p('step_sec').value)
+        self.horizon_steps = int(p('horizon_steps').value)
+        self.max_duration_sec = float(p('max_duration_sec').value)
+        self.camera_hz_tol = float(p('camera_hz_tol').value)
+        self.log_every = int(p('log_every').value)
+        self.camera_topic = p('camera_topic').value or spec.camera_topic
+        self.reliability_setting = validate_setting(p('image_reliability').value)
+
+        # torch · lerobot 은 여기서 처음 import 된다 (policy_runner 참조).
+        from .policy_runner import ActPolicyRunner
+        t0 = time.perf_counter()
+        self.runner = ActPolicyRunner(self.info, device=p('device').value)
+        self.runner.warmup(int(p('warmup_iterations').value))
+        self.get_logger().info(
+            f'checkpoint loaded: {self.info.path} (step {self.info.step}, chunk {self.runner.chunk_size}, '
+            f'image {self.runner.image_shape}, state {self.runner.state_dim}, action {self.runner.action_dim}) '
+            f'in {time.perf_counter() - t0:.1f}s')
+        n_arm = len(spec.arm_joints)
+        n_grip = len(spec.gripper_symbols)
+        if self.runner.action_dim != n_arm + n_grip:
+            raise ValueError(f'action dim {self.runner.action_dim} != arm {n_arm} + gripper {n_grip}')
+        if self.runner.state_dim != n_arm + 1:
+            raise ValueError(f'state dim {self.runner.state_dim} != arm {n_arm} + gripper width 1')
+
+        self.planner = make_planner(
+            p('mode').value, chunk_len=self.runner.chunk_size, step=self.step_sec, delta=self.delta_sec,
+            ensemble_coeff=float(p('ensemble_coeff').value), chunk_exec_steps=int(p('chunk_exec_steps').value))
+        self.mode = p('mode').value
+        self.latch = GripperLatch(spec.gripper_symbols)
+        self.joints = JointStateBuffer(spec.arm_joints)
+        self.widths = GripperWidthBuffer()
+        self.meter = FrameRateMeter(int(p('camera_hz_window').value))
+
+        self.active = False
+        self.active_since: Optional[float] = None
+        self._p3_logged = False
+        self._stats = {'lag_ms': [], 'infer_ms': [], 'points': [], 'skipped_points': 0, 'frames': 0,
+                       'unused_frames': 0}
+
+        self.arm_pub = self.create_publisher(JointTrajectory, '~/arm_targets', 10)
+        self.grip_pub = self.create_publisher(GripperCommand, '~/gripper_cmd', 10)
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                             reliability=ReliabilityPolicy.RELIABLE)
+        self.active_pub = self.create_publisher(Bool, '~/active', latched)
+        self._publish_active()
+
+        self.create_subscription(JointState, p('joint_states_topic').value, self._on_joint_state, 50)
+        self.create_subscription(GripperState, p('gripper_states_topic').value, self._on_gripper_state, 10)
+        self.create_service(SetBool, '~/enable', self._on_enable)
+        self.create_timer(0.5, self._on_watchdog)
+        self._image_sub = None
+        self._probe_timer = self.create_timer(0.5, self._try_subscribe_image)
+        self._try_subscribe_image()
+        self.get_logger().info(
+            f'ready (mode {self.mode}, horizon {self.horizon_steps} steps, camera {self.camera_topic}, '
+            f'outputs ~/arm_targets ~/gripper_cmd) — call ~/enable to start')
+
+    # ----- 파라미터 · 시계 ------------------------------------------------------
+
+    def _declare_parameters(self) -> None:
+        self.declare_parameter('checkpoint_dir', '')
+        self.declare_parameter('device', 'cuda')
+        self.declare_parameter('mode', 'ensemble')               # ensemble (b) | chunk (c)
+        self.declare_parameter('ensemble_coeff', 0.01)
+        self.declare_parameter('chunk_exec_steps', 10)
+        self.declare_parameter('horizon_steps', 10)
+        self.declare_parameter('delta_sec', 0.1)
+        self.declare_parameter('step_sec', 0.1)
+        self.declare_parameter('camera_topic', '')               # 비우면 학습 규약의 토픽
+        self.declare_parameter('image_reliability', 'reliable')  # reliable | best_effort | auto
+        self.declare_parameter('joint_states_topic', 'joint_states')
+        self.declare_parameter('gripper_states_topic', 'gripper_states')
+        self.declare_parameter('backend', '')
+        self.declare_parameter('camera_hz_window', 30)
+        self.declare_parameter('camera_hz_tol', 0.2)
+        self.declare_parameter('max_duration_sec', 60.0)         # 0 이면 끄지 않는다
+        self.declare_parameter('warmup_iterations', 3)
+        self.declare_parameter('log_every', 50)
+        if not self.get_parameter('checkpoint_dir').value:
+            raise ValueError('parameter checkpoint_dir is required')
+
+    def _follow_profile_clock(self) -> None:
+        """백엔드 프로파일이 sim 시계면 ``use_sim_time`` 을 켠다.
+
+        프레임 stamp 와 ``now`` 가 같은 시계여야 목표 timestamp 계산(``τ − now``)이 성립한다.
+        명시해 켠 경우는 그대로 둔다(``teleop_keyboard`` 와 같은 규칙).
+        """
+        if not get_backend(self.backend).use_sim_time:
+            return
+        if self.get_parameter('use_sim_time').value:
+            return
+        self.set_parameters([Parameter('use_sim_time', Parameter.Type.BOOL, True)])
+        self.get_logger().info(f'use_sim_time enabled from the {self.backend} profile')
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    # ----- 구독 -----------------------------------------------------------------
+
+    def _try_subscribe_image(self) -> None:
+        """영상 구독 — ``auto`` 는 발행자가 보일 때까지 미룬다(레코더 · 뷰어와 같은 규칙).
+
+        Isaac 카메라(raw 0.9 MB)는 RELIABLE 로 받아야 한다 — BEST_EFFORT 면 같은 호스트의 공유
+        메모리 경로에서 절반 가까이 잃는다(isaac_카메라_프레임_손실_조사.md). 큐 깊이는 1(최신
+        한 장)이다 — 추론이 늦으면 밀린 프레임 대신 최신 것을 쓴다.
+        """
+        if self._image_sub is not None:
+            return
+        publishers = publisher_reliabilities(self, self.camera_topic)
+        if not ready_to_subscribe(self.reliability_setting, publishers):
+            return
+        reliability = choose_reliability(self.reliability_setting, publishers)
+        self._image_sub = self.create_subscription(Image, self.camera_topic, self._on_image,
+                                                   image_qos(reliability, 1))
+        self._probe_timer.cancel()
+        self.get_logger().info(f'subscribed {self.camera_topic} ({reliability}, depth 1)')
+
+    def _on_joint_state(self, msg: JointState) -> None:
+        self.joints.push(_stamp_sec(msg.header.stamp), msg.name, msg.position)
+
+    def _on_gripper_state(self, msg: GripperState) -> None:
+        self.widths.push(_stamp_sec(msg.header.stamp), msg.width)
+
+    # ----- 활성화 · P3 -----------------------------------------------------------
+
+    def _p3_check(self) -> tuple:
+        """(통과 여부, 메시지). 실측 주기는 최근 ``camera_hz_window`` 프레임에서 낸다."""
+        if not self.meter.ready:
+            return False, (f'camera rate not measured yet ({self.camera_topic}: need '
+                           f'{self.meter.window} frames)')
+        deploy = build_deploy_spec(self.info.spec, delta_sec=self.delta_sec, step_sec=self.step_sec,
+                                   camera_topic=self.camera_topic, camera_hz=self.meter.hz(),
+                                   backend=self.backend)
+        try:
+            warnings = check_deploy(self.info.spec, deploy, camera_hz_tol=self.camera_hz_tol)
+        except MetadataError as exc:
+            return False, str(exc)
+        note = f'P3 passed (camera {deploy.camera_hz:.2f} Hz vs train {self.info.spec.camera_hz:.2f} Hz)'
+        return True, '; '.join([note] + warnings)
+
+    def _on_enable(self, request: SetBool.Request, response: SetBool.Response) -> SetBool.Response:
+        if not request.data:
+            self._deactivate('disabled by request')
+            response.success, response.message = True, 'disabled'
+            return response
+        ok, message = self._p3_check()
+        if not ok:
+            self.get_logger().warning(f'enable refused: {message}')
+            response.success, response.message = False, message
+            return response
+        if not len(self.joints):
+            response.success, response.message = False, 'no joint_states received yet'
+            return response
+        # 쉬던 GPU 의 첫 호출은 지연 예산(100 ms)을 넘는다(실측 110~140 ms) — 켜기 전에 치른다.
+        # warmup 이 끝에서 정책을 reset 한다.
+        self.runner.warmup(1)
+        self.planner.reset()
+        self.latch.reset()
+        self.active = True
+        self.active_since = self._now()
+        self._reset_stats()
+        self._publish_active()
+        self.get_logger().info(f'enabled — {message}')
+        response.success, response.message = True, message
+        return response
+
+    def _deactivate(self, reason: str) -> None:
+        if not self.active:
+            return
+        self.active = False
+        self.active_since = None
+        self._publish_active()
+        self._log_stats(final=True)
+        self.get_logger().info(f'inactive: {reason}')
+
+    def _publish_active(self) -> None:
+        self.active_pub.publish(Bool(data=self.active))
+
+    def _on_watchdog(self) -> None:
+        if not self._p3_logged and self.meter.ready:
+            self._p3_logged = True
+            ok, message = self._p3_check()
+            if ok:
+                self.get_logger().info(message)
+            else:
+                self.get_logger().error(f'enable will be refused: {message}')
+        if (self.active and self.max_duration_sec > 0 and self.active_since is not None
+                and self._now() - self.active_since >= self.max_duration_sec):
+            self._deactivate(f'max_duration_sec ({self.max_duration_sec:.0f}s) reached')
+
+    # ----- 프레임 → 목표 ---------------------------------------------------------
+
+    def _on_image(self, msg: Image) -> None:
+        t_frame = _stamp_sec(msg.header.stamp)
+        self.meter.push(t_frame)
+        if not self.active:
+            return
+        try:
+            if not self.planner.wants(t_frame):
+                self._stats['unused_frames'] += 1
+                return
+        except OffGridError as exc:
+            self.get_logger().error(f'{exc} — stopping')
+            self._deactivate('frame stamp off grid')
+            return
+        try:
+            rgb = rgb_from_image(msg.encoding, msg.height, msg.width, msg.step, msg.data)
+            qpos = np.asarray(self.joints.at(t_frame) + (self.widths.at(t_frame),), dtype=np.float32)
+        except ObservationError as exc:
+            self.get_logger().warning(f'frame skipped: {exc}', throttle_duration_sec=2.0)
+            return
+
+        t0 = time.perf_counter()
+        try:
+            chunk = self.runner.predict(rgb, qpos)
+        except ValueError as exc:
+            self.get_logger().error(f'inference failed: {exc} — stopping')
+            self._deactivate('inference failed')
+            return
+        infer_ms = (time.perf_counter() - t0) * 1000.0
+
+        try:
+            n0 = self.planner.add(t_frame, chunk)
+        except NonMonotonicFrameError as exc:
+            # 같은 프레임이 두 번 왔거나 순서가 바뀐 것이면 버린다. sim 시계가 되감겼으면
+            # 모든 슬롯이 틀리므로 멈춘다(Isaac 재시작).
+            if self.planner.grid.t_ref is not None and t_frame < self.planner.grid.t_ref:
+                self.get_logger().error(f'{exc}: clock went back — stopping')
+                self._deactivate('clock went back')
+            else:
+                self.get_logger().warning(f'frame dropped: {exc}')
+            return
+        except OffGridError as exc:
+            self.get_logger().error(f'{exc} — stopping')
+            self._deactivate('frame stamp off grid')
+            return
+
+        first = self.planner.first_target_slot(n0)
+        targets = self.planner.targets(first, self.horizon_steps)
+        self.planner.drop_before(first)
+        now = self._now()
+        future = [(n, v) for n, v in targets if self.planner.grid.time(n) > now]
+        self._stats['skipped_points'] += len(targets) - len(future)
+        if not future:
+            self.get_logger().warning(f'no future target (frame lag {(now - t_frame) * 1000:.0f} ms)',
+                                      throttle_duration_sec=2.0)
+            self._record(now - t_frame, infer_ms, 0)
+            return
+
+        values = self.runner.unnormalize(np.stack([v for _, v in future]))
+        self._publish_arm(msg.header.stamp, t_frame, [n for n, _ in future], values)
+        n_arm = len(self.info.spec.arm_joints)
+        symbol = self.latch.update(values[0, n_arm:])
+        if symbol is not None:
+            cmd = GripperCommand(goal=symbol)
+            cmd.header.stamp = self.get_clock().now().to_msg()
+            self.grip_pub.publish(cmd)
+            self.get_logger().info(f'gripper -> {symbol}')
+        self._record(self._now() - t_frame, infer_ms, len(future))
+
+    def _publish_arm(self, stamp, t_frame: float, slots: list, values: np.ndarray) -> None:
+        n_arm = len(self.info.spec.arm_joints)
+        traj = JointTrajectory()
+        traj.header.stamp = stamp
+        traj.joint_names = list(self.info.spec.arm_joints)
+        for n, row in zip(slots, values):
+            point = JointTrajectoryPoint()
+            point.positions = [float(x) for x in row[:n_arm]]
+            point.time_from_start = _duration(self.planner.grid.time(n) - t_frame)
+            traj.points.append(point)
+        self.arm_pub.publish(traj)
+
+    # ----- 지연 통계 ---------------------------------------------------------------
+
+    def _reset_stats(self) -> None:
+        self._stats = {'lag_ms': [], 'infer_ms': [], 'points': [], 'skipped_points': 0, 'frames': 0,
+                       'unused_frames': 0}
+
+    def _record(self, lag_sec: float, infer_ms: float, points: int) -> None:
+        s = self._stats
+        s['frames'] += 1
+        s['lag_ms'].append(lag_sec * 1000.0)
+        s['infer_ms'].append(infer_ms)
+        s['points'].append(points)
+        if self.log_every > 0 and s['frames'] % self.log_every == 0:
+            self._log_stats(final=False)
+
+    def _log_stats(self, final: bool) -> None:
+        """지연 요약. lag = 프레임 stamp → 발행(노드 시계), infer = 정책 호출(벽시계)."""
+        s = self._stats
+        if not s['frames']:
+            return
+        lag, infer = s['lag_ms'], s['infer_ms']
+        self.get_logger().info(
+            f"{'session' if final else 'running'} stats: frames {s['frames']} "
+            f"(unused {s['unused_frames']}), lag ms median {statistics.median(lag):.1f} max {max(lag):.1f}, "
+            f"infer ms median {statistics.median(infer):.1f} max {max(infer):.1f}, "
+            f"points median {statistics.median(s['points']):.0f}, skipped past points {s['skipped_points']}")
+
+
+def main(args: Optional[list] = None) -> None:
+    rclpy.init(args=args)
+    node: Optional[ActInferenceNode] = None
+    try:
+        node = ActInferenceNode()
+    except Exception as exc:
+        print(f'[FATAL] ActInferenceNode init failed: {exc}', file=sys.stderr)
+        rclpy.try_shutdown()
+        sys.exit(1)
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

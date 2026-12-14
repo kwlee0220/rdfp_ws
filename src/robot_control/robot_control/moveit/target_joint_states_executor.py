@@ -28,7 +28,7 @@ class TargetJointStatesExecutor(Node):
     - 출력: JointTrajectory (예: MoveIt! 의 FollowJointTrajectoryAction 입력)
 
     출력 `JointTrajectory` 의 `points` 는 입력 메시지의 단일 point 를 원소로
-    갖는 길이 1 리스트로 채워진다. `header.stamp` 는 현재 시각으로, `frame_id`
+    갖는 길이 1 리스트로 채워진다. `header.stamp` 는 현재 시간으로, `frame_id`
     는 입력 메시지의 값을 복사한다.
 
     `TargetJointStates` 스키마에는 `joint_names` 필드가 없으므로 ROS 2 파라미터

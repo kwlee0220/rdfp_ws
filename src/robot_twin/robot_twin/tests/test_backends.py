@@ -219,9 +219,17 @@ class _FakeVariables:
 
 
 class _FakePublisher:
-    def __init__(self, on_publish: Any = None) -> None:
+    def __init__(self, on_publish: Any = None, subscribers: Any = 1) -> None:
         self.published: list[Any] = []
         self._on_publish = on_publish
+        # 정수면 늘 그 값, 리스트면 조회마다 하나씩 꺼낸다(마지막 값은 유지).
+        self._subscribers = subscribers
+
+    def get_subscription_count(self) -> int:
+        if isinstance(self._subscribers, list):
+            return (self._subscribers.pop(0) if len(self._subscribers) > 1
+                    else self._subscribers[0])
+        return self._subscribers
 
     def publish(self, msg: Any) -> None:
         self.published.append(msg)
@@ -436,3 +444,42 @@ def test_joint_names_are_not_checked_against_the_group() -> None:
 def test_velocity_scaling_type_is_checked() -> None:
     with pytest.raises(ValueError):
         validate_inputs('move_to_joints', {'joints': VALID, 'velocity_scaling': 'fast'})
+
+
+def test_command_waits_for_the_subscriber_before_publishing(fake_command: None) -> None:
+    """**매칭 전에 낸 명령은 사라진다** — 구독자가 붙은 뒤에 낸다.
+
+    실측(2026-12-09): 트윈 기동 0.28 초 뒤의 첫 `open` 이 그리퍼 노드에 닿지 않아
+    12 초 `at_goal` 시간 초과로만 드러났다.
+    """
+    from robot_twin.backends import _send_gripper_command
+
+    entry = _FakeEntry(_FakeSnapshot(1, goal='', width=0.08, stalled=False, at_goal=False))
+    seen: list[int] = []
+
+    def _arrive() -> None:
+        seen.append(len(publisher.published))
+        entry.snapshot = _FakeSnapshot(2, goal='open', width=0.08, stalled=False,
+                                       at_goal=True)
+
+    publisher = _FakePublisher(on_publish=_arrive, subscribers=[0, 0, 0, 1])
+    outputs = _send_gripper_command(_FakeRuntime(publisher, entry), GRIPPER_OP,
+                                    label='open', timeout=1.0)
+
+    assert outputs['at_goal'] is True
+    assert publisher.published == [{'label': 'open'}]
+    assert publisher._subscribers == [1], '구독자가 붙기 전에는 내지 않아야 한다'
+
+
+def test_missing_gripper_node_is_named_not_reported_as_at_goal_timeout(
+        fake_command: None) -> None:
+    """구독자가 끝내 없으면 **그 이유로** 실패하고 아무것도 내지 않는다."""
+    from robot_twin.backends import _send_gripper_command
+
+    entry = _FakeEntry(_FakeSnapshot(1, goal='', width=0.08, stalled=False, at_goal=False))
+    publisher = _FakePublisher(subscribers=0)
+
+    with pytest.raises(TimeoutError, match='nobody subscribes'):
+        _send_gripper_command(_FakeRuntime(publisher, entry), GRIPPER_OP,
+                              label='open', timeout=0.1)
+    assert publisher.published == []

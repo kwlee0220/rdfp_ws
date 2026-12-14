@@ -1,10 +1,10 @@
-"""frame clock — 카메라 프레임 시각의 열 (E1).
+"""frame clock — 카메라 프레임 timestamp 의 열 (E1).
 
-**카메라 프레임 하나가 학습 샘플 하나다** (수집 설계 D7). 모든 채널을 이 시각열에
+**카메라 프레임 하나가 학습 샘플 하나다** (수집 설계 D7). 모든 채널을 이 timestamp 열에
 맞춰 재표본화한다 — 팔 관측은 보간, 팔 행동은 레이블 함수 평가, 그리퍼는 0차 유지.
 
-기준 시각의 출처는 **적재된 `image_frames` 의 stamp** 이고, 그 값은 레코더가 남긴
-sidecar 에서 왔다(I4). 그래서 시각과 영상이 같은 근거를 갖는다 — ``frame_index`` 가
+기준 timestamp의 출처는 **적재된 `image_frames` 의 stamp** 이고, 그 값은 레코더가 남긴
+sidecar 에서 왔다(I4). 그래서 timestamp와 영상이 같은 근거를 갖는다 — ``frame_index`` 가
 곧 mp4 안의 프레임 번호다.
 
 **고정 fps 격자를 쓰지 않는 이유**는 카메라 간격이 흔들리기 때문이다. 펑션베이는
@@ -42,7 +42,7 @@ class FrameRef:
 
     @property
     def t(self) -> float:
-        """초 단위 시각. 레이블 함수(`plan(τ)`)가 받는 값이다."""
+        """초 단위 timestamp. 레이블 함수(`plan(τ)`)가 받는 값이다."""
         return self.stamp_ns / NS
 
 
@@ -67,7 +67,7 @@ class FrameClock:
     Attributes:
         episode_id: `sessions.id`.
         stream: 시계를 준 영상.
-        frames: 프레임 열. **시각 오름차순**이다.
+        frames: 프레임 열. **timestamp 오름차순**이다.
         episode_start_ns / episode_end_ns: 에피소드 경계. 뒤엣것은 chunk 의
             ``is_pad`` 판정에 쓴다 — 레이블 함수에 그대로 넘긴다.
     """
@@ -88,7 +88,7 @@ class FrameClock:
 
     @property
     def taus(self) -> tuple:
-        """프레임 시각(초)만 뽑은 열."""
+        """프레임 timestamp(초)만 뽑은 열."""
         return tuple(f.t for f in self.frames)
 
     def interval_stats(self) -> dict:
@@ -130,7 +130,7 @@ def load_frame_clock(conn: Any, episode_id: int, *,
     Raises:
         FrameClockError: 영상이 없거나, 카메라가 여럿인데 ``topic`` 을 안 줬거나,
             준 토픽이 그 에피소드에 없을 때. **아무거나 고르지 않는다** — 카메라마다
-            시각이 달라 조용히 다른 시계를 쓰면 영상과 레이블의 위상이 어긋난다.
+            timestamp가 달라 조용히 다른 시계를 쓰면 영상과 레이블의 위상이 어긋난다.
     """
     topics = available_clock_topics(conn, episode_id)
     if not topics:
@@ -182,7 +182,7 @@ def arm_action_chunks(clock: FrameClock, label: Any, *, k: int, step: float,
     이것이 ACT 샘플의 ``action.arm`` 부분이다 — 관측(`qpos`)과 그리퍼는 E2 · E4 다.
 
     Args:
-        clock: 기준 시각열.
+        clock: 기준 timestamp 열.
         label: :class:`~rdfp.dataset.export.motion_label.PlanLabel`.
             **``episode_end=clock.episode_end`` 로 만들어야** ``is_pad`` 가 선다.
         k / step / delta: chunk 모양. 값은 학습 비교로 정한다(ACT 문서 §9 의 1).

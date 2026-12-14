@@ -6,7 +6,7 @@ ROS executor 스레드의 구독 콜백이 스냅샷을 만들어 참조 하나�
 찢어진 중간 상태를 볼 수 없다.
 
 배치 조회만 락으로 감싼다. 다만 이 락은 **읽는 순간에 여러 변수가 서로 뒤섞이지
-않게** 할 뿐이며, 각 값의 생성 시각을 맞춰 주지 않는다 (설계서 5.4).
+않게** 할 뿐이며, 각 값의 생성 timestamp를 맞춰 주지 않는다 (설계서 5.4).
 
 ROS 구독을 생성할 때 rclpy가 필요하다. 캐시·상태 처리 코드는 ROS 없이도 import할 수 있다.
 """
@@ -167,7 +167,7 @@ class VariableEntry:
             None if projection is None
             else PROJECTIONS.get(projection) or _unwired_projection(projection))
         # 정적 소스 전용. `fetch_lock` 은 동시 조회를 하나로 합치고(single-flight),
-        # `retry_after` 는 실패 후 재시도 가능 시각을 담는다. 두 값 모두
+        # `retry_after` 는 실패 후 재시도 가능 시점을 담는다. 두 값 모두
         # `VariableCache` 가 다룬다.
         self.fetch_lock = threading.Lock()
         self.retry_after: float = 0.0
@@ -315,7 +315,7 @@ class VariableCache:
         """구독 콜백을 만든다 — 스냅샷 생성 후 참조 하나만 교체한다."""
 
         def _on_message(msg: Any) -> None:
-            # 수신 시각은 반드시 여기서(콜백에서) 찍는다. HTTP 스레드에서 계산하면
+            # 수신 timestamp는 반드시 여기서(콜백에서) 찍는다. HTTP 스레드에서 계산하면
             # 응답 지연이 age 에 섞인다. 또한 wall clock 을 쓴다 — msg.header.stamp
             # 는 use_sim_time 환경에서 다른 시계다 (설계서 4.2).
             entry.snapshot = Snapshot(msg=msg, received_at=self._clock(), gen=self._gen.next())
@@ -543,7 +543,7 @@ class VariableCache:
 
 
 def _iso_utc(epoch_sec: float) -> str:
-    """epoch 초를 ISO8601 UTC 문자열로 바꾼다 (트윈이 찍는 시각 전용)."""
+    """epoch 초를 ISO8601 UTC 문자열로 바꾼다 (트윈이 찍는 timestamp 전용)."""
     from datetime import datetime, timezone
     return datetime.fromtimestamp(epoch_sec, tz=timezone.utc).isoformat().replace('+00:00', 'Z')
 

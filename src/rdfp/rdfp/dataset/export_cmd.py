@@ -9,6 +9,16 @@ ros2 run rdfp export --config dataset_config.yaml --out /data/rdfp/datasets/v2_o
 ```
 
 `--result` 는 작업 판정(`sessions.success`)으로 고른다 — 기본 선택과 `--episodes` 둘 다에 걸린다.
+`--demonstration-source twin,teleop_keyboard` 는 시연 출처(`sessions.metadata->>'demonstration_source'`)로
+고른다 — 키가 없는 에피소드는 `unknown` 이며 그것을 적어야만 들어간다. 고른 조건과 출처별 건수는
+`manifest.selection` 에 남는다.
+**평가 롤아웃(`policy`)은 출처를 고르지 않아도 뺀다** — 학습된 정책이 움직인 에피소드라 시연이
+아니다. 넣으려면 `--demonstration-source policy` 처럼 이름으로 적는다. 뺀 건수는
+`manifest.selection.demonstration_source.excluded_by_default` 에 남는다.
+`--source-ratio twin=1,teleop_keyboard=1` 은 출처를 고르면서 **비율을 맞춘다** — 많은 쪽을 덜어 내고
+(복제하지 않는다), 비율을 지키는 범위에서 가장 많이 남긴다. 덜어 낼 에피소드는 `--source-ratio-seed`
+로 무작위 추출한다(같은 시드면 같은 선택). export 가 신뢰할 수 없는 에피소드를 빼면 비율이 틀어질
+수 있어, 끝난 뒤 실제 출처별 건수를 다시 세어 어긋나면 알린다.
 **`none` 은 판정 없음이며 실패가 아니다**(텔레오퍼레이션 등). 실패 에피소드도 유효한 학습
 데이터라 기본은 거르지 않는다(스키마 주석).
 
@@ -35,10 +45,14 @@ from typing import Optional, Sequence
 import argparse
 import importlib.util
 import logging
+import math
 import os
+import random
 import shlex
 import sys
 
+from ..episode_metadata import (DEMONSTRATION_SOURCE_KEY, DEMONSTRATION_SOURCES, NON_DEMONSTRATION_SOURCES,
+                                SOURCE_UNKNOWN)
 from .cli_common import (add_common_args, add_config_arg,
                          configure_logging, load_dataset_or_fail, resolve_config_path)
 from .db.connection import open_connection
@@ -90,6 +104,121 @@ def filter_by_result(conn, ids: list, result: Optional[str]) -> list:
     return [i for i in ids if i in keep]
 
 
+#: `--demonstration-source` 가 받는 값. `unknown` 은 키가 없는 에피소드(규약 이전 · 출처를 안 남긴 생산자).
+SOURCE_CHOICES: tuple[str, ...] = (*DEMONSTRATION_SOURCES, *NON_DEMONSTRATION_SOURCES, SOURCE_UNKNOWN)
+
+
+def parse_sources(spec: Optional[str]) -> Optional[list]:
+    """`twin,teleop_keyboard` 를 목록으로. 비면 `None`(거르지 않는다). 모르는 값은 거부한다."""
+    if not spec:
+        return None
+    sources = [s.strip() for s in spec.split(',') if s.strip()]
+    unknown = [s for s in sources if s not in SOURCE_CHOICES]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f'unknown demonstration source(s) {unknown}; choose from {list(SOURCE_CHOICES)}')
+    return sources
+
+
+def episode_sources(conn, ids: list) -> dict:
+    """에피소드 id → 시연 출처. 키가 없으면 `unknown` — **`twin` 으로 짐작하지 않는다.**"""
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT id, metadata->>'{DEMONSTRATION_SOURCE_KEY}' FROM sessions "
+                    'WHERE id = ANY(%s)', (list(ids),))
+        found = {r[0]: r[1] for r in cur.fetchall()}
+    return {i: found.get(i) or SOURCE_UNKNOWN for i in ids}
+
+
+def filter_by_source(conn, ids: list, allowed: Optional[list]) -> tuple:
+    """`ids` 중 출처가 `allowed` 인 것만 남긴다 (순서 유지).
+
+    Returns:
+        `(kept, counts)` — `counts` 는 **거르기 전** 출처별 건수다. `allowed` 가 없으면 거르지
+        않고 건수만 센다(manifest 에 남긴다).
+    """
+    sources = episode_sources(conn, ids)
+    counts: dict = {}
+    for source in sources.values():
+        counts[source] = counts.get(source, 0) + 1
+    if not allowed:
+        return list(ids), counts
+    return [i for i in ids if sources[i] in allowed], counts
+
+
+def parse_ratio(spec: Optional[str]) -> Optional[dict]:
+    """`twin=1,teleop_keyboard=2` 를 `{출처: 가중치}` 로. 비면 `None`.
+
+    가중치는 양의 유한 실수다 — 0 은 "빼라"는 뜻인데 그러면 그 출처를 적지 않으면 된다.
+    """
+    if not spec:
+        return None
+    ratio: dict = {}
+    for item in (x.strip() for x in spec.split(',')):
+        if not item:
+            continue
+        name, sep, value = item.partition('=')
+        name = name.strip()
+        if not sep:
+            raise argparse.ArgumentTypeError(f'{item!r}: expected SOURCE=WEIGHT')
+        if name not in SOURCE_CHOICES:
+            raise argparse.ArgumentTypeError(
+                f'unknown demonstration source {name!r}; choose from {list(SOURCE_CHOICES)}')
+        if name in ratio:
+            raise argparse.ArgumentTypeError(f'source {name!r} given twice')
+        try:
+            weight = float(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f'{item!r}: weight is not a number') from None
+        if not math.isfinite(weight) or weight <= 0:
+            raise argparse.ArgumentTypeError(f'{item!r}: weight must be a positive number')
+        ratio[name] = weight
+    return ratio or None
+
+
+def ratio_targets(counts: dict, ratio: dict) -> dict:
+    """출처별로 남길 건수 — 비율을 지키는 범위에서 가장 많이.
+
+    가장 모자란 출처가 정하는 배율 ``k = min(n_s / w_s)`` 에 가중치를 곱해 내림한다. 복제하지 않으므로
+    어떤 출처도 가진 것보다 많이 남지 않는다.
+
+    Raises:
+        ValueError: 비율에 적은 출처의 에피소드가 하나도 없을 때 — 그 비율은 맞출 수 없다.
+    """
+    empty = [s for s in ratio if not counts.get(s)]
+    if empty:
+        raise ValueError(f'no episode from {", ".join(empty)} — the ratio cannot be met')
+    scale = min(counts[s] / w for s, w in ratio.items())
+    # 1e-9 — 3 × (2/3) 처럼 부동소수점이 정수 바로 아래로 떨어지는 것을 막는다.
+    return {s: int(math.floor(scale * w + 1e-9)) for s, w in ratio.items()}
+
+
+def balance_by_ratio(ids: list, sources: dict, ratio: dict, seed: int) -> tuple:
+    """`ids` 를 출처 비율에 맞춰 덜어 낸다 (순서 유지).
+
+    Args:
+        ids: 후보 — 모두 `ratio` 에 적힌 출처여야 한다(먼저 :func:`filter_by_source` 로 거른다).
+        sources: 에피소드 id → 출처 (:func:`episode_sources`).
+        ratio: 출처 → 가중치 (:func:`parse_ratio`).
+        seed: 덜어 낼 에피소드를 고르는 난수 시드. 출처마다 따로 섞으므로 한 출처의 후보가
+            바뀌어도 다른 출처의 선택은 그대로다.
+
+    Returns:
+        `(kept, targets)` — `targets` 는 출처별로 남긴 건수.
+
+    Raises:
+        ValueError: :func:`ratio_targets` 와 같다.
+    """
+    pools: dict = {}
+    for i in ids:
+        pools.setdefault(sources[i], []).append(i)
+    targets = ratio_targets({s: len(p) for s, p in pools.items()}, ratio)
+    chosen: set = set()
+    for source, target in targets.items():
+        pool = sorted(pools[source])
+        chosen.update(random.Random(f'{seed}:{source}').sample(pool, target))
+    return [i for i in ids if i in chosen], targets
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog='export', description='적재된 에피소드를 ACT 학습 샘플 트리로 내보낸다 (E7).')
@@ -99,6 +228,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--episodes', help='예: 1-3,7. 생략하면 영상이 있는 에피소드 전부')
     p.add_argument('--result', choices=tuple(_RESULT_SQL),
                    help='작업 판정으로 고른다 (none = 판정 없음 — 실패가 아니다). 생략하면 거르지 않는다')
+    sources = p.add_mutually_exclusive_group()
+    sources.add_argument('--demonstration-source', type=parse_sources, metavar='SRC[,SRC…]',
+                         help=f'시연 출처로 고른다 ({", ".join(SOURCE_CHOICES)}). 주면 출처 키가 없는 '
+                              f'에피소드는 {SOURCE_UNKNOWN} 을 함께 적어야 들어간다. 생략하면 거르지 않되 '
+                              f'평가 롤아웃({", ".join(NON_DEMONSTRATION_SOURCES)})은 뺀다')
+    sources.add_argument('--source-ratio', type=parse_ratio, metavar='SRC=W[,SRC=W…]',
+                         help='시연 출처를 고르면서 비율을 맞춘다 (예: twin=1,teleop_keyboard=1). 많은 쪽을 '
+                              '무작위로 덜어 내고 복제하지 않는다. 적지 않은 출처는 빠진다')
+    p.add_argument('--source-ratio-seed', type=int, default=0,
+                   help='--source-ratio 가 덜어 낼 에피소드를 고르는 난수 시드 (기본 0)')
     p.add_argument('--label', choices=(LABEL_PLAN, LABEL_COMMAND), default=LABEL_PLAN,
                    help='관절-계획(기본) 또는 관절-명령(비교 기준, 단일 백엔드만)')
     p.add_argument('--chunk-len', type=int, default=20,
@@ -111,7 +250,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--joint-topic', default=DEFAULT_JOINT_TOPIC)
     p.add_argument('--command-topic', default=DEFAULT_COMMAND_TOPIC)
     p.add_argument('--keep-untrustworthy', action='store_true',
-                   help='이벤트가 없어 정상 종료로 **가정한** 에피소드도 통계에 넣는다')
+                   help='기본 제외 에피소드도 통계에 넣는다 — 이벤트가 없어 정상 종료로 '
+                        '**가정한** 연산이 있거나(assumed_full_duration), 레이블이 쓸 연산이 '
+                        '하나도 없거나(no_usable_operation), 트윈 연산과 servo 설정값이 같은 '
+                        '시간에 팔을 몬(mixed_command_sources) 에피소드')
     p.add_argument('--copy-media', action='store_true',
                    help='mp4 를 트리 안 videos/ 로 복사한다 (manifest.media_root=dataset) — '
                         '학습 기계로 옮길 때 recordings 디렉터리를 따로 챙기지 않아도 된다')
@@ -120,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
                         '샘플링한다. lerobot==0.4.4 가 있는 파이썬에서 돌린다)')
     p.add_argument('--fps', type=int, default=10, help='lerobot_v3: 격자 fps (실측 주기를 보고 고른다)')
     p.add_argument('--max-skew-sec', type=float, default=0.2,
-                   help='lerobot_v3: 격자 시각과 영상 프레임의 최대 시차 — 넘는 에피소드는 제외하고 manifest 의 excluded 에 남긴다')
+                   help='lerobot_v3: 격자 timestamp와 영상 프레임의 최대 시차 — 넘는 에피소드는 제외하고 manifest 의 excluded 에 남긴다')
     floor = p.add_argument_group(
         'Sim2Real 바닥 보정 (floor)',
         f'--floor-ref 를 주면 영상에 바닥 색상 보정을 적용한다. 알고리즘은 ETRI-Sim2Real_transfer 저장소에서 '
@@ -246,6 +388,51 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                 if not ids:
                     LOG.error('no episode with result=%s — nothing to export', args.result)
                     return 1
+            ratio = args.source_ratio
+            allowed = list(ratio) if ratio else args.demonstration_source
+            kept, counts = filter_by_source(conn, ids, allowed)
+            source_selection: dict = {'allowed': allowed, 'counts_before': counts}
+            rollouts = {s: counts[s] for s in NON_DEMONSTRATION_SOURCES if counts.get(s)}
+            if not allowed and rollouts:
+                # **평가 롤아웃은 학습 데이터가 아니다** — 출처를 고르지 않았으면 뺀다. 적어야 들어간다.
+                # filter_by_source 에 넘기지 않는다 — 남길 출처가 없으면 빈 목록이 '거르지 않음'이 된다.
+                sources_of = episode_sources(conn, ids)
+                kept = [i for i in ids if sources_of[i] not in rollouts]
+                print(f'left out {sum(rollouts.values())} non-demonstration episode(s) '
+                      f'({_format_counts(rollouts)}) — name the source in --demonstration-source to include')
+                source_selection['excluded_by_default'] = rollouts
+                if not kept:
+                    LOG.error('only non-demonstration episodes (%s) — nothing to export', _format_counts(rollouts))
+                    return 1
+            sources: dict = {}
+            if ratio:
+                sources = episode_sources(conn, kept)
+                try:
+                    kept, targets = balance_by_ratio(kept, sources, ratio, args.source_ratio_seed)
+                except ValueError as exc:
+                    LOG.error('--source-ratio %s: %s (%s)', _format_ratio(ratio), exc,
+                              _format_counts(counts))
+                    return 1
+                print(f'--source-ratio {_format_ratio(ratio)} (seed {args.source_ratio_seed}): '
+                      f'{len(kept)} of {len(ids)} episode(s) kept ({_format_counts(targets)}; '
+                      f'before: {_format_counts(counts)})')
+                if not kept:
+                    LOG.error('the ratio leaves no episode — nothing to export')
+                    return 1
+                source_selection.update(ratio=ratio, seed=args.source_ratio_seed,
+                                        counts_selected=targets)
+            elif allowed:
+                # **조용히 빼지 않는다** — 출처별 건수까지 보여야 '모름'이 빠진 것이 보인다.
+                print(f'--demonstration-source {",".join(allowed)}: {len(kept)} of {len(ids)} '
+                      f'episode(s) kept ({_format_counts(counts)})')
+                if not kept:
+                    LOG.error('no episode from %s — nothing to export', ','.join(allowed))
+                    return 1
+            elif counts.get(SOURCE_UNKNOWN):
+                LOG.info('%d episode(s) have no demonstration_source (%s)', counts[SOURCE_UNKNOWN],
+                         _format_counts(counts))
+            ids = kept
+            selection = {'result': args.result, 'demonstration_source': source_selection}
             LOG.info('exporting %d episode(s) as %s', len(ids), args.label)
             if args.format == 'lerobot_v3':
                 from .export.lerobot_v3 import export_lerobot_v3
@@ -256,12 +443,14 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                     joint_topic=args.joint_topic, command_topic=args.command_topic,
                     media_roots=cfg.mp4_roots(),
                     skip_untrustworthy=not args.keep_untrustworthy,
-                    media_filter=media_filter)
+                    media_filter=media_filter, selection=selection)
                 conn.rollback()
                 print(f'{len(result["kept"])} episode(s), {result["frames"]} frame(s) '
                       f'-> {args.out} (LeRobot v3 @ {args.fps} fps)')
                 for item in result['excluded']:
                     print(f'  excluded: episode {item["episode_id"]} ({item["reason"]})')
+                if ratio:
+                    _report_final_mix(ratio, sources, result['kept'], source_selection)
                 return 0
             meta, lines = export_dataset(
                 conn, ids, out_dir=args.out, label=args.label,
@@ -273,7 +462,7 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                 recordings_dir=cfg.recordings_dir,
                 skip_untrustworthy=not args.keep_untrustworthy,
                 copy_media=args.copy_media, media_roots=cfg.mp4_roots(),
-                media_filter=media_filter)
+                media_filter=media_filter, selection=selection)
             conn.rollback()   # 읽기만 했다
     except ExportError as exc:
         LOG.error('%s', exc)
@@ -285,17 +474,50 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
     print(f'{len(meta.episodes)} episode(s), {meta.samples} sample(s) -> {args.out}')
     print(f'  camera {meta.spec.camera_hz:.2f} Hz (measured) '
           f'· chunk_len {meta.spec.chunk_len} · label {meta.spec.label}')
-    dropped = [e.episode_id for e in lines if not e.trustworthy]
-    if dropped:
-        # **조용히 빼지 않는다** — 가정으로 만든 레이블이 섞였는지는 사람이 알아야 한다.
-        print(f'  excluded (assumed full duration): {dropped}')
+    # **조용히 빼지 않는다** — 무엇을 왜 뺐는지는 사람이 알아야 한다.
+    dropped: dict = {}
+    for e in lines:
+        if not e.trustworthy:
+            dropped.setdefault(e.exclusion_reason, []).append(e.episode_id)
+    verb = 'kept despite' if args.keep_untrustworthy else 'excluded'
+    for reason, episode_ids in dropped.items():
+        print(f'  {verb} ({reason}): {episode_ids}')
     for note in meta.notes:
         print(f'  note: {note}')
+    if args.source_ratio:
+        _report_final_mix(args.source_ratio, sources, meta.episodes, source_selection)
     return 0
 
 
-__all__ = ['LEROBOT_PYTHON_ENV', 'build_parser', 'cmd_export', 'filter_by_result', 'floor_options', 'main',
-           'reexec_for_lerobot']
+def _format_counts(counts: dict) -> str:
+    return ', '.join(f'{source} {n}' for source, n in sorted(counts.items()))
+
+
+def _format_ratio(ratio: dict) -> str:
+    return ','.join(f'{source}={w:g}' for source, w in ratio.items())
+
+
+def _report_final_mix(ratio: dict, sources: dict, kept: Sequence, selection: dict) -> bool:
+    """export 가 끝난 뒤 실제로 들어간 출처별 건수를 본다. 비율에서 벗어났으면 경고하고 False.
+
+    export 는 신뢰할 수 없는 에피소드(`assumed_full_duration` · `no_usable_operation` …)나 영상 시차가
+    큰 에피소드를 스스로 뺀다 — 고른 뒤에 빠지므로 비율이 틀어질 수 있다. **조용히 넘기지 않는다.**
+    """
+    final: dict = {}
+    for i in kept:
+        final[sources[i]] = final.get(sources[i], 0) + 1
+    selected = selection.get('counts_selected', {})
+    if final == {s: n for s, n in selected.items() if n}:
+        return True
+    LOG.warning('--source-ratio %s: export excluded episodes after selection — the mix is %s, '
+                'selected %s; the ratio is no longer exact (see manifest excluded)',
+                _format_ratio(ratio), _format_counts(final), _format_counts(selected))
+    return False
+
+
+__all__ = ['LEROBOT_PYTHON_ENV', 'SOURCE_CHOICES', 'build_parser', 'cmd_export', 'episode_sources',
+           'balance_by_ratio', 'filter_by_result', 'filter_by_source', 'floor_options', 'main',
+           'parse_ratio', 'parse_sources', 'ratio_targets', 'reexec_for_lerobot']
 
 
 if __name__ == '__main__':

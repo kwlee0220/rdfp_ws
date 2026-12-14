@@ -71,6 +71,12 @@ class GripperProfile:
         # 시뮬레이터의 그리퍼 서보는 계단 지령을 자기 최대 속도로 쫓아가므로, 천천히
         # 물리려면 지령 자체를 나눠 보내야 한다 — `fb_gripper.set_span` 이 쓰던 방식이다.
         self.command_ramp_sec: float = float(raw.get('command_ramp_sec', 0.0))
+        # **닫을 때만** 쓰는 램프 시간. 0 이면 `command_ramp_sec` 을 따른다.
+        self.close_ramp_sec: float = float(raw.get('close_ramp_sec', 0.0))
+        for key in ('command_ramp_sec', 'close_ramp_sec'):
+            value = getattr(self, key)
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f'{path}: {key}={value} 는 0 이상의 유한값이어야 한다')
 
         # 합본 관절 토픽(`MMR-Build_261120`~)에서 그리퍼 관절을 고르는 **이름과 순서**.
         # 어댑터(`fb_topic_adapter`)가 이 순서로 `/output/gripper_joint` 를 내고, 명령 배열의

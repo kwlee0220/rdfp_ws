@@ -15,8 +15,8 @@ class MotionTrajectoryWriter(WriterBase):
     **연산마다 한 행이고 궤적 전체가 그 한 행에 들어간다.** 경유점마다 행을 나누지
     않는 이유는 scene_objects 와 같다 — reader 계약이 row 1개 → 메시지 1개다.
 
-    ⚠️ `stamp` 는 발행 시각이 아니라 **궤적의 0초가 시작된 시각(t₀)** 이다. export 가
-    `t₀ + points[i].t` 로 경유점의 절대 시각을 만들므로, 이 값이 틀리면 학습 레이블이
+    ⚠️ `stamp` 는 발행 timestamp가 아니라 **궤적의 0초가 시작된 시점(t₀)** 이다. export 가
+    `t₀ + points[i].t` 로 경유점의 절대 timestamp를 만들므로, 이 값이 틀리면 학습 레이블이
     통째로 밀린다.
     """
 

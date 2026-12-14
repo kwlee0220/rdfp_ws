@@ -267,7 +267,7 @@ class EpisodeSummary:
     unpaired_events: int = 0
     #: 녹화본(세션 디렉터리 이름). ``None`` 이면 출처를 기록하기 전에 적재돼 아직 연결 안 됐다.
     source_id: Optional[str] = None
-    #: 출처를 나중에 연결했나 (시작 · 종료 시각 일치로만 연결했다는 뜻).
+    #: 출처를 나중에 연결했나 (시작 · 종료 timestamp 일치로만 연결했다는 뜻).
     adopted: bool = False
     #: 동적 매핑 테이블의 행 수 (테이블 → 행). 메시지 행 합에 더한다.
     dynamic_rows: dict = field(default_factory=dict)

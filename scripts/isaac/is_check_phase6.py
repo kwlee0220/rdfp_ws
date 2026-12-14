@@ -221,7 +221,7 @@ class Phase6Checker(Node):
         """
         msg = GripperCommand()
         # **stamp 를 반드시 채운다.** 데이터셋 적재는 `header.stamp` 로 정렬·창 필터를
-        # 하므로(`rosbag/mcap_reader.iter_split_messages`), 비워 두면 시각 0 으로 기록돼
+        # 하므로(`rosbag/mcap_reader.iter_split_messages`), 비워 두면 timestamp 0 으로 기록돼
         # **에피소드 창 밖으로 떨어진다** — rosbag 에는 남지만 DB 에는 안 들어간다.
         # 실측으로 그렇게 `gripper_cmds` 가 0 건이 됐다.
         #

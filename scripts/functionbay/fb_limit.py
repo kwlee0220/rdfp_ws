@@ -69,7 +69,7 @@ def _probe(node, cur, pub, idx: int, sign: float, base: list[float]) -> Optional
     target = list(base)
     started = time.time()
     nxt = started
-    # (수신시각, 값) — 수신 간격이 정상인 구간만 정지 판정에 쓴다.
+    # (수신 timestamp, 값) — 수신 간격이 정상인 구간만 정지 판정에 쓴다.
     trail: list[tuple[float, float]] = []
     last_seen = None
     result = None

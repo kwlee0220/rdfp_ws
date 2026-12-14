@@ -11,6 +11,8 @@ import pytest
 from rdfp.dataset import export_cmd
 
 SUCCESS = {1: True, 2: False, 3: None, 4: True}
+#: 시연 출처. 3 은 키가 없다(규약 이전 에피소드).
+SOURCE = {1: 'twin', 2: 'teleop_keyboard', 4: 'twin'}
 
 
 class _Cursor:
@@ -27,7 +29,9 @@ class _Cursor:
     def execute(self, sql, params=()):
         self._log.append(sql)
         ids = params[0]
-        if 'IS TRUE' in sql:
+        if 'demonstration_source' in sql:
+            self._rows = [(i, SOURCE[i]) for i in ids if i in SOURCE]
+        elif 'IS TRUE' in sql:
             self._rows = [(i,) for i in ids if SUCCESS.get(i) is True]
         elif 'IS FALSE' in sql:
             self._rows = [(i,) for i in ids if SUCCESS.get(i) is False]
@@ -87,6 +91,7 @@ def run(monkeypatch):
     def fake_export(_conn, ids, **kw):
         seen['ids'] = list(ids)
         seen['media_filter'] = kw.get('media_filter')
+        seen['selection'] = kw.get('selection')
         meta = SimpleNamespace(episodes=ids, samples=0, notes=[],
                                spec=SimpleNamespace(camera_hz=10.0, chunk_len=20, label='joint_plan'))
         return meta, []
@@ -212,3 +217,160 @@ def test_main_goes_through_reexec_for_lerobot(no_lerobot, monkeypatch) -> None:
     monkeypatch.setenv(export_cmd.LEROBOT_PYTHON_ENV, 'py')
     assert export_cmd.main(['--config', 'c.yaml', '--out', 'x', '--format', 'lerobot_v3']) == 2
     assert no_lerobot[0][1][-6:] == ['--config', 'c.yaml', '--out', 'x', '--format', 'lerobot_v3']
+
+
+# --- 시연 출처 (--demonstration-source) ----------------------------------------------
+
+
+def test_parse_sources_rejects_unknown_names() -> None:
+    assert export_cmd.parse_sources('twin, unknown') == ['twin', 'unknown']
+    assert export_cmd.parse_sources('') is None
+    with pytest.raises(SystemExit):
+        export_cmd.build_parser().parse_args(['--out', 'x', '--demonstration-source', 'teleop'])
+
+
+def test_missing_source_key_reads_as_unknown_not_twin() -> None:
+    assert export_cmd.episode_sources(_Conn(), [1, 2, 3]) == {1: 'twin', 2: 'teleop_keyboard', 3: 'unknown'}
+
+
+def test_source_filter_excludes_unknown_unless_named(run, capsys) -> None:
+    rc, ids = run('--demonstration-source', 'twin')
+    assert (rc, ids) == (0, [1, 4])
+    out = capsys.readouterr().out
+    assert '2 of 4 episode(s) kept (teleop_keyboard 1, twin 2, unknown 1)' in out
+    assert run('--demonstration-source', 'twin,unknown') == (0, [1, 3, 4])
+
+
+def test_source_filter_is_recorded_in_the_manifest_selection(run) -> None:
+    run('--demonstration-source', 'teleop_keyboard', '--result', 'failure')
+    assert run.seen['selection'] == {
+        'result': 'failure',
+        'demonstration_source': {'allowed': ['teleop_keyboard'], 'counts_before': {'teleop_keyboard': 1}}}
+
+
+def test_without_source_filter_counts_are_still_recorded(run) -> None:
+    assert run() == (0, [1, 2, 3, 4])
+    assert run.seen['selection']['demonstration_source'] == {
+        'allowed': None, 'counts_before': {'twin': 2, 'teleop_keyboard': 1, 'unknown': 1}}
+
+
+@pytest.fixture
+def with_policy(monkeypatch):
+    """후보 1 · 4(twin), 2(teleop), 3(키 없음)에 평가 롤아웃 5 · 6(policy)을 더한다."""
+    sources = {1: 'twin', 2: 'teleop_keyboard', 3: 'unknown', 4: 'twin', 5: 'policy', 6: 'policy'}
+    monkeypatch.setattr(export_cmd, '_all_episodes', lambda _c: list(sources))
+    monkeypatch.setattr(export_cmd, 'episode_sources', lambda _c, ids: {i: sources[i] for i in ids})
+
+
+def test_policy_rollouts_are_left_out_unless_named(run, with_policy, capsys) -> None:
+    """평가 롤아웃은 학습 데이터가 아니다 — 출처를 안 골라도 빠지고, 뺀 건수가 보이고 남는다."""
+    assert run() == (0, [1, 2, 3, 4])
+    assert 'left out 2 non-demonstration episode(s) (policy 2)' in capsys.readouterr().out
+    assert run.seen['selection']['demonstration_source'] == {
+        'allowed': None, 'counts_before': {'twin': 2, 'teleop_keyboard': 1, 'unknown': 1, 'policy': 2},
+        'excluded_by_default': {'policy': 2}}
+
+
+def test_policy_rollouts_are_exported_when_named(run, with_policy) -> None:
+    assert run('--demonstration-source', 'policy') == (0, [5, 6])
+    assert 'excluded_by_default' not in run.seen['selection']['demonstration_source']
+    assert run('--demonstration-source', 'twin') == (0, [1, 4])
+
+
+def test_only_policy_rollouts_is_an_error(run, monkeypatch) -> None:
+    monkeypatch.setattr(export_cmd, 'episode_sources', lambda _c, ids: {i: 'policy' for i in ids})
+    assert run() == (1, None)
+
+
+def test_source_filter_with_no_match_is_an_error(run) -> None:
+    rc, ids = run('--demonstration-source', 'leader_follower')
+    assert rc == 1 and ids is None
+
+
+# --- 출처 비율 (--source-ratio) ----------------------------------------------------
+
+def test_parse_ratio_reads_weights_and_rejects_bad_ones() -> None:
+    assert export_cmd.parse_ratio('twin=1, teleop_keyboard=2.5') == {'twin': 1.0, 'teleop_keyboard': 2.5}
+    assert export_cmd.parse_ratio('') is None
+    for bad in ('twin', 'teleop=1', 'twin=1,twin=2', 'twin=0', 'twin=-1', 'twin=nan', 'twin=x'):
+        with pytest.raises(Exception):
+            export_cmd.parse_ratio(bad)
+    with pytest.raises(SystemExit):
+        export_cmd.build_parser().parse_args(['--out', 'x', '--source-ratio', 'twin=0'])
+
+
+@pytest.mark.parametrize('counts, ratio, expected', [
+    ({'twin': 10, 'teleop_keyboard': 3}, {'twin': 1, 'teleop_keyboard': 1}, {'twin': 3, 'teleop_keyboard': 3}),
+    ({'twin': 10, 'teleop_keyboard': 3}, {'twin': 2, 'teleop_keyboard': 1}, {'twin': 6, 'teleop_keyboard': 3}),
+    ({'twin': 4, 'teleop_keyboard': 9}, {'twin': 2, 'teleop_keyboard': 1}, {'twin': 4, 'teleop_keyboard': 2}),
+    ({'twin': 3, 'teleop_keyboard': 2}, {'twin': 1, 'teleop_keyboard': 1}, {'twin': 2, 'teleop_keyboard': 2}),
+    ({'twin': 3, 'teleop_keyboard': 5}, {'twin': 1, 'teleop_keyboard': 1.5}, {'twin': 3, 'teleop_keyboard': 4}),
+    ({'twin': 7}, {'twin': 1}, {'twin': 7}),
+])
+def test_ratio_targets_keep_the_ratio_and_as_much_as_possible(counts, ratio, expected) -> None:
+    """가장 모자란 출처가 배율을 정한다 — 어떤 출처도 가진 것보다 많이 남지 않는다(복제 없음)."""
+    targets = export_cmd.ratio_targets(counts, ratio)
+    assert targets == expected
+    assert all(targets[s] <= counts[s] for s in targets)
+
+
+def test_ratio_targets_refuse_a_source_with_no_episode() -> None:
+    with pytest.raises(ValueError, match='leader_follower'):
+        export_cmd.ratio_targets({'twin': 3}, {'twin': 1, 'leader_follower': 1})
+
+
+def test_balance_is_reproducible_per_seed_and_keeps_order() -> None:
+    ids = list(range(1, 21))
+    sources = {i: 'twin' if i <= 15 else 'teleop_keyboard' for i in ids}
+    ratio = {'twin': 1, 'teleop_keyboard': 1}
+    kept, targets = export_cmd.balance_by_ratio(ids, sources, ratio, seed=0)
+    assert targets == {'twin': 5, 'teleop_keyboard': 5}
+    assert kept == sorted(kept) and len(kept) == 10
+    assert {16, 17, 18, 19, 20} <= set(kept)                      # 모자란 쪽은 전부 남는다
+    assert export_cmd.balance_by_ratio(ids, sources, ratio, seed=0)[0] == kept
+    others = {tuple(export_cmd.balance_by_ratio(ids, sources, ratio, seed=s)[0]) for s in range(1, 6)}
+    assert len(others | {tuple(kept)}) > 1                       # 시드가 선택을 바꾼다
+
+
+def test_one_sources_pick_does_not_depend_on_another_sources_pool() -> None:
+    """출처마다 따로 섞는다 — teleop 이 하나 늘어도 twin 쪽 선택은 같은 시드에서 그대로다."""
+    ratio = {'twin': 1, 'teleop_keyboard': 2}
+    twin = list(range(1, 11))
+    a = {**{i: 'twin' for i in twin}, 101: 'teleop_keyboard', 102: 'teleop_keyboard',
+         103: 'teleop_keyboard', 104: 'teleop_keyboard'}
+    b = {**a, 105: 'teleop_keyboard'}
+    pick = lambda srcs: [i for i in export_cmd.balance_by_ratio(list(srcs), srcs, ratio, 3)[0] if i <= 10]  # noqa: E731
+    assert pick(a) == pick(b)
+
+
+def test_source_ratio_selects_and_balances(run, capsys) -> None:
+    """후보 1 · 4(twin), 2(teleop), 3(키 없음) — 1:1 이면 twin 하나 · teleop 하나, 키 없는 것은 빠진다."""
+    rc, ids = run('--source-ratio', 'twin=1,teleop_keyboard=1')
+    assert rc == 0 and len(ids) == 2 and 2 in ids and 3 not in ids
+    out = capsys.readouterr().out
+    assert '--source-ratio twin=1,teleop_keyboard=1 (seed 0): 2 of 4 episode(s) kept' in out
+    assert run.seen['selection']['demonstration_source'] == {
+        'allowed': ['twin', 'teleop_keyboard'],
+        'counts_before': {'twin': 2, 'teleop_keyboard': 1, 'unknown': 1},   # 거르기 전
+        'ratio': {'twin': 1.0, 'teleop_keyboard': 1.0}, 'seed': 0,
+        'counts_selected': {'twin': 1, 'teleop_keyboard': 1}}
+
+
+def test_source_ratio_and_source_filter_are_exclusive() -> None:
+    with pytest.raises(SystemExit):
+        export_cmd.build_parser().parse_args(['--out', 'x', '--source-ratio', 'twin=1',
+                                              '--demonstration-source', 'twin'])
+
+
+def test_source_ratio_with_a_missing_source_is_an_error(run) -> None:
+    rc, ids = run('--source-ratio', 'twin=1,leader_follower=1')
+    assert rc == 1 and ids is None
+
+
+def test_final_mix_is_checked_after_export_exclusions() -> None:
+    """export 가 고른 뒤에 에피소드를 빼면 비율이 틀어진다 — 조용히 넘기지 않는다."""
+    ratio = {'twin': 1, 'teleop_keyboard': 1}
+    sources = {1: 'twin', 2: 'teleop_keyboard', 5: 'twin', 6: 'teleop_keyboard'}
+    sel = {'counts_selected': {'twin': 2, 'teleop_keyboard': 2}}
+    assert export_cmd._report_final_mix(ratio, sources, [1, 2, 5, 6], sel) is True
+    assert export_cmd._report_final_mix(ratio, sources, [1, 2, 5], sel) is False

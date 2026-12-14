@@ -16,7 +16,7 @@
 회차 간 lag·오차를 비교할 수 있고, 작업면에 물체가 있으면 임의 자세에서 출발하는 것이
 위험하다. `restore` 모드는 저장한 자세로 되돌리는 것이 목적이므로 **옮기지 않는다.**
 
-`publish_rate` 에 ``none`` 을 주면 궤적 원래 point 시각을 따른다 — TOTG 리샘플
+`publish_rate` 에 ``none`` 을 주면 궤적 원래 point 시점을 따른다 — TOTG 리샘플
 때문에 ~10 Hz 가 되며, 보간하지 않는 시뮬레이터에서는 계단처럼 움직인다.
 """
 from __future__ import annotations

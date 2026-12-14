@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import json
+
 import pytest
 
 from robot_twin.backends import (
@@ -110,7 +112,16 @@ def test_stop_episode_forwards_outcome_and_serialises_metadata() -> None:
     name, kwargs = client.calls[0]
     assert name == 'stop_episode'
     assert kwargs['outcome'] == 'failure'
-    assert kwargs['metadata'] == '{"seed": 42}'
+    assert json.loads(kwargs['metadata']) == {'seed': 42, 'demonstration_source': 'twin'}
+
+
+def test_stop_episode_keeps_a_client_supplied_source() -> None:
+    """클라이언트가 출처를 주면 트윈이 덮지 않는다."""
+    client = _FakeSessionClient()
+
+    _run(_stop_episode, client, metadata={'demonstration_source': 'teleop_keyboard'})
+
+    assert json.loads(client.calls[0][1]['metadata']) == {'demonstration_source': 'teleop_keyboard'}
 
 
 def test_stop_episode_defaults_mean_no_verdict() -> None:
@@ -119,7 +130,7 @@ def test_stop_episode_defaults_mean_no_verdict() -> None:
 
     out = _run(_stop_episode, client)
 
-    assert client.calls[0][1] == {'outcome': '', 'metadata': ''}
+    assert client.calls[0][1] == {'outcome': '', 'metadata': '{"demonstration_source": "twin"}'}
     assert out['outcome'] == ''
 
 

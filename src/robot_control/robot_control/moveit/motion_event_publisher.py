@@ -5,7 +5,7 @@
 ``operation_id`` 로 짝짓는다.
 
 **왜 있는가** — 실행 궤적만으로는 레이블을 만들 수 없다. 수집 설계 D5 의 규칙이
-*"중단 · 실패 뒤에는 중단 시각의 궤적 값"* 인데, 궤적은 끝까지 갔을 때의 모습이라
+*"중단 · 실패 뒤에는 중단 시점의 궤적 값"* 인데, 궤적은 끝까지 갔을 때의 모습이라
 멈췄는지도 언제 멈췄는지도 모른다. 그 정보가 없으면 중단된 연산 뒤의 레이블이
 **팔이 가지 않은 자리**를 가리킨다.
 
@@ -68,7 +68,7 @@ TARGET_KIND_POSE = 'pose'
 def duration_msg(seconds: float) -> Duration:
     """초를 ``builtin_interfaces/Duration`` 으로 바꾼다. 음수는 0 으로 막는다.
 
-    음수를 막는 것은 **중단 시각이 궤적의 0초보다 앞설 수 없기** 때문이다. goal 이
+    음수를 막는 것은 **중단 시점이 궤적의 0초보다 앞설 수 없기** 때문이다. goal 이
     거부되면 호출자가 0 을 주지만, 시계 지터로 아주 작은 음수가 나올 수 있다.
     """
     total_ns = max(0, int(round(float(seconds) * 1_000_000_000)))
@@ -79,10 +79,10 @@ def duration_msg(seconds: float) -> Duration:
 
 
 def clamp_truncated_at(elapsed_sec: float, trajectory_duration_sec: float) -> float:
-    """중단 시각을 궤적 길이 안으로 자른다.
+    """중단 시점을 궤적 길이 안으로 자른다.
 
     **JTC 에서 필요하다** — 컨트롤러가 goal tolerance 를 확인하느라 궤적 끝보다 늦게
-    결과를 주므로 "끝난 시각 − t₀" 가 궤적 길이를 넘을 수 있다. 안 자르면
+    결과를 주므로 "끝난 timestamp − t₀" 가 궤적 길이를 넘을 수 있다. 안 자르면
     ``L2(truncated_at)`` 가 궤적 밖을 가리켜 소비자가 외삽하게 된다.
     """
     return max(0.0, min(float(elapsed_sec), float(trajectory_duration_sec)))
@@ -90,7 +90,7 @@ def clamp_truncated_at(elapsed_sec: float, trajectory_duration_sec: float) -> fl
 
 @dataclass
 class OperationTarget:
-    """연산이 **무엇을 겨냥했는가** — 문맥에서 식별자·시각·궤적 길이를 뺀 나머지다.
+    """연산이 **무엇을 겨냥했는가** — 문맥에서 식별자·timestamp·궤적 길이를 뺀 나머지다.
 
     R1 을 발행하는 자리가 t₀ 와 ``operation_id`` 를 만드는데, 그 자리는 **무엇을
     겨냥했는지를 모른다.** 펑션베이가 그렇다 — `TrajectoryStreamer.stream` 은 궤적만
@@ -117,14 +117,14 @@ class MotionContext:
 
     **R1 을 발행하는 순간 만들어 결과 콜백까지 들고 간다.** 그러지 않으면 R2 가
     ``operation_id`` 도 t₀ 도 알 수 없다 — R1 의 ``publish()`` 는 식별자만 돌려주고
-    ``stamp=None`` 이면 발행자 안에서 시각을 찍기 때문이다(설계 §2 의 3).
+    ``stamp=None`` 이면 발행자 안에서 timestamp를 찍기 때문이다(설계 §2 의 3).
 
     Attributes:
         operation_id: 짝 ``MotionTrajectory`` 와 같은 값.
-        stamp: **t₀** — 궤적의 0초가 시작된 시각. 호출자가 만들어 R1 에 넘긴 바로
+        stamp: **t₀** — 궤적의 0초가 시작된 시점. 호출자가 만들어 R1 에 넘긴 바로
             그 값이다(설계 §3.3 의 (a)).
         operation: 이동 방식 (:data:`OPERATIONS`).
-        duration_sec: 궤적 길이. 중단 시각을 이 안으로 자른다.
+        duration_sec: 궤적 길이. 중단 시점을 이 안으로 자른다.
         target_*: 해석된 목표. ``failed`` 여도 채운다.
     """
 
@@ -194,10 +194,10 @@ class MotionEventPublisher:
                 없으면 호출자가 새로 만들어 준다.
             operation: :data:`OPERATIONS` 중 하나 (이동 방식).
             result: :data:`RESULTS` 중 하나.
-            stamp: **연산이 끝난 시각**. ``None`` 이면 노드 시계의 현재 시각을 쓴다.
+            stamp: **연산이 끝난 timestamp**. ``None`` 이면 노드 시계의 현재 시간을 쓴다.
                 레이블의 구간 끝이 아니다 — 그것은 ``t₀ + truncated_at`` 이다.
             reason: 왜 그렇게 끝났는지. 사람이 읽는 값이고 레이블 계산에는 안 쓴다.
-            truncated_at_sec: **궤적 기준** 중단 시각(초). 정상 종료면 궤적 길이,
+            truncated_at_sec: **궤적 기준** 중단 시점(초). 정상 종료면 궤적 길이,
                 ``failed`` 나 goal 거부면 0. JTC 는 :func:`clamp_truncated_at` 을
                 거쳐서 준다.
             target_joint_names: 해석된 관절 목표의 이름.
@@ -258,8 +258,8 @@ class MotionEventPublisher:
             ctx: R1 발행 때 만든 문맥.
             result: :data:`RESULTS` 중 하나.
             reason: 사람이 읽는 사유.
-            truncated_at_sec: 궤적 기준 중단 시각(초). 위 규칙 참조.
-            stamp: 연산이 끝난 시각. ``None`` 이면 노드 시계의 현재 시각이다.
+            truncated_at_sec: 궤적 기준 중단 시점(초). 위 규칙 참조.
+            stamp: 연산이 끝난 timestamp. ``None`` 이면 노드 시계의 현재 시간이다.
         """
         if truncated_at_sec is None:
             resolved = ctx.duration_sec if result == RESULT_SUCCEEDED else 0.0

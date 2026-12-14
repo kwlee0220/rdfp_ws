@@ -173,7 +173,8 @@ ros2 launch rdfp rdfp_collect.launch.py backend:=panda_mock   # 터미널 2 — 
 | `target_joint_cmds_input_topic` | `''` | 비우면 `arm_cmd_source` 에 맞는 기본값 (`/panda_arm_controller/joint_trajectory` · `/commands` · `/input/panda_joint`) |
 | `arm_controller_node_name` | `/panda_arm_controller` | 관절 이름 조회 대상 |
 | `image_recorder_input_format` / `camera_compressed_topic` | `''` | 압축 카메라용. 비우면 `backend` 가 정한다 |
-| `use_sim_time` | `''` | 비우면 `backend` 가, 그것도 없으면 `false`. 프로파일이 없는 Gazebo 는 `true` 를 손으로 준다 |
+| `use_sim_time` | `''` | 비우면 `backend` 가, 그것도 없으면 `false`. 프로파일이 없는 시뮬레이터 스택은 `true` 를 손으로 준다 |
+| `demonstration_source` | `''` | 에피소드 metadata 의 시연 출처 기본값(`twin` · `teleop_keyboard` · `leader_follower`). 트윈 · `teleop_keyboard` 는 스스로 싣고 그쪽이 이긴다 — leader-follower 로 모을 때 준다. `session_control` 의 `default_metadata` 에 `backend` · `host` · (펑션베이) `publish_rate` · `sim_scene` · `gravity_compensation` 과 함께 들어간다 |
 | `log_level` | `info` | `session_control` 로그 레벨 |
 | `config_file` | `<robot_control share>/config/image_pipeline.yaml` | 카메라·뷰어·레코더 인자 출처 |
 
@@ -454,7 +455,6 @@ replay_panda_mock.launch.py
 |---|---|
 | 학습 데이터 수집 전체 스택 | `panda_mock` + `rdfp_collect backend:=panda_mock` |
 | 위의 JGPC 판 | `panda_mock_jgpc` + `rdfp_collect backend:=panda_mock_jgpc` |
-| Gazebo 백엔드로 수집 | `panda_gazebo` + `rdfp_collect` (인자 4개, §6.1) |
 | Isaac Sim 백엔드로 수집 | `panda_isaac` + `rdfp_collect backend:=panda_isaac` |
 | 펑션베이 백엔드로 수집 | `panda_functionbay` + `rdfp_collect backend:=panda_functionbay` (시뮬레이터 먼저) |
 | **제어 스택은 그대로 두고 수집만 재시작** | `rdfp_collect.launch.py` (§6.1) |
@@ -480,9 +480,8 @@ replay_panda_mock.launch.py
 |---|---|---|
 | ~~`rdfp_panda_mock`~~ (삭제됨) | `panda_mock` + `rdfp_collect backend:=panda_mock` | 노드 그래프 일치 ✅ (레코더는 세션 구동으로 바뀐다) |
 | ~~`rdfp_panda_mock_jgpc`~~ (삭제됨) | `panda_mock_jgpc` + `rdfp_collect backend:=panda_mock_jgpc` | 〃 |
-| ~~`rdfp_panda_gazebo`~~ (삭제됨) | `panda_gazebo` + `rdfp_collect` (인자 필요, 아래) | **인자를 맞춰야 한다** |
 | ~~`rdfp_panda_isaac`~~ (삭제됨) | `panda_isaac` + `rdfp_collect backend:=panda_isaac` | **인자 없이 동등** — 해상도·fps 는 `isaac_scene.json` 에서 따라온다 |
-| ~~`rdfp_panda_functionbay`~~ (삭제됨) | `panda_functionbay` + `rdfp_collect backend:=panda_functionbay`. **시뮬레이터가 먼저 떠 있어야 한다** | 압축 배선·해상도·fps 전부 프로파일이 준다. `fps: 10` 은 시뮬레이터 카메라 XML 의 `Publish_Frequency` 와 같은 값이다(실측 9.54~9.60 Hz — mp4 시간축이 약 4 % 짧고, 프레임별 시각은 sidecar stamp 가 맞다). 2026-09-17 까지는 5 여서 영상이 1.9배 느리게 재생됐다 |
+| ~~`rdfp_panda_functionbay`~~ (삭제됨) | `panda_functionbay` + `rdfp_collect backend:=panda_functionbay`. **시뮬레이터가 먼저 떠 있어야 한다** | 압축 배선·해상도·fps 전부 프로파일이 준다. `fps: 10` 은 시뮬레이터 카메라 XML 의 `Publish_Frequency` 와 같은 값이다(실측 9.54~9.60 Hz — mp4 시간축이 약 4 % 짧고, 프레임별 timestamp는 sidecar stamp 가 맞다). 2026-09-17 까지는 5 여서 영상이 1.9배 느리게 재생됐다 |
 
 > **`enable_image_viewer` 는 뷰어와 `camera_republish` 를 함께 켠다** (2026-09-08).
 > 시뮬레이터가 `sensor_msgs/CompressedImage` 로 발행하고 뷰어는 `sensor_msgs/Image` 만
@@ -534,38 +533,6 @@ arm 채널이 `joint_state` 인 것은 Isaac 의 실제 명령이 `ros2_control.
 (`/isaac/arm_command`)으로 나가기 때문이다. 이 경로는 **컨트롤러의 `joints` 파라미터를
 조회하지 않는다** — 메시지에 이름이 이미 있다. 프로파일 없이 기본값(`joint_trajectory`)으로
 두면 엉뚱한 토픽을 구독해 **0 건**을 받는다.
-
-#### Gazebo 조합은 인자를 명시해야 한다
-
-Gazebo 는 백엔드 프로파일이 없어 `backend:=` 를 쓸 수 없다.
-삭제된 `rdfp_panda_gazebo` 는 **`image_pipeline.yaml` 을 읽지 않고 자체 기본값을 썼다.**
-그 값들이 백엔드에 묶여 있기 때문이며, 그래서 분리 조합에서는 손으로 맞춰야 한다 — 해상도는 `description/panda.gazebo.xacro`
-의 gz 카메라 센서(`width:=640 height:=480`)를 따르고, 뷰어·레코더가 기본 off 인
-것은 `simulate_camera` 기본이 `false` 라 카메라 토픽 자체가 없기 때문이다.
-
-| 인자 | Gazebo 에 맞는 값 | `rdfp_collect` 기본 (YAML) |
-|---|---|---|
-| `camera_resolution` | `640x480` | `1280x720` |
-| `enable_image_viewer` | `false` | `true` |
-| `enable_image_recorder` | `false` | `true` |
-| `camera_image_topic` · `image_recorder_fps` · `image_recorder_output_dir` · `target_joint_cmds_input_topic` | — | 동일 ✅ |
-
-그대로 조합하면 뷰어·레코더가 켜진 채 뜨고 해상도가 어긋난다. 동등하게 맞추려면:
-
-```bash
-ros2 launch robot_control panda_gazebo.launch.py
-ros2 launch rdfp rdfp_collect.launch.py use_sim_time:=true \
-    camera_resolution:=640x480 \
-    enable_image_viewer:=false enable_image_recorder:=false
-```
-
-`use_sim_time:=true` 는 필수다. Gazebo 백엔드는 `/clock` 을 쓰므로 수집 노드만
-벽시계를 쓰면 타임스탬프가 어긋나 데이터셋이 틀어진다.
-
-> Gazebo 쌍은 이 저장소의 검증 환경에 `ros_gz_sim` / `ign_ros2_control` 이 없어
-> **백엔드 실기동 없이** 확인했다 — 수집 절반은 `rdfp_collect` 단독 기동으로
-> 실측하고(4개 노드 정상, `use_sim_time` 전파 확인), 백엔드 쪽은 소스 대조로
-> 확인했다.
 
 ---
 

@@ -181,3 +181,55 @@ def test_nonsense_duration_is_ignored(bad: Any) -> None:
     outputs, session = _run(_Client(bad))
     assert session.planned_duration_ms is None
     assert 'planned_duration_ms' not in outputs
+
+
+# ---------- operation_id — 학습 레이블에서 가릴 연산을 지목한다 -----------------
+
+class _IdClient(_Client):
+    """``operation_id`` 와 궤적 길이를 마음대로 정해 알린다."""
+
+    def __init__(self, operation_id: Any, duration_sec: Any = 2.5) -> None:
+        super().__init__()
+        self._operation_id = operation_id
+        self._duration = duration_sec
+
+    def move_to_joints_async(self, joints: dict, **kwargs: Any) -> _Future:
+        kwargs['on_execution_start'](SimpleNamespace(operation_id=self._operation_id,
+                                                     duration_sec=self._duration))
+        return _Future()
+
+
+def test_outputs_carry_the_operation_id_of_the_executed_trajectory() -> None:
+    """R1 · R2 와 같은 값이 결과로 나가야 수집 클라이언트가 그 연산을 가릴 수 있다."""
+    outputs, session = _run(_IdClient('op-123'))
+    assert outputs['operation_id'] == 'op-123'
+    assert session.operation_id == 'op-123'
+
+
+def test_operation_id_survives_a_bad_duration() -> None:
+    """길이가 비정상이라 시간 정보를 버려도 식별자는 남는다 — 같은 함수에 두면 함께 사라진다."""
+    outputs, _ = _run(_IdClient('op-9', duration_sec=float('nan')))
+    assert 'planned_duration_ms' not in outputs
+    assert outputs['operation_id'] == 'op-9'
+
+
+@pytest.mark.parametrize('operation_id', ['', None])
+def test_unknown_operation_id_is_left_out(operation_id: Any) -> None:
+    """R1 발행이 실패하면 빈 문자열이 온다 — 빈 값을 싣지 않아 클라이언트가 '모른다'를 알게 한다."""
+    outputs, _ = _run(_IdClient(operation_id))
+    assert 'operation_id' not in outputs
+
+
+def test_no_notification_means_no_operation_id() -> None:
+    outputs, _ = _run(_Client(notify=False))
+    assert 'operation_id' not in outputs
+
+
+def test_every_motion_handler_attaches_the_operation_id() -> None:
+    """이동 연산 세 곳(named target · 관절 · 직선)이 모두 싣는다 — 하나라도 빠지면 그 연산은 가릴 수 없다."""
+    import inspect
+
+    from robot_twin import backends
+
+    for handler in (backends._move_to_named_target, backends._move_to_joints, backends._move_linear):
+        assert '_attach_operation_id(outputs, session)' in inspect.getsource(handler), handler.__name__

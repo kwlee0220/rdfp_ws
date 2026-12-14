@@ -35,7 +35,8 @@ from robot_control.moveit.execution_start import (  # noqa: F401
     ExecutionStart, ExecutionStartCallback, notify_execution_start
 )
 from robot_control.ros2_utils import (
-    await_future_spin, await_future_spin_nospin, check_timeout_and_get_remains
+    await_future_spin, await_future_spin_nospin, call_query_with_resend,
+    call_query_with_resend_async, check_timeout_and_get_remains
 )
 
 
@@ -255,6 +256,12 @@ class MoveGroupClient(abc.ABC):
         )
         self._move_group_action = move_group_action
         self._move_group_node_name = move_group_node_name
+        # SRDF 조회용 get_parameters 클라이언트. 쓸 때마다 만들지 않고 여기서 한 번 만든다 —
+        # 새 클라이언트는 서버가 응답 수신자를 찾기 전까지 응답을 잃으므로(펑션베이 스택에서
+        # 16 ~ 20 s), 미리 만들어 두면 첫 조회 전에 그 발견이 진행된다. 응답이 없을 때 다시
+        # 보내는 것(``call_query_with_resend``)은 그대로 둔다 — 생성 직후 조회하면 여전히 필요하다.
+        self._srdf_service = f'{move_group_node_name}/get_parameters'
+        self._srdf_client: Client = node.create_client(GetParameters, self._srdf_service)
         # SRDF의 group_state 캐시: {group_name: {state_name: {joint_name: value}}}
         self._group_states: Optional[dict[str, dict[str, dict[str, float]]]] = None
         # SRDF에 정의된 planning group 이름 캐시. group_state 가 하나도 없는 그룹
@@ -415,6 +422,10 @@ class MoveGroupClient(abc.ABC):
             pass
         try:
             self._node.destroy_client(self._trajectory_planner)
+        except Exception:
+            pass
+        try:
+            self._node.destroy_client(self._srdf_client)
         except Exception:
             pass
 
@@ -820,7 +831,7 @@ class MoveGroupClient(abc.ABC):
             _start_plan(self._lookup_cached_named_state(name))
             return result_future
 
-        srdf_future, srdf_client = self._fetch_srdf_async()
+        srdf_future = self._fetch_srdf_async()
 
         def _on_srdf_done(future: Future) -> None:
             """SRDF 조회 완료 콜백: 캐시 채우고 계획 단계로 진입."""
@@ -843,11 +854,6 @@ class MoveGroupClient(abc.ABC):
                 _start_plan(self._lookup_cached_named_state(name))
             except Exception as exc:
                 result_future.set_exception(exc)
-            finally:
-                try:
-                    self._node.destroy_client(srdf_client)
-                except Exception:
-                    pass
 
         srdf_future.add_done_callback(_on_srdf_done)
         return result_future
@@ -1231,18 +1237,21 @@ class MoveGroupClient(abc.ABC):
             )
         return group[name]
 
-    def _fetch_srdf_async(self) -> tuple[Future, Client]:
+    def _fetch_srdf_async(self) -> Future:
         """``move_group`` 노드의 ``get_parameters`` 서비스를 비동기 호출한다.
 
+        응답이 없으면 같은 클라이언트로 다시 보낸다(``call_query_with_resend_async`` —
+        새 클라이언트의 첫 응답은 DDS 발견 경합으로 사라질 수 있다). ``READY_TIMEOUT_SEC``
+        안에 응답이 없으면 Future 가 ``TimeoutError`` 로 끝난다.
+
         Returns:
-            (``GetParameters.Response`` 를 담을 Future, 임시 생성된 서비스 클라이언트).
-            호출자는 Future 완료 후 클라이언트를 ``destroy_client`` 로 정리해야 한다.
+            ``GetParameters.Response`` 를 담을 Future. 클라이언트는 생성자에서 만든 것을 쓰므로
+            호출자가 정리할 것이 없다.
         """
-        srdf_service = f'{self._move_group_node_name}/get_parameters'
-        client = self._node.create_client(GetParameters, srdf_service)
         req = GetParameters.Request()
         req.names = ['robot_description_semantic']
-        return client.call_async(req), client
+        return call_query_with_resend_async(self._node, self._srdf_client, req, READY_TIMEOUT_SEC,
+                                            f'{self._srdf_service} response')
 
     def _fetch_srdf_string(self, *, timeout: float, externally_spun: bool = False) -> str:
         """``move_group`` 노드의 ``robot_description_semantic`` 파라미터 값을 조회한다.
@@ -1256,24 +1265,19 @@ class MoveGroupClient(abc.ABC):
         Returns:
             SRDF XML 문자열.
         """
-        srdf_service = f'{self._move_group_node_name}/get_parameters'
-        client = self._node.create_client(GetParameters, srdf_service)
-        try:
-            started_at = time.monotonic()
-            if not client.wait_for_service(timeout_sec=min(timeout, 10.0)):
-                raise TimeoutError(f'Timed out waiting for {srdf_service}')
+        srdf_service = self._srdf_service
+        client = self._srdf_client
+        started_at = time.monotonic()
+        if not client.wait_for_service(timeout_sec=min(timeout, 10.0)):
+            raise TimeoutError(f'Timed out waiting for {srdf_service}')
 
-            req = GetParameters.Request()
-            req.names = ['robot_description_semantic']
-            future = client.call_async(req)
-            remains = check_timeout_and_get_remains(started_at, timeout)
-            wait = await_future_spin_nospin if externally_spun else await_future_spin
-            response = wait(self._node, future, remains, f'{srdf_service} response')
-        finally:
-            try:
-                self._node.destroy_client(client)
-            except Exception:
-                pass
+        req = GetParameters.Request()
+        req.names = ['robot_description_semantic']
+        remains = check_timeout_and_get_remains(started_at, timeout)
+        # 첫 응답이 DDS 발견 경합으로 사라질 수 있어 응답이 없으면 다시 보낸다.
+        response = call_query_with_resend(self._node, client, req, remains,
+                                          f'{srdf_service} response',
+                                          externally_spun=externally_spun)
 
         if not response.values:
             raise RuntimeError('Failed to retrieve robot_description_semantic')

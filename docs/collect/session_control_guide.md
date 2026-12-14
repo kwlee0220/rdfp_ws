@@ -132,16 +132,24 @@ stateDiagram-v2
 ### 3.2 `/session` 메시지 — `rdfp_msgs/msg/SessionCommand`
 
 ```
-std_msgs/Header header   # stamp = 발행 시각, frame_id = ''
+std_msgs/Header header   # stamp = 발행 timestamp, frame_id = ''
 string state             # 'IDLE' | 'IN_SESSION' | 'IN_EPISODE'  (전이 후의 상태)
 string task_label        # 전이 후의 라벨 ('' 가능)
 string outcome           # stop_episode 전이에서만 채워진다. 그 외 ''
-string metadata          # stop_episode 전이에서만 채워진다. 그 외 ''
+string metadata          # 에피소드 종료 전이에서만 채워진다. 그 외 ''
 ```
 
 `outcome`/`metadata` 를 별도 토픽으로 빼지 않은 이유는 후처리기의 에피소드 감지기가 이
 토픽 하나만 읽기 때문이다. 나누면 두 스트림을 stamp 로 맞추면서 순서·유실까지 다뤄야 한다.
 노드는 기동 직후 `(IDLE, '')` 을 한 번 발행해 둔다.
+
+**`metadata` 에는 시스템 기본값이 합쳐진다 (2026-12-11).** 노드 파라미터 `default_metadata`(JSON
+object 문자열)를 에피소드 종료 전이 — `stop_episode` 와 `IN_EPISODE` 에서 받은 `stop_session`
+의 첫 메시지 — 에 `setdefault` 로 합친다. **호출자가 준 키가 이긴다.** 기본값이 없으면 호출자
+문자열이 바이트 그대로 나간다. 합친 결과에 `backend` · `demonstration_source` 가 없으면 경고를
+남기되 **종료는 거부하지 않는다** — 에피소드는 이미 녹화됐다. 파라미터가 JSON object 가 아니면
+기동을 멈춘다. `rdfp_collect` 가 백엔드 프로파일에서 값을 만들어 넘기며(`backend:=` ·
+`demonstration_source:=`), 키 규약은 [열린_결정.md](../learning/열린_결정.md) R4 다.
 
 ### 3.3 QoS — `TRANSIENT_LOCAL` 이고, depth 1 의 함정이 있다
 

@@ -42,6 +42,8 @@ setup(
             # recorder
             'image_recorder_node = rdfp.recorder.image_recorder_node:main',
             'rdfp_image_recorder = rdfp.recorder.rdfp_image_recorder_node:main',
+            # inference (P1 — torch · lerobot 은 학습 venv 에서; scripts/run_act_inference.sh)
+            'act_inference_node = rdfp.inference.act_inference_node:main',
             # dataset / rosbag
             'rosbag = rdfp.rosbag.cli:main',
             'import = rdfp.dataset.import_cmd:main',
@@ -55,6 +57,7 @@ setup(
             'replay_gui = rdfp.dataset.replay_gui_cmd:main_legacy_name',
             'episode-delete = rdfp.dataset.episode_delete_cmd:main',
             'recordings-prune = rdfp.dataset.recordings_prune_cmd:main',
+            'coverage-check = rdfp.dataset.coverage_cmd:main',
             'mapping = rdfp.dataset.mapping_cmd:main',
         ],
         # robot twin 의 세션/에피소드 백엔드를 등록한다. robot_twin 은 세션 제어가

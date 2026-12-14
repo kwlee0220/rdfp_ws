@@ -117,7 +117,7 @@ MCP 서버는 **별도 저장소**(`mdtpy/robot-twin-client`)에 있고 트윈�
 ### 2.3 고정물 정보가 트윈에 없다 → **3단계**
 
 `peg_hole` · `peg_tray` 의 입구·바닥 높이·안지름은 `/scene/objects` 가 아니라
-`config/functionbay_fixtures.json` 에 있다. **`/scene/objects` 에 안 싣는 것은 의도**다 —
+`src/robot_control/config/functionbay_fixtures.json` 에 있다. **`/scene/objects` 에 안 싣는 것은 의도**다 —
 그 채널은 조작 대상 전용이고 `SceneObject` 에 고정물을 구분할 필드가 없다.
 
 **선택지**
@@ -456,7 +456,7 @@ peg 은 **12각 기둥**(꼭짓점 반경 8.000 mm), 구멍·트레이 보어는
 
 "10 Hz 계단"이라고 적었던 앞선 추정도 틀렸다 — 실제로는 **1 Hz** 였다. 속도 배율
 0.08 이 궤적을 늘려 TOTG 점 간격이 1.25 초가 된 것이고, `publish_rate=None` 이면
-그 점 시각을 그대로 따른다.
+그 점 시점을 그대로 따른다.
 
 네 진입점을 `_rate()` 하나로 모으고 **소스를 검사하는 회귀 시험**을 붙였다
 (`test_publish_rate_default.py`) — 새 진입점이 기본값을 건너뛰면 거기서 걸린다.

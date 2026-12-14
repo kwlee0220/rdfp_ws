@@ -50,9 +50,9 @@ JTC 는 궤적을 통째로 받아 **컨트롤러 내부에서 시간 보간**�
 
 > **Note — '시간 보간' 이란**
 >
-> 계획 결과인 `RobotTrajectory` 는 연속 곡선이 아니라 **`time_from_start` 가 붙은 이산 point 의 목록**이다. 현재 구성의 TOTG 재샘플링 간격은 0.1초다. 다만 최종 경유점 간격은 계획 방식과 속도 · 재생 시간 배율에 따라 달라진다(§8.3). 반면 로봇은 그보다 훨씬 촘촘한 주기로 위치 명령을 받아야 매끄럽게 움직인다. 그래서 **두 point 사이의 중간 위치를 시각에 맞춰 만들어 내는 단계**가 어딘가에는 반드시 있어야 하고, 그 단계가 시간 보간이다.
+> 계획 결과인 `RobotTrajectory` 는 연속 곡선이 아니라 **`time_from_start` 가 붙은 이산 point 의 목록**이다. 현재 구성의 TOTG 재샘플링 간격은 0.1초다. 다만 최종 경유점 간격은 계획 방식과 속도 · 재생 시간 배율에 따라 달라진다(§8.3). 반면 로봇은 그보다 훨씬 촘촘한 주기로 위치 명령을 받아야 매끄럽게 움직인다. 그래서 **두 point 사이의 중간 위치를 시간에 맞춰 만들어 내는 단계**가 어딘가에는 반드시 있어야 하고, 그 단계가 시간 보간이다.
 >
-> **JTC 는 그 단계를 컨트롤러 안에서 한다.** 궤적을 통째로 받아 두고, 자기 update rate 마다 "지금 시각에 해당하는 위치"를 계산해 hardware 에 쓴다. 그래서 10 Hz 궤적을 줘도 팔은 매끄럽게 움직인다 — 클라이언트는 궤적을 넘기고 나면 할 일이 없다.
+> **JTC 는 그 단계를 컨트롤러 안에서 한다.** 궤적을 통째로 받아 두고, 자기 update rate 마다 "지금 시간에 해당하는 위치"를 계산해 hardware 에 쓴다. 그래서 10 Hz 궤적을 줘도 팔은 매끄럽게 움직인다 — 클라이언트는 궤적을 넘기고 나면 할 일이 없다.
 >
 > **스트리밍 경로에는 그 단계가 없다.** 받은 값을 그대로 목표로 쓰므로 **팔이 실제로 받는 것은 우리가 발행한 명령 그 자체**다. 10 Hz 로 발행하면 10 Hz 계단이 그대로 팔에 들어간다. 그래서 `TrajectoryStreamer` 가 이 일을 대신하며, 밀도는 `publish_rate` 인자를 통해 정한다 (§8.3).
 
@@ -232,7 +232,7 @@ JGPC 환경에서 실행 전에 궤적을 얻을 때 쓴다. 세 메서드 모�
 | 파라미터 | 기본값 | 설명 |
 |---|---|---|
 | `time_scaling` | `1.0` | 재생 시간 배율. `2.0` = 두 배 느리게 |
-| `publish_rate` | `None` | 발행 주파수(Hz). 값을 주면 그 주기로 위치를 선형 보간한다. `None` 이면 생성자의 기본 발행 주파수를 쓰고, 그것도 `None` 일 때만 궤적 point 시각에 발행한다 |
+| `publish_rate` | `None` | 발행 주파수(Hz). 값을 주면 그 주기로 위치를 선형 보간한다. `None` 이면 생성자의 기본 발행 주파수를 쓰고, 그것도 `None` 일 때만 궤적 point 시점에 발행한다 |
 | `externally_spun` | `False` | Node 가 다른 스레드에서 이미 spin 중이면 `True` |
 | `timeout` | 120.0 / 140.0 | 동기 named target · 관절 이동은 120초, 동기 데카르트 이동(`follow_trajectory` · `follow_trajectory_streamed`)은 140초다. 스트리밍 실행 시간은 이 제한에 포함되지 않는다. 비동기 메서드에는 이 인자가 없다 |
 
@@ -292,7 +292,7 @@ from robot_control.moveit.trajectory_streamer import TrajectoryStreamer
 with TrajectoryStreamer(node, command_topic='/input/panda_joint', command_format='joint_state',
                         joint_names=[f'panda_joint{i}' for i in range(1, 8)]) as streamer:
     # 두 방식 중 하나를 선택한다.
-    streamer.stream(trajectory)                        # 경유점 시각에만 발행
+    streamer.stream(trajectory)                        # 경유점 시점에만 발행
     # streamer.stream(trajectory, publish_rate=50.0)   # 50Hz 로 보간하여 발행
 ```
 
@@ -350,7 +350,7 @@ TrajectoryStreamer(
 |---|---|---|
 | `time_scaling` | `1.0` | 재생 시간 배율. `velocity_scaling` 과의 차이는 아래 §8.2 에 있다 |
 | `velocity_scaling` | `1.0` | 궤적에 이미 적용한 속도 배율. 실행 궤적(R1)에 기록할 뿐 궤적을 다시 스케일하지 않는다 |
-| `publish_rate` | `None` | 균일 격자로 보간할 주파수(Hz). `None` 이면 궤적 원래 point 시각을 따른다 |
+| `publish_rate` | `None` | 균일 격자로 보간할 주파수(Hz). `None` 이면 궤적 원래 point 의 `time_from_start` 를 따른다 |
 | `stop_event` | `None` | 외부 중단 이벤트 |
 | `joint_names_timeout` | `10.0` | `joints` 자동 조회 한도(초) |
 | `externally_spun` | `False` | Node 를 이미 다른 곳에서 spin 중이면 `True` |
@@ -419,17 +419,17 @@ mgc.move_to_named_target('ready', tolerance=0.01)  # 계획 목표의 관절 허
 | 파라미터 | 작용 시점 | 효과 |
 |---|---|---|
 | `velocity_scaling` | 계획 | 관절 공간 계획에서는 MoveIt 계획 요청에 반영한다. 데카르트 계획에서는 반환된 궤적의 시간 · 속도 · 가속도를 클라이언트가 조정한다 |
-| `time_scaling` | 재생 | 계획된 궤적은 그대로 두고 스트리밍할 상대 시각에 배율을 곱한다. `2.0` 이면 재생 시간이 두 배가 된다 |
+| `time_scaling` | 재생 | 계획된 궤적은 그대로 두고 스트리밍할 상대 시간에 배율을 곱한다. `2.0` 이면 재생 시간이 두 배가 된다 |
 
 새 자세를 처음 시험할 때는 `time_scaling=2.0` 으로 한 번 확인한 뒤 `1.0` 으로 돌리는 것을 권장한다.
 
 ### 8.3 `publish_rate` — 명령 밀도
 
-**보간하지 않으면 궤적 point 시각에만 발행한다.** 현재 구성의 TOTG 재샘플링 간격(`resample_dt`)은 0.1초이지만, 최종 경유점 간격은 계획 방식과 배율 적용에 따라 달라진다 — 데카르트 궤적은 클라이언트가 시각을 `1/vs` 배 늘리므로 속도 배율이 낮을수록 더 성겨진다. `GetCartesianPath` 요청에는 이 간격을 바꿀 필드가 없다. `max_step` 은 데카르트 경로 계산의 공간 간격을 조절하는 값이며, 최종 명령 발행 주파수를 직접 지정하는 값은 아니다.
+**보간하지 않으면 궤적 point 시점에만 발행한다.** 현재 구성의 TOTG 재샘플링 간격(`resample_dt`)은 0.1초이지만, 최종 경유점 간격은 계획 방식과 배율 적용에 따라 달라진다 — 데카르트 궤적은 클라이언트가 `time_from_start` 를 `1/vs` 배 늘리므로 속도 배율이 낮을수록 더 성겨진다. `GetCartesianPath` 요청에는 이 간격을 바꿀 필드가 없다. `max_step` 은 데카르트 경로 계산의 공간 간격을 조절하는 값이며, 최종 명령 발행 주파수를 직접 지정하는 값은 아니다.
 
-JTC 는 컨트롤러가 point 사이를 자기 주기로 보간해 주지만 스트리밍에는 그 주체가 없다. 보간하지 않으면 배율이 반영된 각 경유점 시각에만 위치 명령을 발행하므로, 경유점 사이에서 목표값이 계단식으로 바뀐다. 아래 측정 사례에서는 발행 주파수가 약 10Hz 였다. 펑션베이에서는 여유 0.5 mm 인 구멍에 peg 을 넣을 때 이 계단 때문에 실제로 실패했다.
+JTC 는 컨트롤러가 point 사이를 자기 주기로 보간해 주지만 스트리밍에는 그 주체가 없다. 보간하지 않으면 배율이 반영된 각 경유점 시점에만 위치 명령을 발행하므로, 경유점 사이에서 목표값이 계단식으로 바뀐다. 아래 측정 사례에서는 발행 주파수가 약 10Hz 였다. 펑션베이에서는 여유 0.5 mm 인 구멍에 peg 을 넣을 때 이 계단 때문에 실제로 실패했다.
 
-`publish_rate` 를 주면 그 주기의 균일 격자를 만들어 위치를 선형 보간해 발행한다. 펑션베이 프로파일은 `arm_command.publish_rate: 50.0` 을 클라이언트 기본값으로 준다. 클라이언트 메서드에 `publish_rate=None` 을 넘기면 이 기본값을 쓰므로, 보간 없이 point 시각에만 발행하려면 `TrajectoryStreamer.stream()` 을 직접 부른다.
+`publish_rate` 를 주면 그 주기의 균일 격자를 만들어 위치를 선형 보간해 발행한다. 펑션베이 프로파일은 `arm_command.publish_rate: 50.0` 을 클라이언트 기본값으로 준다. 클라이언트 메서드에 `publish_rate=None` 을 넘기면 이 기본값을 쓰므로, 보간 없이 point 시점에만 발행하려면 `TrajectoryStreamer.stream()` 을 직접 부른다.
 
 ```python
 mgc.follow_trajectory(waypoints)                      # 프로파일 기본값 — 펑션베이 50Hz 보간
@@ -484,7 +484,7 @@ except RuntimeError as exc:
 | 증상 | 원인 | 해결 |
 |---|---|---|
 | 정상 반환했는데 도달 안 함 | open loop — 명령 발행 완료일 뿐 (§10) | 도달 확인이 필요하면 `/joint_states` 로 직접 확인하거나 정착을 기다린다. JTC 스택은 정상 반환이 도달을 뜻한다 |
-| 동작이 계단식으로 끊긴다 / 접촉 작업이 실패한다 | 보간 없이 경유점 시각에만 명령을 발행하여 목표값이 계단식으로 바뀜 (§8.3) | `publish_rate=50.0`~`200.0` — 프로파일의 `arm_command.publish_rate` 가 기본값을 준다 |
+| 동작이 계단식으로 끊긴다 / 접촉 작업이 실패한다 | 보간 없이 경유점 시점에만 명령을 발행하여 목표값이 계단식으로 바뀜 (§8.3) | `publish_rate=50.0`~`200.0` — 프로파일의 `arm_command.publish_rate` 가 기본값을 준다 |
 | `TimeoutError: … get_parameters` | ros2_control 이 없는 스택에서 joint 순서 자동 조회 (§2.1) | `arm_command_joint_names` 를 준다 — `backend` 를 주면 프로파일이 채운다 |
 | 두 스트림이 뒤섞인다 | servo 가 같은 명령 토픽에 발행 중 (§10) | 스트리밍 전에 servo 를 정지시킨다 |
 

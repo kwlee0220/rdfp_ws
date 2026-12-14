@@ -7,7 +7,7 @@
 
 따라서 ``JointTrajectoryController`` 가 컨트롤러 내부에서 수행하던 "궤적의
 시간 보간" 을 클라이언트가 대신 해야 한다. 본 모듈은 그 역할을 담당한다 —
-계획된 ``RobotTrajectory`` 의 각 point 를 ``time_from_start`` 시각에 맞춰
+계획된 ``RobotTrajectory`` 의 각 point 를 ``time_from_start`` 시점에 맞춰
 명령 토픽으로 발행한다.
 
 주의: ``Float64MultiArray`` 에는 joint 이름이 없다. 배열 순서는 컨트롤러의
@@ -18,11 +18,12 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 import threading
 import time
 
+from rclpy.client import Client
 from rclpy.node import Node
 from rclpy.task import Future
 from moveit_msgs.msg import RobotTrajectory
@@ -43,7 +44,7 @@ from robot_control.moveit.motion_trajectory_publisher import (
     MotionTrajectoryPublisher,
     trajectory_duration_sec,
 )
-from robot_control.ros2_utils import await_future_spin, await_future_spin_nospin
+from robot_control.ros2_utils import call_query_with_resend
 
 DEFAULT_COMMAND_TOPIC = '/panda_arm_controller/commands'
 
@@ -75,7 +76,7 @@ class TrajectoryStreamer:
                  controller_node_name: Optional[str] = None,
                  command_format: str = COMMAND_FORMAT_FLOAT64_MULTI_ARRAY,
                  qos_depth: int = DEFAULT_QOS_DEPTH,
-                 gravity_compensator=None) -> None:
+                 gravity_compensator=None, record_motion: bool = True) -> None:
         """스트리머를 초기화하고 명령 퍼블리셔를 생성한다.
 
         Args:
@@ -95,6 +96,9 @@ class TrajectoryStreamer:
                 ``None``. 주면 **발행 직전** 모든 명령점에 ``τ_g(q)/Kp`` 를 더한다 —
                 중력 보상이 없는 백엔드(펑션베이)가 지령보다 처지는 것을 상쇄한다.
                 ``None`` 이 기본이며 그 경우 명령을 그대로 내보낸다.
+            record_motion: ``False`` 면 실행 궤적(R1) · 연산 이벤트(R2)를 내지 않는다. **녹화된
+                연산을 다시 실행하는 재생 전용이다** — 켜 두면 재생 동작이 새 ``operation_id``
+                로 발행되어, 그때 rosbag 이 돌고 있으면 새 연산으로 녹화된다.
 
         Raises:
             ValueError: 입력 매개변수가 유효하지 않을 때.
@@ -111,6 +115,7 @@ class TrajectoryStreamer:
 
         self._node = node
         self._gravity = gravity_compensator
+        self._record_motion = bool(record_motion)
         self._command_topic = command_topic.strip()
         self._joint_names: Optional[list[str]] = list(joint_names) if joint_names else None
         self._controller_node_name = (controller_node_name
@@ -128,6 +133,12 @@ class TrajectoryStreamer:
         msg_type = (JointState if command_format == COMMAND_FORMAT_JOINT_STATE
                     else Float64MultiArray)
         self._publisher = node.create_publisher(msg_type, self._command_topic, qos_depth)
+        # 컨트롤러 ``joints`` 조회용 클라이언트. 관절 순서를 받았으면 조회하지 않으므로 만들지
+        # 않는다. 쓸 때가 아니라 여기서 만드는 이유는 MoveGroupClient 의 SRDF 클라이언트와 같다 —
+        # 새 클라이언트의 첫 응답은 서버가 응답 수신자를 찾기 전에 사라질 수 있다.
+        self._joints_service = f'{self._controller_node_name}/get_parameters'
+        self._joints_client: Optional[Client] = (
+            None if self._joint_names else node.create_client(GetParameters, self._joints_service))
 
     # ----- 속성 -----------------------------------------------------------
 
@@ -162,6 +173,11 @@ class TrajectoryStreamer:
             self._node.destroy_publisher(self._publisher)
         except Exception:
             pass
+        if self._joints_client is not None:
+            try:
+                self._node.destroy_client(self._joints_client)
+            except Exception:
+                pass
         self._closed = True
 
     def __enter__(self) -> 'TrajectoryStreamer':
@@ -197,25 +213,21 @@ class TrajectoryStreamer:
         if self._joint_names:
             return list(self._joint_names)
 
-        service_name = f'{self._controller_node_name}/get_parameters'
-        client = self._node.create_client(GetParameters, service_name)
-        try:
-            started_at = time.monotonic()
-            if not client.wait_for_service(timeout_sec=timeout):
-                raise TimeoutError(f'Timed out waiting for {service_name}')
+        service_name = self._joints_service
+        client = self._joints_client
+        if client is None:
+            raise RuntimeError('joint names query client is missing')
+        started_at = time.monotonic()
+        if not client.wait_for_service(timeout_sec=timeout):
+            raise TimeoutError(f'Timed out waiting for {service_name}')
 
-            request = GetParameters.Request()
-            request.names = ['joints']
-            future = client.call_async(request)
-
-            remains = max(0.001, timeout - (time.monotonic() - started_at))
-            waiter = await_future_spin_nospin if externally_spun else await_future_spin
-            response = waiter(self._node, future, remains, f'{service_name} response')
-        finally:
-            try:
-                self._node.destroy_client(client)
-            except Exception:
-                pass
+        request = GetParameters.Request()
+        request.names = ['joints']
+        remains = max(0.001, timeout - (time.monotonic() - started_at))
+        # 첫 응답이 DDS 발견 경합으로 사라질 수 있어 응답이 없으면 다시 보낸다.
+        response = call_query_with_resend(self._node, client, request, remains,
+                                          f'{service_name} response',
+                                          externally_spun=externally_spun)
 
         if response is None or not response.values:
             raise RuntimeError(
@@ -238,14 +250,15 @@ class TrajectoryStreamer:
                joint_names_timeout: float = DEFAULT_JOINT_NAMES_TIMEOUT_SEC,
                externally_spun: bool = False,
                target: Optional[OperationTarget] = None,
-               on_start: Optional[ExecutionStartCallback] = None) -> int:
-        """계획된 trajectory 를 ``time_from_start`` 시각에 맞춰 발행한다(블로킹).
+               on_start: Optional[ExecutionStartCallback] = None,
+               clock: Optional[Callable[[], float]] = None) -> int:
+        """계획된 trajectory 를 ``time_from_start`` 시점에 맞춰 발행한다(블로킹).
 
-        각 point 를 궤적이 지정한 상대 시각에 발행하므로, 호출은 궤적 길이만큼
+        각 point 를 궤적이 지정한 상대 시간에 발행하므로, 호출은 궤적 길이만큼
         블로킹된다. 첫 point 는 계획 시점의 현재 자세이므로 즉시 발행해도
         급격한 이동이 발생하지 않는다.
 
-        ``publish_rate`` 를 주면 궤적 point 시각 대신 균일한 시간 격자를 만들어
+        ``publish_rate`` 를 주면 궤적 point 시점 대신 균일한 시간 격자를 만들어
         그 사이를 선형 보간해 발행한다. MoveIt 은 시간 파라미터화 단계에서 궤적을
         0.1초 격자로 리샘플하므로 원본 궤적은 약 10Hz 다. ``JointTrajectoryController``
         는 이 사이를 컨트롤러 주기로 보간해 주지만 스트리밍에는 그 주체가 없어
@@ -256,7 +269,7 @@ class TrajectoryStreamer:
             time_scaling: 재생 시간 배율. ``1.0`` 이 궤적 원래 속도이고,
                 ``2.0`` 이면 두 배 느리게 재생한다(안전 확인용).
             publish_rate: 발행 주파수(Hz). ``None`` (기본)이면 보간 없이 궤적
-                point 시각에만 발행한다(기존 동작). 값을 주면 ``1/publish_rate``
+                point 시점에만 발행한다(기존 동작). 값을 주면 ``1/publish_rate``
                 간격 격자로 위치를 선형 보간해 발행한다. ``time_scaling`` 이
                 적용된 뒤의 재생 시간축을 기준으로 한다.
             stop_event: 설정되면 스트리밍을 즉시 중단한다. ``None`` 이면
@@ -265,8 +278,13 @@ class TrajectoryStreamer:
             externally_spun: joint 순서 자동 조회 시 Node 를 직접 spin 할지 여부.
                 :meth:`resolve_joint_names` 참고. joint 순서가 이미 확정되어
                 있으면 사용되지 않는다.
+            clock: 발행 일정을 잡는 시계(초를 돌려주는 함수). ``None`` 이면 ``time.monotonic`` 이다.
+                **멈췄던 시간을 따라잡아야 하면 벽시계 계열을 준다** — WSL 이 통째로 멈추면
+                단조 시계는 그동안 가지 않아 나머지 명령이 정지 시간만큼 밀린다(DB 재생
+                ``plan-exec`` 실측 0.85 s). 벽시계는 앞으로 가 있으므로 늦은 명령을 곧바로
+                몰아 보내 일정을 되찾는다.
             on_start: 첫 명령을 보내기 직전(R1 발행 직후)에 한 번 불린다. 길이는 재생 배율을
-                반영한 **실제 재생 시간**이다(마지막 발행 샘플의 시각).
+                반영한 **실제 재생 시간**이다(마지막 발행 샘플의 시점).
 
         Returns:
             실제로 발행한 명령 개수. ``publish_rate`` 를 주면 궤적 point 수와
@@ -292,7 +310,7 @@ class TrajectoryStreamer:
                                                               externally_spun=externally_spun)
         indices = _build_index_map(names, list(joint_trajectory.joint_names))
 
-        # (발행 시각, 명령 배열) 목록으로 미리 펼친다. 보간 여부와 무관하게
+        # (발행 시점, 명령 배열) 목록으로 미리 펼친다. 보간 여부와 무관하게
         # 이후 루프가 동일해지므로 sleep/중단 처리가 한 벌로 끝난다.
         samples = _build_samples(joint_trajectory.points, indices, time_scaling, publish_rate)
 
@@ -312,13 +330,15 @@ class TrajectoryStreamer:
         # 여기서 한 건 발행한다 — 네 경로 중 스트리밍 둘이 이 함수로 모인다.
         #
         # **t₀ 를 여기서 찍어 넘긴다** — 발행자 안에서 찍게 두면 밖에서 못 보는데,
-        # R2 의 중단 시각 계산에 필요하다 (R2 설계 §3.3 의 (a)).
-        if self._motion_pub is None:
-            self._motion_pub = MotionTrajectoryPublisher(self._node)
+        # R2 의 중단 시점 계산에 필요하다 (R2 설계 §3.3 의 (a)).
         t0 = self._node.get_clock().now().to_msg()
-        operation_id = self._motion_pub.publish(
-            joint_trajectory, stamp=t0, velocity_scaling=velocity_scaling,
-            time_scaling=time_scaling)
+        operation_id = ''
+        if self._record_motion:
+            if self._motion_pub is None:
+                self._motion_pub = MotionTrajectoryPublisher(self._node)
+            operation_id = self._motion_pub.publish(
+                joint_trajectory, stamp=t0, velocity_scaling=velocity_scaling,
+                time_scaling=time_scaling)
         # 발행이 실패하면 식별자가 빈다 — 적재 검증이 짝 없는 이벤트로 드러낸다.
         ctx = MotionContext.from_target(
             target, operation_id=operation_id or '', stamp=t0,
@@ -326,16 +346,17 @@ class TrajectoryStreamer:
         notify_execution_start(on_start, self._node, operation_id=operation_id or '',
                                duration_sec=samples[-1][0] if samples else 0.0)
 
-        started_at = time.monotonic()
+        now = clock or time.monotonic
+        started_at = now()
         try:
             for target_elapsed, data in samples:
-                if not _sleep_until(started_at + target_elapsed, events):
+                if not _sleep_until(started_at + target_elapsed, events, now):
                     self._node.get_logger().warning(
                         f'Trajectory streaming stopped after {published} command(s)'
                     )
                     # **여기가 잘렸는지를 아는 유일한 자리다** — 호출자는 `published`
-                    # 만 받고 계획한 샘플 수를 모른다 (R2 설계 §2 의 2). 중단 시각은
-                    # 마지막으로 **발행한** 샘플의 시각이고, 그 축에는 time_scaling 이
+                    # 만 받고 계획한 샘플 수를 모른다 (R2 설계 §2 의 2). 중단 시점은
+                    # 마지막으로 **발행한** 샘플의 시점이고, 그 축에는 time_scaling 이
                     # 이미 반영돼 있어 R1 궤적과 바로 맞는다.
                     cut = samples[published - 1][0] if published else 0.0
                     self._publish_event(ctx, result=RESULT_ABORTED,
@@ -361,6 +382,8 @@ class TrajectoryStreamer:
     def _publish_event(self, ctx: MotionContext, *, result: str, reason: str = '',
                        truncated_at_sec: Optional[float] = None) -> None:
         """연산 이벤트를 한 건 발행한다 (R2). 발행자는 처음 쓸 때 만든다."""
+        if not self._record_motion:
+            return
         if self._event_pub is None:
             self._event_pub = MotionEventPublisher(self._node)
         self._event_pub.publish_context(ctx, result=result, reason=reason,
@@ -509,10 +532,10 @@ def _time_from_start_sec(point) -> float:
 
 def _build_samples(points: list, indices: list[int], time_scaling: float,
                    publish_rate: Optional[float]) -> list[tuple[float, list[float]]]:
-    """발행할 ``(상대 시각(초), 명령 배열)`` 목록을 만든다.
+    """발행할 ``(상대 시간(초), 명령 배열)`` 목록을 만든다.
 
     ``publish_rate`` 가 ``None`` 이면 궤적 point 를 그대로 쓰고, 값이 있으면
-    ``1/publish_rate`` 간격 격자에 위치를 선형 보간한다. 어느 쪽이든 시각에는
+    ``1/publish_rate`` 간격 격자에 위치를 선형 보간한다. 어느 쪽이든 시간에는
     ``time_scaling`` 이 이미 반영된 값이 담긴다.
     """
     times = [_time_from_start_sec(p) * time_scaling for p in points]
@@ -543,8 +566,9 @@ def _build_samples(points: list, indices: list[int], time_scaling: float,
     return samples
 
 
-def _sleep_until(deadline: float, events: list[threading.Event]) -> bool:
-    """``time.monotonic()`` 기준 deadline 까지 대기한다.
+def _sleep_until(deadline: float, events: list[threading.Event],
+                 clock: Callable[[], float] = time.monotonic) -> bool:
+    """``clock()`` 기준 deadline 까지 대기한다 (기본은 ``time.monotonic``).
 
     Returns:
         정상적으로 대기를 마쳤으면 ``True``, 중단 이벤트로 깨어났으면 ``False``.
@@ -552,7 +576,7 @@ def _sleep_until(deadline: float, events: list[threading.Event]) -> bool:
     while True:
         if any(event.is_set() for event in events):
             return False
-        remains = deadline - time.monotonic()
+        remains = deadline - clock()
         if remains <= 0.0:
             return True
         time.sleep(min(remains, _SLEEP_SLICE_SEC))

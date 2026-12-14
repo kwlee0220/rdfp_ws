@@ -130,8 +130,8 @@ def _build_parser() -> argparse.ArgumentParser:
 def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     """에피소드 선택 인자 — 세 서브커맨드가 같은 문법을 쓴다.
 
-    시간은 **rosbag 이 기록한 시각(log time)** 기준이다. `header.stamp` 는 발행자
-    시계라 경과시간이 섞이는 회차가 있어 사람이 아는 시각과 어긋날 수 있다.
+    시간은 **rosbag 이 기록한 timestamp(log time)** 기준이다. `header.stamp` 는 발행자
+    시계라 경과시간이 섞이는 회차가 있어 사람이 아는 실제 시간과 어긋날 수 있다.
     """
     parser.add_argument('--dates', nargs='*', metavar='YYYY-MM-DD',
                         help='날짜 폴더 선행 필터')
@@ -139,8 +139,8 @@ def _add_selection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--result', choices=('success', 'failure', 'none'),
                         help='작업 판정으로 고른다 (none = 판정 없음 — 실패가 아니다)')
     parser.add_argument('--since', metavar='TIME',
-                        help="시작 시각 (로컬, 'YYYY-MM-DD HH:MM[:SS]')")
-    parser.add_argument('--until', metavar='TIME', help='종료 시각 (같은 형식)')
+                        help="시작 시간 (로컬, 'YYYY-MM-DD HH:MM[:SS]')")
+    parser.add_argument('--until', metavar='TIME', help='종료 시간 (같은 형식)')
     parser.add_argument('--episodes', metavar='SPEC',
                         help="목록 순번 (예: '3-7,9'). **순번은 안정적이지 않다** — "
                              '스크립트에는 --start-ns 를 쓴다')
@@ -569,7 +569,7 @@ def _write_episodes(views: list, *, fmt: str = 'text') -> None:
 
 
 def _cmd_list_episodes(args: argparse.Namespace) -> int:
-    """`list-episodes`: bag 의 에피소드를 기록 시각 순으로 낸다."""
+    """`list-episodes`: bag 의 에피소드를 기록 timestamp 순으로 낸다."""
     got = _gather(args)
     if got is None:
         return 2

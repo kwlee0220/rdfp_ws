@@ -15,8 +15,8 @@
     * ``start(start_time, first_history_time)`` — 워커 스레드를 띄워 즉시
       반환한다. 워커는 ``start_time`` 까지 ROS clock 으로 wait 한 뒤,
       호출자가 지정한 ``first_history_time`` 을 anchor 로 잡고 각 메시지를
-      ``start_time + (stamp - first_history_time)`` 시각에 발행한다 (즉,
-      "저장된 시각 first_history_time 이 곧 wall-clock 의 start_time 이라고
+      ``start_time + (stamp - first_history_time)`` 시점에 발행한다 (즉,
+      "저장된 timestamp first_history_time 이 곧 wall-clock 의 start_time 이라고
       가정"). ``stamp < first_history_time`` 인 메시지는 publish 하지 않고
       무시한다.
     * ``stop()`` — cooperative cancellation 신호만 보내고 즉시 반환한다.
@@ -33,7 +33,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import heapq
 import logging
@@ -82,6 +82,7 @@ class TopicMessageReplayer:
     def __init__(self, node: Node, conn: psycopg.Connection,
                  episode_id: int, topic_names: list[str], *,
                  qos_depth: int = 10,
+                 sinks: Optional[dict[str, Callable[[StampedMessage], None]]] = None,
                  logger: Optional[logging.Logger] = None) -> None:
         """토픽별 ReplayStream 사전 로드 + publisher 생성.
 
@@ -92,6 +93,10 @@ class TopicMessageReplayer:
             topic_names: 재생할 토픽 이름 목록. 이미지 토픽은 허용하지 않는다
                 (별도 ``Mp4ImageReplayer`` 사용).
             qos_depth: publisher 의 큐 깊이.
+            sinks: ``{토픽 이름: 함수}``. 여기 있는 토픽은 **원래 이름으로 발행하지 않고**
+                stamp 를 옮긴 메시지로 함수를 부른다 — 녹화된 ``/joint_states`` 를 라이브
+                스택의 ``/joint_states`` 에 섞지 않고 팔 명령 채널로 돌릴 때 쓴다. 함수가
+                던진 예외는 워커를 멈추고 ``error`` 로 남는다.
             logger: 진단 로거. 생략 시 모듈 로거.
 
         Raises:
@@ -148,11 +153,13 @@ class TopicMessageReplayer:
                 f'episode {episode_id} has no messages on any of the requested '
                 f'topics: {self._requested_topic_names}')
 
-        # 3) publisher 는 first_message 의 타입으로 미리 만들어둔다.
+        # 3) publisher 는 first_message 의 타입으로 미리 만들어둔다. sink 로 돌리는 토픽은
+        #    원래 이름의 발행자를 만들지 않는다 — 만들기만 해도 구독자와 연결된다.
+        self._sinks: dict[str, Callable[[StampedMessage], None]] = dict(sinks or {})
         self._publishers: dict[str, Publisher] = {
             s.topic_name: node.create_publisher(
                 type(s.first_message), s.topic_name, qos_depth)
-            for s in self._streams
+            for s in self._streams if s.topic_name not in self._sinks
         }
 
         # 4) 워커 상태.
@@ -194,13 +201,21 @@ class TopicMessageReplayer:
         """
         return self._error
 
+    def first_message(self, topic_name: str) -> Optional[StampedMessage]:
+        """그 토픽의 첫 메시지(없으면 ``None``). **``start()`` 전에만 원본이다** — 발행하며
+        stamp 를 옮겨 쓴다."""
+        for s in self._streams:
+            if s.topic_name == topic_name:
+                return s.first_message
+        return None
+
     def get_first_stamp(self) -> Time:
         """적재된 모든 메시지 중 가장 이른 stamp 를 반환한다.
 
         각 ``ReplayStream.iterator`` 는 stamp ASC 가 보장되므로 ``first_message``
         들의 stamp 중 최솟값이 곧 전체 메시지의 가장 이른 stamp 다 (heap merge
         결과의 첫 항목과 동일). 반환 타입은 ``builtin_interfaces.msg.Time`` 으로,
-        그대로 ``start(start_time)`` 의 anchor 로 넘겨 원본 stamp 시각에 재생을
+        그대로 ``start(start_time)`` 의 anchor 로 넘겨 원본 stamp 시점에 재생을
         시작할 수 있다.
 
         Raises:
@@ -220,9 +235,9 @@ class TopicMessageReplayer:
         """워커 스레드를 띄워 비동기로 재생을 시작한다 (즉시 반환).
 
         ``first_history_time`` 은 저장된 메시지 시간축 상의 anchor 로,
-        "저장된 시각 ``first_history_time`` 이 wall-clock 의 ``start_time``
+        "저장된 시점 ``first_history_time`` 이 wall-clock 의 ``start_time``
         에 해당한다" 고 가정한다는 의미다. 따라서 임의의 메시지 (stamp = S)
-        의 발행 시각은 ``start_time + (S - first_history_time)`` 이 된다.
+        의 발행 시점은 ``start_time + (S - first_history_time)`` 이 된다.
         보통 ``first_history_time`` 으로 ``get_first_stamp()`` 를 넘기면
         첫 메시지가 ``start_time`` 에 발행되어 원본 cadence 가 그대로
         재현된다. 더 이른 ``first_history_time`` 을 주면 모든 메시지가
@@ -234,10 +249,10 @@ class TopicMessageReplayer:
         재생을 다시 하려면 새 인스턴스를 만들어야 한다.
 
         Args:
-            start_time: 발행 작업을 시작하는 wall-clock 시각 (ROS clock 기준).
+            start_time: 발행 작업을 시작하는 wall-clock 시점 (ROS clock 기준).
                 ``builtin_interfaces.msg.Time`` 또는 ``rclpy.time.Time``.
             first_history_time: 위 ``start_time`` 에 대응되는 저장 시간축 상의
-                기준 시각. 동일한 두 타입을 모두 받는다.
+                기준 timestamp. 동일한 두 타입을 모두 받는다.
 
         Raises:
             RuntimeError: 이미 ``start()`` 가 호출되었거나, 열린 stream 이
@@ -424,7 +439,11 @@ class TopicMessageReplayer:
         shifted_ns = start_ns + (msg_ns - anchor_stamp_ns)
         msg.header.stamp.sec = int(shifted_ns // 1_000_000_000)
         msg.header.stamp.nanosec = int(shifted_ns % 1_000_000_000)
-        self._publishers[topic_name].publish(msg)
+        sink = self._sinks.get(topic_name)
+        if sink is not None:
+            sink(msg)
+        else:
+            self._publishers[topic_name].publish(msg)
         self._published_count += 1
 
     def _wait_until_ros_time(self, target_ns: int,

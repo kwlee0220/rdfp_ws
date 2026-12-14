@@ -16,8 +16,9 @@ ros2_control 없이 토픽만으로 잇던 옛 경로(`panda_isaac_bridge`)는 *
 - 호출부가 채널을 몰라도 된다 — `create_move_group_client(backend='panda_isaac')` 가
   프로파일에서 JTC 를 고르므로 트윈 설정의 `arm_command_*` 재정의 3종과
   `teleop_keyboard` 의 4파라미터 지정이 필요 없다.
-- servo 가 기본 경로(`JointTrajectory` → `/panda_arm_controller/joint_trajectory`)로
-  돌아온다. 브리지 노드도, `Float64MultiArray` 제약도 없다.
+- servo 가 `JointTrajectory` 로 JTC 에 닿는다. 브리지 노드도, `Float64MultiArray` 제약도
+  없다. 다만 전용 토픽(`/servo_node/joint_trajectory`)을 거쳐 `servo_setpoint_recorder` 가
+  relay 한다 — 그 노드가 `/servo_setpoints` 를 기록한다(teleop 레이블 통일 P1a).
 
 토픽
 ----
@@ -34,7 +35,7 @@ Isaac 은 관절 상태를 **`/isaac_joint_states`** 로 낸다 — `/joint_stat
 ---------
 `readiness_gate` 를 **`ros2_control_node` 앞에** 둔다. spawner 만으로는 "Isaac 이 Play
 중"을 보증하지 못하기 때문이다 — `controller_manager` 는 `use_sim_time` 이 켜진 채
-`/clock` 이 없으면 시각 0 에 멈춘 채 조용히 아무것도 안 한다.
+`/clock` 이 없으면 시간 0 에 멈춘 채 조용히 아무것도 안 한다.
 
     readiness_gate → ros2_control_node → joint_state_broadcaster
                    → panda_arm_controller → panda_hand_controller → 나머지
@@ -114,6 +115,20 @@ JOINT_STATE_TOPIC = _BACKEND.value('ros2_control', 'joint_states_topic')
 ARM_COMMAND_TOPIC = _BACKEND.value('ros2_control', 'joint_commands_topic')
 GRIPPER_COMMAND_TOPIC = _BACKEND.value('ros2_control', 'gripper_commands_topic')
 
+# JTC 의 궤적 입력. relay 의 출력이다.
+JTC_COMMAND_TOPIC = '/panda_arm_controller/joint_trajectory'
+
+# 설정값 기록 토픽 — 적재 · export 가 이 이름으로 찾는다(`rdfp.dataset.export.servo_stream`).
+#
+# 위 둘은 `robot_control.moveit` 의 상수(`joint_command_sink.DEFAULT_JTC_TOPIC` ·
+# `servo_setpoint_recorder.SERVO_SETPOINT_TOPIC`)와 같아야 한다 — launch 가 그 패키지 전체
+# (moveit_msgs 등)를 끌어오지 않게 옮겨 적고, `test_servo_setpoint_wiring.py` 가 대조한다.
+SERVO_SETPOINT_TOPIC = '/servo_setpoints'
+
+# servo 전용 출력 토픽. servo 가 JTC 입력에 직접 쓰지 않고 여기로 내며,
+# `servo_setpoint_recorder` 가 JTC 로 relay 하면서 `/servo_setpoints` 에 기록한다 (P1a).
+SERVO_COMMAND_TOPIC = _BACKEND.value('servo', 'command_out_topic')
+
 # 관절 한계 파일. 기본 moveit_resources 의 URDF 한계는 실제 Franka 보다 전 관절이
 # 4° 헐겁고(panda_joint4 상한은 9°), **Isaac 은 실제 스펙을 강제한다.** 그대로 두면
 # MoveIt 이 계획한 자세를 시뮬레이터가 한계에서 막고, 그것이 추종 오차처럼 보인다.
@@ -147,7 +162,7 @@ def declare_isaac_arguments() -> list[DeclareLaunchArgument]:
             'use_sim_time', default_value=str(_BACKEND.use_sim_time).lower(),
             description=(
                 'Isaac 의 /clock 을 시간 원본으로 쓴다. controller_manager 에도 '
-                '얹히므로 /clock 이 없으면 update 루프가 시각 0 에 멈춘다 — '
+                '얹히므로 /clock 이 없으면 update 루프가 시간 0 에 멈춘다 — '
                 'readiness_gate 가 그 앞을 막는다'
             ),
         ),
@@ -239,7 +254,7 @@ def create_readiness_gate_node() -> Node:
 
     **`ros2_control_node` 보다 앞이다.** spawner 는 `controller_manager` 만 뜨면
     성공하므로 "Isaac 이 Play 중"을 보증하지 못한다. 게이트 없이 CM 을 먼저 띄우면
-    `/clock` 이 없어 update 루프가 시각 0 에 멈추고, 증상은 '컨트롤러는 active 인데
+    `/clock` 이 없어 update 루프가 시간 0 에 멈추고, 증상은 '컨트롤러는 active 인데
     아무것도 안 움직인다'가 된다.
 
     한도는 `time.monotonic()` 으로 잰다(노드 구현). ROS 클럭으로 재면 `use_sim_time`
@@ -295,6 +310,8 @@ def _servo_params_with_scale() -> dict:
     servo['joint_topic'] = PythonExpression([
         "'", COMMANDED_JOINT_STATE_TOPIC, "' if '", LaunchConfiguration('servo_joint_source'),
         "' == 'commanded' else '/joint_states'"])
+    # servo 를 전용 토픽으로 돌린다 — JTC 입력은 `servo_setpoint_recorder` 가 relay 한다.
+    servo['command_out_topic'] = SERVO_COMMAND_TOPIC
     return {'moveit_servo': servo}
 
 
@@ -305,6 +322,12 @@ def create_servo_nodes(moveit_config, sim_time: dict) -> list[Node]:
     다리 노드로 `sensor_msgs/JointState` 를 만들어야 했다. 여기서는 JTC 가 있으므로
     servo 의 기본 출력(`JointTrajectory` → `/panda_arm_controller/joint_trajectory`)이
     그대로 쓰인다 — 파라미터 재정의도, 다리도 없다.
+
+    **servo 는 JTC 에 직접 쓰지 않는다** (2026-12-11, teleop 레이블 통일 P1a). 출력을 전용
+    토픽(`servo.command_out_topic`)으로 돌리고 `servo_setpoint_recorder` 가 원본 그대로 JTC 에
+    relay 하면서 `/servo_setpoints` 에 설정값을 기록한다. JTC 입력 토픽은 재생 GUI · 추론기도
+    쓰므로 거기서 엿들으면 비-servo 명령이 섞이기 때문이다. **relay 가 죽으면 teleop 이 멈춘다**
+    — 조용한 레이블 오염보다 즉시 드러나는 실패를 택했다.
 
     `servo_auto_start_node` 는 남는다. **servo 는 `start_servo` 를 부르기 전까지 입력을
     조용히 무시한다** — 에러도 경고도 없이 그냥 안 움직인다.
@@ -326,6 +349,17 @@ def create_servo_nodes(moveit_config, sim_time: dict) -> list[Node]:
         ),
         create_servo_node(moveit_config, _servo_params_with_scale(), condition=condition,
                           extra_parameters=sim_time),
+        # servo 전용 토픽 → JTC relay + `/servo_setpoints` 기록. **sim 시계를 꼭 넘긴다** —
+        # 벽시계로 찍으면 적재가 에피소드 창 밖으로 판정해 기록이 전량 조용히 버려진다.
+        Node(
+            package='robot_control', executable='servo_setpoint_recorder',
+            name='servo_setpoint_recorder', output='screen', emulate_tty=True,
+            parameters=[sim_time, {'input_type': 'joint_trajectory'}],
+            remappings=[('servo_trajectory', SERVO_COMMAND_TOPIC),
+                        ('controller_trajectory', JTC_COMMAND_TOPIC),
+                        ('servo_setpoints', SERVO_SETPOINT_TOPIC)],
+            condition=condition,
+        ),
         Node(
             package='robot_control', executable='servo_auto_start_node',
             name='servo_auto_start', output='screen', emulate_tty=True,

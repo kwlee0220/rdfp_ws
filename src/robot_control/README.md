@@ -12,7 +12,7 @@ bringup launch 를 담는다. 학습 데이터 수집(`rdfp`)과 무관하게 **
 | `robot_control/camera/` | `camera_node`, `image_capture_node`(JPEG 전용), `image_viewer_node`, OpenCV 캡처 헬퍼. 세션 인지 노드(`rdfp_camera_node` / `rdfp_image_viewer_node`)는 `rdfp` 패키지의 `rdfp/camera/` 에 있다 |
 | `robot_control/scene/` | `mock_scene_state_node` — MoveIt planning scene → `/scene/objects` ([계약 문서](../../docs/control/scene_objects_guide.md)) |
 | `robot_control/launch_helpers/` | launch 파일들이 공유하는 argument 선언 + `Node` 팩토리 (**설치되는 모듈**) |
-| `launch/` | `panda_mock`, `panda_mock_jgpc`, `panda_gazebo` |
+| `launch/` | `panda_mock`, `panda_mock_jgpc`, `panda_isaac`, `panda_functionbay` |
 | `config/`, `description/` | `image_pipeline.yaml`, 컨트롤러 YAML, RViz 설정, Panda xacro |
 
 ## 실행

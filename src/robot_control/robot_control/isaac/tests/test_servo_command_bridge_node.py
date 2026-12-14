@@ -135,7 +135,7 @@ def test_mismatch_warning_is_throttled_but_first_always_logged():
     node._on_command(_cmd(0.1))
     assert len(node._logger.warnings) == 1
 
-    node._on_command(_cmd(0.1))          # 같은 시각 — 억제된다
+    node._on_command(_cmd(0.1))          # 같은 시점 — 억제된다
     assert len(node._logger.warnings) == 1
 
     node._clock.nanoseconds = int(6 * 1e9)

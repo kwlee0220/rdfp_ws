@@ -6,7 +6,7 @@
 때문이고, 두 벌이 되면 한쪽만 뒤처진다.
 
 `detect_episodes` 가 돌려주는 :class:`Episode` 는 `header.stamp` 만 갖는다. 그런데 사람이
-보는 목록은 **rosbag 에 기록된 시각(log time)** 순이어야 한다 — `header.stamp` 는 발행자
+보는 목록은 **rosbag 에 기록된 timestamp(log time)** 순이어야 한다 — `header.stamp` 는 발행자
 시계라 경과시간이 섞이는 회차가 있지만 log time 은 언제나 녹화기의 벽시계다. 그래서
 :class:`BagEpisode` 가 그 값과 세션 출처를 함께 들고 다닌다.
 
@@ -36,8 +36,8 @@ class BagEpisode(NamedTuple):
     """
 
     episode: Episode
-    log_start_ns: int          # 시작 `/session` 메시지가 rosbag 에 기록된 시각
-    log_stop_ns: int           # 종료 `/session` 메시지가 기록된 시각
+    log_start_ns: int          # 시작 `/session` 메시지가 rosbag 에 기록된 timestamp
+    log_stop_ns: int           # 종료 `/session` 메시지가 기록된 timestamp
     session_name: str          # 예: session_2026-09-11_21-13-40
     session_path: str
     split_paths: tuple[str, ...]   # 이 구간이 걸쳐 있는 split (log time 기준)

@@ -85,7 +85,7 @@ class CommandLabel:
     # ----- 조회 ----------------------------------------------------------
 
     def at(self, tau: float) -> tuple:
-        """시각 ``tau`` 에서 컨트롤러로 나간 관절 명령값.
+        """시점 ``tau`` 에서 컨트롤러로 나간 관절 명령값.
 
         구간 안이면 **선형 보간**, 공백이면 **직전 명령 유지**다.
 
@@ -114,7 +114,7 @@ class CommandLabel:
 
     def chunk(self, t: float, *, k: int, step: float,
               delta: float) -> tuple[tuple, tuple]:
-        """관측 시각 ``t`` 의 action chunk. :class:`PlanLabel.chunk` 와 같은 모양이다.
+        """관측 timestamp ``t`` 의 action chunk. :class:`PlanLabel.chunk` 와 같은 모양이다.
 
         ``δ`` 를 두는 이유는 **t 의 명령이 관측보다 먼저 나가 팔이 이미 쫓고 있는
         값**이기 때문이다 — 관측 뒤에 나갈 명령부터 레이블로 쓴다. 기본은 제어 한

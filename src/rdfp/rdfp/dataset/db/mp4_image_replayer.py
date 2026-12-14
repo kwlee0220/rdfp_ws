@@ -4,7 +4,7 @@
 first_history_time)`` / ``stop()`` / ``get_first_stamp()``) 를 단일 이미지
 토픽에 대해 제공한다. 차이점은 입력이 mp4 + DB sidecar 라는 것 뿐이며,
 시간축 변환 공식은 동일하다 — 임의의 메시지 (stamp = S) 는
-``start_time + (S - first_history_time)`` 시각에 발행된다. 단,
+``start_time + (S - first_history_time)`` 시점에 발행된다. 단,
 ``S < first_history_time`` 인 메시지는 publish 하지 않고 무시한다.
 
 설계:
@@ -17,7 +17,7 @@ first_history_time)`` / ``stop()`` / ``get_first_stamp()``) 를 단일 이미지
           enqueue 한다 (queue full 시 backpressure).
         - publisher 스레드: ``start_time`` 까지 ROS clock 으로 wait 한 뒤,
           큐에서 (ndarray, frame_meta) 를 꺼내 ``start_time + (stamp -
-          first_history_time)`` 시각에 ``Image`` 메시지를 publish 한다.
+          first_history_time)`` 시점에 ``Image`` 메시지를 publish 한다.
           stamp 는 wall-clock 시간축으로 shift 한다 (Servo 의
           ``incoming_command_timeout`` 대응).
     * ``stop()`` — cooperative cancellation 신호만 보내고 즉시 반환한다.
@@ -37,7 +37,7 @@ first_history_time)`` / ``stop()`` / ``get_first_stamp()``) 를 단일 이미지
 
 from __future__ import annotations
 
-from typing import Any, Final, Optional
+from typing import Any, Callable, Final, Optional
 
 import logging
 import queue
@@ -101,6 +101,8 @@ class Mp4ImageReplayer:
                  mp4_root: Mp4Roots, *,
                  decode_queue_size: int = _DEFAULT_DECODE_QUEUE_SIZE,
                  publish_queue: int = 10,
+                 output_topic: Optional[str] = None,
+                 frame_callback: Optional[Callable[[Any, str], None]] = None,
                  logger: Optional[logging.Logger] = None) -> None:
         """메타 (image_streams + image_frames) 사전 로드 + publisher 생성.
 
@@ -113,6 +115,13 @@ class Mp4ImageReplayer:
                 (``resolve_mp4_path`` — 레코더 mp4 와 bag 인코딩 mp4 의 루트가 다르다).
             decode_queue_size: 디코더 → publisher 큐 깊이 (양의 정수).
             publish_queue: publisher 의 큐 깊이.
+            output_topic: 발행할 토픽 이름. 생략하면 ``topic_name`` 이다. **녹화 토픽이 라이브
+                스택에도 있으면 다른 이름을 준다** — 레코더가 받은 토픽이
+                ``CompressedImage`` 면(펑션베이) 같은 이름에 ``Image`` 를 내는 셈이라 타입이
+                달라 연결조차 안 되고, 같은 타입이면 라이브 영상과 섞인다.
+            frame_callback: 프레임을 발행할 때마다 ``(픽셀 배열, pixel_format)`` 으로
+                부른다 — 같은 프로세스의 화면이 토픽을 거치지 않고 받는다. 발행 스레드에서
+                불리므로 오래 걸리면 안 된다. 예외는 재생을 멈추고 ``error`` 로 남는다.
             logger: 진단 로거. 생략 시 모듈 로거.
 
         Raises:
@@ -144,10 +153,13 @@ class Mp4ImageReplayer:
 
         self._metadata: ImageMetadata = build_image_metadata(self._stream)
         self._topic_name: str = topic_name
+        self._output_topic: str = output_topic or topic_name
         self._episode_id: int = episode_id
+        self._frame_callback = frame_callback
 
         # Publisher 는 즉시 생성 (start 마다 새로 만들지 않음).
-        self._publisher: Publisher = node.create_publisher(Image, topic_name, publish_queue)
+        self._publisher: Publisher = node.create_publisher(
+            Image, self._output_topic, publish_queue)
 
         # Runtime — start() 에서 셋.
         self._cap = None
@@ -168,6 +180,15 @@ class Mp4ImageReplayer:
     @property
     def topic_name(self) -> str:
         return self._topic_name
+
+    @property
+    def output_topic(self) -> str:
+        """실제로 발행하는 토픽 이름."""
+        return self._output_topic
+
+    @property
+    def pixel_format(self) -> str:
+        return self._pixel_format
 
     @property
     def episode_id(self) -> int:
@@ -223,7 +244,7 @@ class Mp4ImageReplayer:
 
         ``TopicMessageReplayer.get_first_stamp`` 와 동일한 시맨틱 — 보통
         이 값을 ``start(..., first_history_time=...)`` 의 anchor 로 그대로
-        넘겨 첫 프레임이 ``start_time`` 시각에 발행되도록 한다.
+        넘겨 첫 프레임이 ``start_time`` 시점에 발행되도록 한다.
         """
         ns = self.first_stamp_ns
         t = Time()
@@ -238,7 +259,7 @@ class Mp4ImageReplayer:
 
         시간축 변환 공식은 ``TopicMessageReplayer`` 와 동일하다 — 임의의
         프레임 (stamp = S) 은 ``start_time + (S - first_history_time)``
-        시각에 publish 된다. ``S < first_history_time`` 인 프레임은
+        timestamp에 publish 된다. ``S < first_history_time`` 인 프레임은
         publish 하지 않고 무시한다.
 
         ``cap.isOpened()`` 가 True 여도 깨진 mp4 / 0-frame mp4 의 경우 첫
@@ -249,10 +270,10 @@ class Mp4ImageReplayer:
         인스턴스를 만들 것).
 
         Args:
-            start_time: 발행을 시작하는 wall-clock 시각 (ROS clock 기준).
+            start_time: 발행을 시작하는 wall-clock 시점 (ROS clock 기준).
                 ``builtin_interfaces.msg.Time`` 또는 ``rclpy.time.Time``.
             first_history_time: 위 ``start_time`` 에 대응되는 저장 시간축
-                상의 기준 시각. 보통 ``get_first_stamp()`` 결과를 넘긴다.
+                상의 기준 timestamp. 보통 ``get_first_stamp()`` 결과를 넘긴다.
 
         Raises:
             RuntimeError: 이미 ``start()`` 가 호출되었거나, ``close()`` 이후
@@ -455,7 +476,7 @@ class Mp4ImageReplayer:
         """publisher 본체: start_time wait → frame loop → cadence 재현 publish.
 
         시간축 변환은 ``TopicMessageReplayer._run`` 과 동일 — 임의의
-        프레임 (stamp = S) 은 ``start_ns + (S - anchor_ns)`` 시각에 publish.
+        프레임 (stamp = S) 은 ``start_ns + (S - anchor_ns)`` 시점에 publish.
         ``S < anchor_ns`` 인 프레임은 publish 하지 않고 무시한다 (anchor 보다
         이른 stamp 의 메시지는 시간축 상 "과거" 로 간주).
 
@@ -493,6 +514,8 @@ class Mp4ImageReplayer:
                 stamp.nanosec = int(target_ns % 1_000_000_000)
                 msg = to_ros_image_msg(self._metadata, stamp, pixels)
                 self._publisher.publish(msg)
+                if self._frame_callback is not None:
+                    self._frame_callback(pixels, self._pixel_format)
                 self._published_count += 1
 
             self._logger.info(

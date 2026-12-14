@@ -120,7 +120,7 @@ variables:
   # (derived 소스는 아직 배선되지 않아 NO_DATA 로 보고된다 — 설계서 9장)
 
   # scene 안의 물체 상태. 백엔드별 발행 노드(mock 은 `mock_scene_state_node`)가 planning
-  # scene / Gazebo / Isaac 을 각자 변환해 하나의 토픽으로 낸다 — 트윈은 어느 백엔드인지
+  # scene / Isaac / 펑션베이를 각자 변환해 하나의 토픽으로 낸다 — 트윈은 어느 백엔드인지
   # 모른다.
   #
   # **`durability: transient_local` 필수** — 원본이 TRANSIENT_LOCAL 이라 volatile 로
@@ -169,6 +169,22 @@ variables:
       type: topic
       topic: /session
       msg: rdfp_msgs/msg/SessionCommand
+      qos: { reliability: reliable, durability: transient_local, depth: 1 }
+    staleness_ms: null
+
+  # 학습된 정책(ACT 추론 노드 P1)이 팔을 움직이고 있는가. 노드가 `~/active` 를 TRANSIENT_LOCAL
+  # 로 내므로 durability 를 맞춘다. 노드가 없으면 값이 영영 오지 않는다(NO_DATA) — 정책을 안 쓰는
+  # 운용에서는 그것이 정상이다.
+  - name: policy_active
+    description: >-
+      학습된 정책(추론 노드)이 지금 팔을 움직이고 있는지 — data 가 true 면 켜져 있다.
+      **true 인 동안 팔 연산(move_*)을 부르지 않는다** — 정책과 같은 컨트롤러를 두고 싸운다.
+      켜고 끄는 것은 set_policy_active 다. 노드가 스스로 끄기도 하므로(켜진 시간 상한)
+      평가 중에는 이 값으로 정책이 아직 도는지 확인한다. 추론 노드가 없으면 값이 없다.
+    source:
+      type: topic
+      topic: /act_inference/active
+      msg: std_msgs/msg/Bool
       qos: { reliability: reliable, durability: transient_local, depth: 1 }
     staleness_ms: null
 
@@ -527,3 +543,31 @@ operations:
         metadata: { type: object }
       additionalProperties: false
     sync_timeout_sec: 5.0
+
+  # --- 정책 (추론 노드 P1 · 어댑터 P2 — docs/learning/추론기_배치_스택_구성.md §8) ---
+  # 트윈은 정책을 모른다 — 서비스 하나를 부를 뿐이고, 켜는 조건(배치 규약 대조 · 관절 상태
+  # 수신)은 노드가 판정한다. 거절은 PRECONDITION_FAILED 로 온다.
+  - name: set_policy_active
+    description: >-
+      학습된 정책(추론 노드)을 켜거나 끈다 — active=true 면 정책이 카메라 영상을 보고 팔과
+      그리퍼를 움직이기 시작하고, false 면 그 자리에 멈춘다. **켜기 전에** reset_scene 과
+      ready 복귀를 끝내고, **켜져 있는 동안 팔 연산(move_*)을 부르지 않는다.**
+      켤 때마다 정책 상태를 비운다(회차 시작). 노드가 아직 카메라 주기를 재는 중이거나
+      학습 규약과 배치 조건이 어긋나면 PRECONDITION_FAILED 로 거절하며 사유를 준다 —
+      주기 측정 중이면 몇 초 뒤 다시 부른다. 노드는 켜진 시간 상한이 지나면 스스로 끈다
+      (policy_active 로 확인한다).
+    kind: sync
+    # 팔 연산이 도는 중에는 켜지 않는다 — 켜진 뒤의 배타는 트윈이 못 지킨다(위 설명).
+    resource: arm
+    idempotent: true
+    backend:
+      service: /act_inference/enable
+      service_type: std_srvs/srv/SetBool
+    inputs_schema:
+      type: object
+      required: [active]
+      properties:
+        active: { type: boolean }
+      additionalProperties: false
+    # 켤 때 노드가 GPU 예열(첫 추론 0.1 ~ 0.3 s)을 하고 응답한다.
+    sync_timeout_sec: 10.0

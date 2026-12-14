@@ -46,7 +46,7 @@
 | 백엔드 | 시뮬레이터/장치가 내는 것 |
 |---|---|
 | mock | 없다 — OpenCV `camera_node` 가 만든다 |
-| Isaac · Gazebo | **raw 를 직접** 낸다 |
+| Isaac | **raw 를 직접** 낸다 |
 | 펑션베이 | **압축만** 낸다 |
 
 (A) 를 택하면 뷰어가 "이 스택은 압축이냐 raw 냐"를 알아야 한다. 그러면 **제어 계층 노드가 백엔드를 아는 것**이 되어 계층 규칙이 깨지고, 같은 분기를 `ImageViewerNode` · 그것을 상속하는 `RdfpImageViewerNode` · `image_recorder_node` 에 각각 써야 한다. 새 raw 소비자를 붙일 때마다 또 쓴다.

@@ -46,7 +46,7 @@ def apply_time_scaling(jt: JointTrajectory, time_scaling: float) -> JointTraject
     **왜 필요한가** — `TrajectoryStreamer` 의 `time_scaling` 은 궤적을 고치지 않고
     **발행 일정**에만 곱한다(`_build_samples` 의 `time_from_start * time_scaling`).
     그대로 실으면 `time_from_start` 가 실제 실행 시간과 달라져, 레이블을 만드는 쪽이
-    t₀ + time_from_start 로 계산한 시각이 틀리게 된다. 메시지 계약은 "time_from_start
+    t₀ + time_from_start 로 계산한 timestamp가 틀리게 된다. 메시지 계약은 "time_from_start
     는 두 배율을 적용한 실제 실행 시간"이므로(설계 §3.1) 여기서 맞춘다.
 
     `velocity_scaling` 쪽은 이미 궤적에 반영돼 있어(`scale_trajectory_velocity` 또는
@@ -77,7 +77,7 @@ def apply_time_scaling(jt: JointTrajectory, time_scaling: float) -> JointTraject
 def trajectory_duration_sec(jt: JointTrajectory) -> float:
     """궤적 길이(초) — 마지막 경유점의 ``time_from_start``.
 
-    **R2 가 중단 시각을 궤적 안으로 자를 때 쓴다**(`clamp_truncated_at`). 여기 두는
+    **R2 가 중단 시점을 궤적 안으로 자를 때 쓴다**(`clamp_truncated_at`). 여기 두는
     것은 그 값이 R1 이 실은 시간축의 성질이기 때문이다 — 두 배율이 이미 반영된 뒤다.
     """
     if not jt.points:
@@ -123,8 +123,8 @@ class MotionTrajectoryPublisher:
             velocity_scaling: 계획에 적용한 속도 배율. 안 쓴 경로는 1.0.
             time_scaling: 스트리밍 재생 배율. 안 쓴 경로는 1.0.
             operation_id: 미리 만들어 둔 식별자. ``None`` 이면 여기서 만든다.
-            stamp: **t₀** — 궤적의 0초가 시작된 시각. ``None`` 이면 노드 시계의
-                현재 시각을 쓴다. 호출자는 **컨트롤러로 넘기기 직전**에 불러야
+            stamp: **t₀** — 궤적의 0초가 시작된 시점. ``None`` 이면 노드 시계의
+                현재 시간을 쓴다. 호출자는 **컨트롤러로 넘기기 직전**에 불러야
                 그 값이 t₀ 가 된다 (설계 §3.5).
 
         Returns:
@@ -139,7 +139,7 @@ class MotionTrajectoryPublisher:
             msg.operation_id = operation_id or self.new_operation_id()
             msg.velocity_scaling = float(velocity_scaling)
             msg.time_scaling = float(time_scaling)
-            # 시각은 바깥 header 하나에만 둔다 — 두 곳에 있으면 어느 쪽이 t₀ 인지
+            # timestamp는 바깥 header 하나에만 둔다 — 두 곳에 있으면 어느 쪽이 t₀ 인지
             # 모호해진다. ⚠️ **`msg.trajectory = jt` 뒤에 header 를 지우면 안 된다** —
             # ROS 2 파이썬 메시지는 참조 대입이라 호출자가 컨트롤러로 보내는 바로 그
             # 궤적의 header 까지 지워진다. 그래서 껍데기를 새로 만든다.

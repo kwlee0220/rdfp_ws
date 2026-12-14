@@ -1,6 +1,6 @@
-# rdfp Docker (gazebo / replay mock / replay GUI)
+# rdfp Docker (replay mock / replay GUI)
 
-`run_gazebo.sh` / `run_replay_mock.sh` / `replay_gui` 를 컨테이너로 실행하기
+`run_replay_mock.sh` / `replay_gui` 를 컨테이너로 실행하기
 위한 구성이다. **apt ROS 2 Humble 만 사용**하므로, 호스트에서 겪던 소스 빌드
 moveit(ws_moveit2)과 apt base 라이브러리 간 ABI 충돌이 발생하지 않는다.
 
@@ -9,12 +9,8 @@ moveit(ws_moveit2)과 apt base 라이브러리 간 ABI 충돌이 발생하지 �
 | 이미지 | 역할 | 실행 명령 |
 |---|---|---|
 | `rdfp-base` | ROS+moveit+rdfp 빌드 (공유 베이스) | — |
-| `rdfp-gazebo` | Gazebo(Fortress) 백엔드 **제어 스택** | `ros2 launch robot_control panda_gazebo.launch.py` |
 | `rdfp-replay-mock` | replay 스택 | `ros2 launch rdfp replay_panda_mock.launch.py` |
 | `rdfp-replay-gui` | Tk 재생 GUI (+DB/MP4 재생) | `ros2 run rdfp replay-gui` |
-
-`rdfp-gazebo` 만 base 위에 `ros_gz` + `ign_ros2_control`(+ `ign` CLI)을 추가한다
-(다른 이미지는 gazebo 의존성 없이 가볍게 유지).
 
 `replay-mock` 과 `replay-gui` 는 **별도 컨테이너**로 뜨며, `--network host` +
 동일 `ROS_DOMAIN_ID` 로 서로 ROS 통신한다(GUI 가 mock 스택의 MoveIt 을 구동).
@@ -26,7 +22,6 @@ moveit(ws_moveit2)과 apt base 라이브러리 간 ABI 충돌이 발생하지 �
 
 ```
 rdfp-base                  ← ROS/moveit/colcon build/entrypoint (무거운 것 전부)
-├── rdfp-gazebo            → +ros_gz/ign_ros2_control, CMD: ros2 launch robot_control panda_gazebo.launch.py
 ├── rdfp-replay-mock       → CMD: ros2 launch rdfp replay_panda_mock.launch.py
 └── rdfp-replay-gui        → CMD: ros2 run rdfp replay-gui   (+Tk/pip 만 추가)
 ```
@@ -49,18 +44,18 @@ rdfp-base                  ← ROS/moveit/colcon build/entrypoint (무거운 것
 - **디스크 공유** — 앱 이미지들은 base 레이어(~5GB)를 공유하고 델타만 추가한다.
   `docker images` 의 5.15GB 는 공유 레이어 포함 총량이지 이미지마다 3배를 쓰는 게
   아니다(`replay-gui` 만 pip 패키지로 +0.1GB).
-- **일관성** — 세 이미지가 동일한 moveit/rdfp 빌드를 쓴다(상호 통신 시 중요).
+- **일관성** — 앱 이미지들이 동일한 moveit/rdfp 빌드를 쓴다(상호 통신 시 중요).
 - **빠른 재빌드** — rdfp 코드 변경 시 base 만 다시 빌드하면 앱 이미지는 거의 즉시.
 - **확장 용이** — 새 변형은 `FROM rdfp-base` + `CMD` 두 줄이면 된다.
 
 단, 앱 이미지는 `rdfp-base:latest` 태그를 참조하므로 base 가 먼저 빌드돼 있어야
-한다(`build.sh` 가 base→gazebo→replay-mock→replay-gui 순서를 강제).
+한다(`build.sh` 가 base→replay-mock→replay-gui 순서를 강제).
 
 ## 빌드
 
 ```bash
 cd ~/development/ros/rdfp_ws
-./docker/build.sh    # base → gazebo → replay-mock → replay-gui
+./docker/build.sh    # base → replay-mock → replay-gui
 ```
 
 - 빌드 컨텍스트는 워크스페이스 루트이며, `.dockerignore` 로 `src/` 만 포함된다
@@ -104,17 +99,6 @@ ros2 launch rdfp rdfp_collect.launch.py arm_cmd_source:=float64_multi_array
 
 `session_control` / `image_recorder` 는 포함되지 않으므로 녹화 볼륨(`RDFP_REC_DIR`)
 설정이 없다. camera 노드는 포함되어 `/dev/video*` 를 자동 패스스루한다.
-
-### Gazebo 스택
-
-```bash
-./docker/run_gazebo.sh
-# launch 인자 추가:  ./docker/run_gazebo.sh enable_rviz:=true simulate_camera:=true
-# 백엔드만(앱 노드 없이): ./docker/run_gazebo.sh ros2 launch robot_control panda_gazebo.launch.py
-```
-
-Gazebo(gz-sim) 창이 뜬다. GL 렌더는 Intel/AMD 면 `/dev/dri` 자동 패스스루로
-하드웨어 가속, NVIDIA 면 `GPU=1`, 둘 다 없으면 소프트웨어 렌더(느림).
 
 ### replay 스택
 
@@ -221,10 +205,9 @@ GPU=1 ./docker/run_replay_mock.sh
 |---|---|
 | `Dockerfile.base` | 공유 베이스(ROS+moveit+rdfp 빌드) |
 | `Dockerfile.replay_mock` / `.replay_gui` | 각 스택 이미지(base 상속, CMD 만 교체) |
-| `Dockerfile.gazebo` | base + `ros_gz`/`ign_ros2_control`, gazebo 스택 |
 | `entrypoint.sh` | ROS + rdfp 오버레이 소싱(ws_moveit2 미사용 = apt-only) |
-| `build.sh` | 이미지 4개 순차 빌드 |
-| `run_gazebo.sh` / `run_replay_mock.sh` / `run_replay_gui.sh` | X11 + `--network host` + 도메인/RMW 설정 실행 |
+| `build.sh` | 이미지 3개 순차 빌드 |
+| `run_replay_mock.sh` / `run_replay_gui.sh` | X11 + `--network host` + 도메인/RMW 설정 실행 |
 
 > run 스크립트는 인자 없이 실행하면 기본 launch/명령을, launch 인자만 주면
 > (`enable_rviz:=true` 등) 기본 명령 뒤에 붙여서, `ros2 …` 로 시작하는 전체

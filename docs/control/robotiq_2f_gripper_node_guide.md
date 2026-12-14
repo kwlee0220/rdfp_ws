@@ -16,7 +16,7 @@
 | | `GripperActionNode` | **`Robotiq2FGripperNode`** |
 |---|---|---|
 | 실행 | `control_msgs/GripperCommand` 액션 | 관절 목표각 토픽 |
-| 쓰는 스택 | mock · Gazebo · Isaac | 펑션베이 |
+| 쓰는 스택 | mock · Isaac | 펑션베이 |
 | `at_goal` 근거 | 개구 폭 | **관절 잔차** |
 | `width` | 손가락 관절 × 2 | **NaN** (§5) |
 | `stalled` | ✅ 토크(`stall_effort` — 기본 0 은 판정 안 함, Isaac 1.0) | ✅ 토크 + 속도 |

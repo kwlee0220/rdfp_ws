@@ -48,7 +48,7 @@ class Snapshot:
         msg: 원본 ROS 메시지 참조. **변환하지 않는다** — rclpy 는 콜백마다 새 객체를
             역직렬화해 넘기므로 참조 보관이 안전하며, JSON 변환은 조회 시점에
             지연 수행한다 (설계서 2.2).
-        received_at: ROS 콜백에서 찍은 **wall clock** 수신 시각(초).
+        received_at: ROS 콜백에서 찍은 **wall clock** 수신 timestamp(초).
         gen: 단조 증가 세대 번호. ETag 와 직렬화 메모이즈 키로 함께 쓴다.
         error: 값 획득 자체는 됐으나 후처리에 실패한 경우의 메시지.
     """
@@ -104,7 +104,7 @@ def judge(snapshot: Optional[Snapshot], *, staleness_ms: Optional[int],
             토픽이나 정적 소스는 값이 오래된 것이 정상이다.
         source_available: 소스(퍼블리셔/서비스/TF)가 사용 가능한지.
         reason: ``source_available`` 이 ``False`` 일 때의 사유.
-        now: 현재 wall clock 시각(초). 테스트에서 주입한다.
+        now: 현재 wall clock timestamp(초). 테스트에서 주입한다.
 
     Returns:
         판정 결과.

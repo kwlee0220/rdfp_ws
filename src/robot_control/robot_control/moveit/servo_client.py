@@ -254,10 +254,17 @@ class ServoClient:
         return self.current_status != ServoStatus.UNKNOWN
 
     def auto_start(self) -> bool:
-        """Automatically start servo with a single fire-and-forget request.
+        """start_servo 요청을 한 번 보낸다 (fire-and-forget).
+
+        **status 를 보고 건너뛰지 않는다.** `stop_servo` 로 멈춘 servo 도 status
+        `NO_WARNING`(0)을 계속 내므로 status 로는 '돌고 있다'와 '멈췄다'를 가를 수 없다.
+        예전에는 status 가 OK 면 이미 돈다고 보고 건너뛰어, 누가 `stop_servo` 를 부른
+        뒤 teleop 을 띄우면 키가 조용히 먹지 않았다. 이미 돌고 있는 servo 에 다시
+        `start_servo` 를 보내는 것은 무해하다 — Isaac 실측(2026-12-11, 블록을 쥔 부하
+        정지)에서 두 번 다시 불러도 servo 출력 0 건 · 관절 변화 0.00 mrad 였다.
 
         Returns:
-            True if start request was sent or servo is already healthy, False otherwise
+            True if the start request was sent, False otherwise
         """
         self.logger.info("[servo_node] Auto-starting servo")
 
@@ -265,15 +272,6 @@ class ServoClient:
         if not self.wait_for_services_ready(timeout_sec=3.0):
             self.logger.error("[servo_node] Failed to start servo: services not ready")
             return False
-
-        # Check current status first
-        status, status_str = self.check_status(wait_for_status=True, timeout_sec=2.0)
-        self.logger.info(f"[servo_node] Current status: {status_str}")
-
-        # If already healthy, no need to start
-        if self.is_healthy():
-            self.logger.info("[servo_node] Servo already running and healthy!")
-            return True
 
         # start_servo 요청을 보내고 응답/상태 확인 없이 즉시 다음 단계로 진행한다.
         if not self.start_client.service_is_ready():

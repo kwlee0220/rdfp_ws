@@ -13,7 +13,7 @@ _TARGET_KIND_POSE = 'pose'
 class MotionEventWriter(WriterBase):
     """연산 이벤트를 motion_events 테이블에 적재한다.
 
-    ⚠️ `stamp` 는 **레이블 구간의 끝이 아니다** — 결과를 받은 시각이라 goal tolerance
+    ⚠️ `stamp` 는 **레이블 구간의 끝이 아니다** — 결과를 받은 timestamp라 goal tolerance
     확인과 팔의 물리 지연이 들어 있다. 구간 끝은 짝 궤적의 t₀ 에 `truncated_at_sec` 을
     더해 얻는다.
 

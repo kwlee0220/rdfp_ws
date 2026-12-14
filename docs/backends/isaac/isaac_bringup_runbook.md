@@ -1,6 +1,6 @@
 # Isaac Sim + 로봇 스택 기동 절차
 
-시뮬레이터를 띄우고 ROS 스택을 붙여 **조작·수집이 가능한 상태**까지 가는 순서.
+시뮬레이터를 띄우고 ROS 스택을 붙여 **조작·수집이 가능한 상태**까지 가는 순서. 그 뒤 적재 · 학습 · 추론 · 평가까지의 명령 순서는 §2 「전 과정 한눈에」에 이어 둔다.
 
 설계 배경은 [isaac_backend.md](isaac_backend.md) 에 있다 — 여기는 **무엇을 어떤 순서로 실행하는가**만 다룬다.
 
@@ -109,7 +109,7 @@ rdfpctl stack up panda_isaac     # = ros2 launch robot_control panda_isaac.launc
 | `enable_image_viewer` | **`false`** | 카메라 이미지 창 (`image_viewer_node`). 아래 참조 |
 | `enable_rviz` | **`false`** | Isaac 이 이미 뷰포트를 그린다. 계획 결과를 보려면 켠다 |
 
-기동은 `readiness_gate` → `ros2_control_node` → `joint_state_broadcaster` → `panda_arm_controller` → `panda_hand_controller` → 나머지 순이다. 게이트가 CM 앞에 있는 이유는 `/clock` 없이 CM 을 띄우면 update 루프가 시각 0 에 멈춘 채 **컨트롤러는 active 인데 아무것도 안 움직이는** 상태가 되기 때문이다.
+기동은 `readiness_gate` → `ros2_control_node` → `joint_state_broadcaster` → `panda_arm_controller` → `panda_hand_controller` → 나머지 순이다. 게이트가 CM 앞에 있는 이유는 `/clock` 없이 CM 을 띄우면 update 루프가 시간 0 에 멈춘 채 **컨트롤러는 active 인데 아무것도 안 움직이는** 상태가 되기 때문이다.
 
 **`enable_image_viewer` 는 2026-09-20 에 기본 off 로 뒤집혔다.** 이유는 `enable_rviz`와 같다 — Isaac 이 이미 뷰포트를 그리고, 화면 없는 곳에서는 켜 봐야 죽는다. 그리고 **수집 계층이 같은 이름의 인자로 자기 뷰어를 띄우므로**, 둘을 얹으면 **창이 두 개**가 된다. 묶음 launch(`rdfp_panda_isaac`)는 백엔드에 `false` 를 넘겨 이것을 피하는데, 쪼개서 띄우면 그 조정자가 없다.
 
@@ -192,8 +192,17 @@ rdfpctl collect start panda_isaac
 
 ```bash
 cd ~/development/mdtpy/robot-twin-client
-.venv/bin/robot-twin-collect --repeat 20
+mkdir -p /data/rdfp/collect_summaries
+.venv/bin/robot-twin-collect --repeat 20 \
+    --summary-json /data/rdfp/collect_summaries/collect_$(date +%Y%m%d-%H%M%S).json
 ```
+
+**`--summary-json` 은 빼지 않는다** — 회차마다 쓴 seed 가 여기 남고, 학습한 정책을 평가할 때
+이 파일들로 학습 seed 를 뺀다(`robot-twin-eval --exclude-seeds /data/rdfp/collect_summaries/*.json`).
+파일 이름에 timestamp 를 붙이는 것은 나눠 돌린 회차가 앞 파일을 덮어쓰지 않게 하려는 것이고, 디렉터리를
+먼저 만드는 것은 수집이 **끝날 때** 파일을 쓰기 때문이다(없으면 수집은 다 하고 요약만 잃는다). 이
+디렉터리는 `reset_dataset.sh` 가 지우지 않는다 — 데이터를 지우고 새로 모을 때는 옛 요약을 옮겨 둔다(남겨도
+평가 seed 를 조금 더 뺄 뿐 해는 없다).
 
 한 에피소드가 `reset_scene → return_home → start_episode → stack → verify → stop_episode` 한 바퀴다. **배치와 복귀는 경계 밖**에서 한다 — 물체 순간이동과 큰 복귀 동작이 안에 들어가면 그대로 학습 레이블이 된다.
 
@@ -211,14 +220,40 @@ rdfpctl sim isaac --headless
 #   (따로 띄우려면 run_panda_isaac.sh → run_robot_twin.sh --twin panda01 → 아래를 --with-stack 없이)
 source ./.rdfprc && rdfpctl collect start panda_isaac --with-stack --shutdown rdfp
 
-# 터미널 3 — 작업 수행 (끝나면 터미널 2 가 스스로 정리한다)
-cd ~/development/mdtpy/robot-twin-client && .venv/bin/robot-twin-collect --repeat 20
+# 터미널 3 — 작업 수행 (끝나면 터미널 2 가 스스로 정리한다). seed 를 남긴다 — 평가가 쓴다
+cd ~/development/mdtpy/robot-twin-client && mkdir -p /data/rdfp/collect_summaries
+.venv/bin/robot-twin-collect --repeat 20 \
+    --summary-json /data/rdfp/collect_summaries/collect_$(date +%Y%m%d-%H%M%S).json
 
-# 적재 → 학습 샘플
+# 적재 → 학습 샘플 (회차마다 새 이름 — export 는 내용 있는 경로를 거부한다)
 cd ~/development/ros/rdfp_ws && source ./.rdfprc
 rdfpctl import --config "$RDFP_DATA_ROOT/dataset.yaml"
-rdfpctl export --config "$RDFP_DATA_ROOT/dataset.yaml" --out "$RDFP_DATA_ROOT/datasets/v2"
+rdfpctl export --config "$RDFP_DATA_ROOT/dataset.yaml" --out "$RDFP_DATA_ROOT/datasets/stack_v1"
+
+# 학습 — ROS 없는 새 셸, Isaac 은 내린다(GPU 를 나눠 쓰지 않는다). 순서 · 확인: rdfp-train docs/학습_실행_절차.md
+cd ~/development/rdfp/rdfp-train && mkdir -p outputs
+.venv/bin/python -u -m rdfp_train.train --root /data/rdfp/datasets/stack_v1 \
+    --recordings /data/rdfp/recordings --steps 40 --save-every 0 --out /tmp/smoke && rm -rf /tmp/smoke   # 배선 확인
+.venv/bin/python -u -m rdfp_train.train --root /data/rdfp/datasets/stack_v1 \
+    --recordings /data/rdfp/recordings --out outputs/act 2>&1 | tee outputs/run.log
+
+# 추론 · 평가 — 시뮬레이터 · 로봇 스택 · 트윈(panda01)을 다시 띄운 뒤. teleop_keyboard 는 띄우지 않는다
+cd ~/development/ros/rdfp_ws && source ./.rdfprc
+./scripts/run_act_inference.sh --checkpoint ~/development/rdfp/rdfp-train/outputs/act/final         # P1
+ros2 run robot_control joint_target_adapter_node --ros-args -p backend:=panda_isaac                 # P2
+cd ~/development/mdtpy/robot-twin-client && .venv/bin/robot-twin-eval --repeat 20 --seed 900000 \
+    --exclude-seeds /data/rdfp/collect_summaries/*.json --checkpoint stack_v1 --summary-json eval.json
 ```
+
+**추론 · 평가 단계의 정본은 다른 문서다** — 위는 순서를 보이려는 요약이다.
+
+| 단계 | 문서 |
+|---|---|
+| 학습(확인 항목 · 시간 어림 · 체크포인트 구성) | `~/development/rdfp/rdfp-train/docs/학습_실행_절차.md` |
+| 추론 노드 · 어댑터(인자 · 가드 · 켜기 거부 이유) | [추론기_배치_스택_구성.md](../../learning/추론기_배치_스택_구성.md) §4.4 · §5 · §6 |
+| 평가(판정 · 끝나는 이유 · 실패 롤아웃 녹화) | [추론기_배치_스택_구성.md](../../learning/추론기_배치_스택_구성.md) §8.1 — 녹화하려면 학습 데이터와 **다른 데이터 루트**로 수집 계층을 띄운다(「평가 녹화」) |
+
+⚠️ **평가 중에는 트윈으로 팔을 움직이지 않는다** — `robot-twin-collect` · `robot-twin-stack` · MCP · `teleop_keyboard` 가 추론 어댑터와 같은 JTC 토픽에 쓴다(같은 문서 §7).
 
 **적재한 bag 은 `rosbag_dir` 밖으로 뺀다.** 안 빼면 다음 회차와 함께 적재되어 **새
 에피소드의 관절 데이터가 0 건이 된다** (아래 §6 함정). 스크립트가 기동 때 경고하지만
@@ -423,16 +458,16 @@ Warning: TF_OLD_DATA ignoring data from the past for frame panda_link1 at time 7
 
 **조치:** `rdfpctl stack down --ros` 후 스택만 다시 띄운다.
 
-### 같은 경고인데 **Isaac 이 두 개**인 경우 — 시각이 작다
+### 같은 경고인데 **Isaac 이 두 개**인 경우 — timestamp가 작다
 
-위와 **증상이 같고 원인이 반대다.** 갓 띄운 스택에서 나오고, 시각이 **작다.**
+위와 **증상이 같고 원인이 반대다.** 갓 띄운 스택에서 나오고, timestamp가 **작다.**
 
 ```
 [isaac_scene_state_node-14] Warning: TF_OLD_DATA ignoring data from the past
                             for frame table at time 17.433333
 ```
 
-프레임이 **씬 물체 이름**(`table` · `block_a` · `cylinder_a`)이고 시각이 십여 초면 위 항목이 아니다. 스택은 방금 떴으니 낡은 버퍼를 가질 수 없다 — **Isaac 이 둘이고, 먼저 뜬 쪽의 큰 시계가 버퍼를 채워** 새로 뜬 쪽의 작은 시각이 과거로 버려지는 것이다. 실측(2026-09-20)에서 20분 된 인스턴스가 sim 1124 초, 2분 된 쪽이 17 초였다.
+프레임이 **씬 물체 이름**(`table` · `block_a` · `cylinder_a`)이고 timestamp가 십여 초면 위 항목이 아니다. 스택은 방금 떴으니 낡은 버퍼를 가질 수 없다 — **Isaac 이 둘이고, 먼저 뜬 쪽의 큰 시계가 버퍼를 채워** 새로 뜬 쪽의 작은 timestamp가 과거로 버려지는 것이다. 실측(2026-09-20)에서 20분 된 인스턴스가 sim 1124 초, 2분 된 쪽이 17 초였다.
 
 ```bash
 ros2 topic info /clock | grep Publisher    # 2 이면 이것이다 (정상은 1)
@@ -477,7 +512,7 @@ ros2 node list | sort | uniq -c    # 2 이상인 것이 있으면 고아다
 ### 적재한 bag 을 그대로 두면 **다음 회차의 관절 데이터가 0 건이 된다**
 
 **sim 시계는 시뮬레이터 재기동마다 0 으로 되감긴다.**
-에피소드 키가 `(start_sec, start_nanosec)` 인데 그것이 sim 시각이라, **회차가 다르면 키가 겹칠 수 있다.** 2026-09-20 실측에서 옛 bag 이 sim 31.9~896.6 초, 새 bag 이 701.1~779.4 초로 구간이 통째로 겹쳤고, 함께 적재하니 새 에피소드 둘이 `joint_states` · `motion_*` · `gripper_*` 전부 **0 건**으로 커밋됐다.
+에피소드 키가 `(start_sec, start_nanosec)` 인데 그것이 sim time이라, **회차가 다르면 키가 겹칠 수 있다.** 2026-09-20 실측에서 옛 bag 이 sim 31.9~896.6 초, 새 bag 이 701.1~779.4 초로 구간이 통째로 겹쳤고, 함께 적재하니 새 에피소드 둘이 `joint_states` · `motion_*` · `gripper_*` 전부 **0 건**으로 커밋됐다.
 
 **증상이 "에피소드가 없다"가 아니라 "에피소드는 있는데 속이 비었다"** 라 더 안 보인다 —
 `image_frames` 는 레코더 sidecar 의 `episode_key` 로 붙으므로 **이미지만 정상으로 들어가** 겉보기에 멀쩡하다. 같은 bag 을 **혼자** 적재하면 제대로 들어간다.

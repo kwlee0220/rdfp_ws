@@ -33,6 +33,11 @@ launch 로 분리할 수 있다.
 `target_joint_cmds_input_topic`), `use_sim_time`, `camera_image_topic`,
 `camera_compressed_topic`, `image_recorder_input_format`.
 
+에피소드 metadata 기본값도 프로파일에서 온다 — `session_control` 의 `default_metadata`
+파라미터로 `backend` · `host` · (펑션베이) `publish_rate` · `sim_scene` ·
+`gravity_compensation` 과 `demonstration_source:=` 인자를 넘기고, 노드가 에피소드 종료
+메시지에 `setdefault` 로 합친다(호출자 값이 이긴다 — 열린_결정.md R4.7).
+
 ============ ==================== ====================================== =========
 backend      arm_cmd_source       입력 토픽                              use_sim_time
 ============ ==================== ====================================== =========
@@ -49,9 +54,9 @@ Isaac 이 조용히 기본 토픽을 구독해 **0 건**을 받는다. `_backend
 함께 본다.
 
 `backend` 를 안 주면 종래대로 `image_pipeline.yaml` 과 코드 기본값
-(`joint_trajectory` · `use_sim_time:=false`)을 쓴다. Gazebo 는 프로파일이 없으므로
-`use_sim_time:=true` 를 손으로 준다 — 백엔드가 /clock 을 쓰는데 수집 노드만 벽시계를
-쓰면 타임스탬프가 어긋난다.
+(`joint_trajectory` · `use_sim_time:=false`)을 쓴다. 프로파일이 없는 시뮬레이터
+스택에 얹을 때는 `use_sim_time:=true` 를 손으로 준다 — 백엔드가 /clock 을 쓰는데 수집
+노드만 벽시계를 쓰면 타임스탬프가 어긋난다.
 
 레코더 — 세션 구동 하나다
 ------------------------
@@ -99,6 +104,7 @@ from launch.conditions import IfCondition
 from launch.launch_context import LaunchContext
 from launch.substitutions import LaunchConfiguration, TextSubstitution
 from launch_ros.actions import Node, SetParameter
+from launch_ros.parameter_descriptions import ParameterValue
 
 from robot_control.backend_profiles import LEGACY_BACKEND_NAMES, backends
 from robot_control.backends import get_backend
@@ -107,6 +113,7 @@ from robot_control.launch_helpers.image_pipeline import (
     declare_image_pipeline_arguments,
     load_config,
 )
+from rdfp.episode_metadata import DEMONSTRATION_SOURCES, profile_metadata
 
 # arm 명령 채널. `target_joint_cmds_publisher` 의 `source` 파라미터 값과
 # 그때 노드가 구독하는 토픽 이름(remap 대상), 기본 입력 토픽의 대응표다.
@@ -250,6 +257,16 @@ def _declare_arguments() -> list[DeclareLaunchArgument]:
                          "camera.compressed_topic"),
         ),
         DeclareLaunchArgument(
+            "demonstration_source", default_value="",
+            choices=[""] + list(DEMONSTRATION_SOURCES),
+            description=(
+                "에피소드 metadata 의 시연 출처 기본값. 호출자가 주면 그쪽이 이긴다 — "
+                "트윈은 twin, teleop_keyboard 는 teleop_keyboard 를 스스로 싣는다. "
+                "leader-follower(teleop_mirror)로 모을 때 leader_follower 를 준다. "
+                "비우면 호출자가 안 준 에피소드는 '모름'이 된다"
+            ),
+        ),
+        DeclareLaunchArgument(
             "use_sim_time", default_value="",
             choices=["", "true", "false"],
             description=("시뮬레이션 시계(/clock)를 쓸 것인가. 비우면 backend 가 정하고, "
@@ -300,12 +317,22 @@ def _build_actions(context: LaunchContext) -> list[Any]:
 
     # --- session_control ---
     # 로그 레벨은 노드 스코프로만 적용하여 전역 기본 레벨을 건드리지 않는다.
+    #
+    # **에피소드 metadata 기본값**(열린_결정.md R4.7 2단계) — 백엔드 · 호스트 · 출처와
+    # 프로파일의 `publish_rate` · `sim_scene` · 중력 보상 블록. 노드가 종료 메시지에
+    # `setdefault` 로 합치므로 호출자(트윈 클라이언트)가 준 값은 그대로 남는다.
+    default_metadata = profile_metadata(
+        arg("backend"), demonstration_source=arg("demonstration_source"))
     session_control_node = Node(
         package="rdfp",
         executable="session_control_node",
         name="session_control",
         output="screen",
         emulate_tty=True,
+        # `ParameterValue(..., value_type=str)` — 안 감싸면 launch_ros 가 문자열을 YAML 로
+        # 해석해 JSON object 가 dict 가 되고 노드가 string 파라미터를 못 받는다.
+        parameters=[{"default_metadata": ParameterValue(
+            json.dumps(default_metadata, ensure_ascii=False), value_type=str)}],
         ros_arguments=[
             "--log-level",
             [TextSubstitution(text="session_control:="), LaunchConfiguration("log_level")],

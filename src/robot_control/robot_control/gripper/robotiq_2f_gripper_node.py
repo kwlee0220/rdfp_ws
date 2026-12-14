@@ -101,6 +101,19 @@ _DEFAULT_AXIS_SIGNS = [1.0, 1.0, -1.0, -1.0, -1.0, 1.0]
 _DEFAULT_TARGETS = {'open': 0.0, 'close': 0.725, 'grasp': 0.725}
 
 
+
+def ramp_duration(start: float, target: float, ramp_sec: float, close_ramp_sec: float) -> float:
+    """이번 지령을 몇 초에 걸쳐 보낼 것인가. 0 이면 한 번에 보낸다.
+
+    닫힘(`s` 증가)이고 `close_ramp_sec > 0` 이면 그 값, 아니면 `ramp_sec` 이다. 출발점을
+    모르면(`start` 가 NaN) 램프를 걸 수 없어 0 이다 — 첫 발행이 점프가 되기 때문이다.
+    """
+    if not math.isfinite(start):
+        return 0.0
+    if target > start and close_ramp_sec > 0.0:
+        return close_ramp_sec
+    return ramp_sec
+
 class Robotiq2FGripperNode(Node):
     """`GripperNode` 계약의 관절 지령 기반 구현."""
 
@@ -143,6 +156,9 @@ class Robotiq2FGripperNode(Node):
         self._stall_velocity = _profiled('stall_velocity', 0.001)
         # **개폐를 몇 초에 걸쳐 나눠 보낼 것인가.** 0(기본)이면 예전처럼 한 번에 던진다.
         self._ramp_sec = _profiled('command_ramp_sec', 0.0)
+        # **닫을 때만** 따로 늦춘다(0 이면 `command_ramp_sec` 을 따른다). 여는 쪽은 빨라야 하고
+        # 닫는 쪽은 물체에 닿는 속도라 다르게 둔다 — 닫힘은 `s` 가 커지는 방향이다.
+        self._close_ramp_sec = _profiled('close_ramp_sec', 0.0)
         self._ramp_rate = float(self.declare_parameter('command_ramp_rate', 50.0).value)
         if self._ramp_rate <= 0.0:
             raise ValueError(f"'command_ramp_rate' must be > 0, got {self._ramp_rate}")
@@ -152,7 +168,7 @@ class Robotiq2FGripperNode(Node):
 
         # 상태. `_target` 은 마지막으로 **보낸** 목표 배열이며, 명령 이전에는 None.
         self._goal: str = ''
-        # 진행 중인 램프 `(시작 스칼라, 목표 스칼라, 시작 시각)`. 없으면 `None`.
+        # 진행 중인 램프 `(시작 스칼라, 목표 스칼라, 시작 timestamp, 걸릴 시간)`. 없으면 `None`.
         self._ramp: Optional[tuple] = None
         # **관절 목표각 [rad]** 이다 — 실제로 발행하는 배열과 다를 수 있다(단위·packing).
         # 잔차는 보고와 같은 단위여야 하므로 라디안 쪽을 들고 있는다.
@@ -170,7 +186,7 @@ class Robotiq2FGripperNode(Node):
         self.create_subscription(JointState, _JOINT_REPORT_TOPIC, self._on_report, 10)
         self.create_timer(1.0 / publish_rate, self._on_timer)
         # 램프를 안 쓰면 타이머도 만들지 않는다 — 쓰지 않는 스택의 동작을 그대로 둔다.
-        if self._ramp_sec > 0.0:
+        if self._ramp_sec > 0.0 or self._close_ramp_sec > 0.0:
             self.create_timer(1.0 / self._ramp_rate, self._on_ramp)
 
         self.get_logger().info(
@@ -243,14 +259,15 @@ class Robotiq2FGripperNode(Node):
         self._target = target
 
         start = self._current_scalar()
-        if self._ramp_sec > 0.0 and math.isfinite(start):
+        ramp_sec = ramp_duration(start, scalar, self._ramp_sec, self._close_ramp_sec)
+        if ramp_sec > 0.0:
             # 지령을 나눠 보낸다. 시뮬레이터의 그리퍼 서보는 계단 지령을 자기 최대
             # 속도로 쫓으므로, 천천히 물리려면 **지령 자체**를 천천히 옮겨야 한다.
-            self._ramp = (start, scalar, time.monotonic())
+            self._ramp = (start, scalar, time.monotonic(), ramp_sec)
             self._publish_scalar(start)
             self.get_logger().info(
                 f'[gripper] {goal} ramping s {start:.4f} -> {scalar:.4f} '
-                f'over {self._ramp_sec:.1f}s ({len(target)} axes)')
+                f'over {ramp_sec:.2f}s ({len(target)} axes)')
             return
 
         self._ramp = None
@@ -289,8 +306,8 @@ class Robotiq2FGripperNode(Node):
         """진행 중인 램프를 한 스텝 내보낸다. 끝나면 **정확히 목표값**으로 마친다."""
         if self._ramp is None:
             return
-        start, target, began = self._ramp
-        ratio = (time.monotonic() - began) / self._ramp_sec
+        start, target, began, duration = self._ramp
+        ratio = (time.monotonic() - began) / duration
         if ratio >= 1.0:
             self._ramp = None
             self._publish_scalar(target)

@@ -8,7 +8,7 @@
 > 인터페이스 계약을 다루는 최상위 문서다. **학습 데이터를 만드는 전 과정(생성 → 수집 → 적재 → export → 학습)** 은
 > [collect/학습_데이터_파이프라인_개요.md](collect/학습_데이터_파이프라인_개요.md) 가 한 화면에 잇는다.
 
-- **현행 문서 67개** (이 색인 제외). 경로는 `docs/` 기준이다.
+- **현행 문서 74개** (이 색인 제외). 경로는 `docs/` 기준이다.
 - **종류** — `절차`(사람이 실행하며 읽는다) · `사양`(코드와 1:1 인 계약 · 레퍼런스) · `설계`(왜 그렇게 했나) ·
   `현황`(무엇이 남았나 · 정하지 않았나) · `설계안`(코드 미반영) · `기록`(작업 기록 · 교훈).
 - 폴더는 코드 계층을 따른다 — `control/`(robot_control) · `collect/`(rdfp) · `learning/`(학습 데이터) · `twin/`(robot_twin) ·
@@ -38,6 +38,7 @@
 | [topic_naming_contract.md](topic_naming_contract.md) | 사양 | ⭐ 토픽 이름 규약 — 논리 채널별 정규 이름(루트 상대), arm 명령이 규약 밖인 이유, remap 은 백엔드 경계에서만, 2단계 네임스페이스(미구현) |
 | [rdfpctl_사용자_가이드.md](rdfpctl_사용자_가이드.md) | 가이드 | 통합 명령 `rdfpctl <대상> <동작>` — 명령 레퍼런스 · 작업 흐름별 사용 예 · 동작 방식(`exec` 사슬 · 환경 준비) · 설계 결정 · 명령 추가 · 문제 해결 |
 | [python_env_guide.md](python_env_guide.md) | 절차 | ROS 2 와 uv venv 가 한 머신에서 공존하는 법 — venv 가 깨지는 세 원인, 옵트인 셸, 24.04/Jazzy 이전 |
+| [handoff/README.md](handoff/README.md) | 현황 | 펑션베이 기계로의 인계 (2026-12-12) — 남은 일과 읽을 문서, 작업 공간 밖이라 따로 준비할 것 |
 
 ## control/ — 제어 계층
 
@@ -72,20 +73,26 @@
 | [collect/데이터셋_적재_시스템_설계서.md](collect/데이터셋_적재_시스템_설계서.md) | 설계 | 적재 파이프라인 — rosbag 저장 규칙(§0), 에피소드 분할, 스키마 18 테이블(§5 — 적재 메타 4개 포함), 트랜잭션, 레코더 mp4 등록, sim 시계 겹침 함정 |
 | [collect/데이터셋_관리_GUI_설계안.md](collect/데이터셋_관리_GUI_설계안.md) | 설계 | ⭐ 데이터셋 관리 GUI — 함정 7개(§2) · 화면(§3) · 기능(§4: 적재 단위 · 출처 · JSONB 동적 매핑 · 원자적 export · LeRobot v3) · 결정(§6) · 구현 현황(§7). 구현은 [`src/rdfp_gui`](../src/rdfp_gui/README.md) + `rdfp.dataset` (2026-11-23 통합) |
 | [collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md) | 절차 | `replay_panda_mock` — 왜 어떤 명령 타입인가(§0), 구조, `replay_arm_path`, 함정 12가지 |
+| [collect/시뮬레이터_재생_가이드.md](collect/시뮬레이터_재생_가이드.md) | 절차 | DB 에피소드를 펑션베이 · Isaac 팔로 재생 — `/joint_states` → arm 명령 채널, 녹화 영상을 GUI 에, GUI 옵션 · 주의 |
+| [collect/재생_팔_구동_방식_비교.md](collect/재생_팔_구동_방식_비교.md) | 설계 | 재생 Arm source 네 가지(`measured` · `plan` · `plan-exec` · `off`) — 명령 체인 위치, 장단점, 백엔드별 차이, 용도별 선택 기준 |
 
 ## learning/ — 학습 데이터
 
 | 문서 | 종류 | 한 줄 |
 |---|:-:|---|
-| [learning/결정_기록.md](learning/결정_기록.md) | 설계 | ⭐ 결정 42건을 한 표로 — 목표 · action 채널 · 샘플 · 형식 · 운영, 각각의 **이유**와 보관본 근거, 폐기한 안 |
+| [learning/결정_기록.md](learning/결정_기록.md) | 설계 | ⭐ 결정 43건을 한 표로 — 목표 · action 채널 · 샘플 · 형식 · 운영, 각각의 **이유**와 보관본 근거, 폐기한 안 |
 | [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) | 사양 | ⭐ 채널(R1 · R2 메시지) · 명령 체인 L0~L4 · 시간 정렬 · 샘플 구조 · `plan(τ)` · 비교 기준 · 배치 규약 · 측정값 |
 | [learning/실행_궤적_채널_구현.md](learning/실행_궤적_채널_구현.md) | 구현 | 실행 궤적(R1) — 시스템의 궤적들(L1~L4 · servo · 관절-명령) 비교와 여러 형식이 필요한 이유, 메시지 · 발행 지점 · t₀ · 배율 처리, 적재와 `PlanLabel`, 예제 |
 | [learning/LeRobot_형식_데이터셋_만들기.md](learning/LeRobot_형식_데이터셋_만들기.md) | 절차 · 사양 | LeRobot v3 형식 설명, RDFP 데이터를 그대로 넣을 수 없는 이유(고정 fps · 허용오차 · 영상 재인코딩), fps 격자 재샘플 export 의 동작 · API · 사용 예제 |
 | [learning/저장_형식.md](learning/저장_형식.md) | 사양 | export 트리 — `metadata.json` · `episodes.jsonl` · `.npz`, chunk 미리 계산, LeRobot 형식을 안 쓰는 이유([§3.4](learning/저장_형식.md#34-lerobot-형식-미채택-및-actpolicy-채택-근거)), 인코딩 측정([부록 B](learning/저장_형식.md#부록-b-영상-인코딩-및-디코더-성능-측정-2026-09-19)) |
-| [learning/추론기_배치_목표와_설계_이슈.md](learning/추론기_배치_목표와_설계_이슈.md) | 설계 | ⭐ 목표 — 두 줄(isaac / 펑션베이) 분리, 1차 과제(isaac 쌓기) 정의와 알려진 위험, 2단계(실기) 설계 이슈 여섯 |
-| [learning/추론기_배치_스택_구성.md](learning/추론기_배치_스택_구성.md) | 설계안 | isaac 1단계 추론기를 돌릴 스택 — 관측 · 어댑터(P2) · 추론 노드(P1)의 걸림돌 셋(후처리기 누락 · 앙상블 시각 문제 · 실행 환경) · 조건 대조 · 평가 루프 |
-| [learning/미구현_목록.md](learning/미구현_목록.md) | 현황 | **1차 과제 진척 A~E(§0)**, 남은 항목 R · I · O · P · C 와 코드 확인 근거 (구현된 것은 각 절의 「구현됨」 표) |
-| [learning/열린_결정.md](learning/열린_결정.md) | 현황 | 아직 정하지 않은 것 — 통합표 O-1~O-22, 보류(데카르트) C-1~C-7, R4 · Q13′ · R8 검토 |
+| [learning/추론기_배치_목표와_설계_이슈.md](learning/추론기_배치_목표와_설계_이슈.md) | 설계 | ⭐ 목표 — 두 줄(isaac / 펑션베이) 분리, 실기는 펑션베이만, 추진 순서(isaac 쌓기 → 펑션베이 peg → 실기), 1차 과제 정의와 알려진 위험, 2단계 설계 이슈 일곱 |
+| [learning/추론기_배치_스택_구성.md](learning/추론기_배치_스택_구성.md) | 설계안 | isaac 1단계 추론기를 돌릴 스택 — 관측 · 어댑터(P2) · 추론 노드(P1)의 걸림돌 셋(후처리기 누락 — 2026-12-13 해결 · 앙상블 timestamp 문제 · 실행 환경) · 조건 대조 · 평가 루프 |
+| [learning/Temporal_Ensembling_설명.md](learning/Temporal_Ensembling_설명.md) | 설명 · 구현 지침 | ACT temporal ensembling — 원리 · 계수 · lerobot 0.4.4 구현, 호출 횟수 기반 인덱싱이 프레임 누락에서 어긋나는 문제, (b) timestamp 인덱스 앙상블 구현 지침과 Isaac 격자 실측 |
+| [learning/미구현_목록.md](learning/미구현_목록.md) | 현황 | **추진 순서(isaac → 펑션베이 → 실기)와 1차 과제 진척 A~E(§0)**, 남은 항목 R · I · O · P · C 와 코드 확인 근거 (구현된 것은 각 절의 「구현됨」 표) |
+| [learning/열린_결정.md](learning/열린_결정.md) | 현황 | 아직 정하지 않은 것 — 통합표 O-1~O-28, 보류(데카르트) C-1~C-7, R4 · Q13′ · R8 검토 |
+| [learning/teleop_레이블_통일_검토_초안.md](learning/teleop_레이블_통일_검토_초안.md) | 검토 초안 | teleop · leader-follower 데이터를 트윈 연산과 같은 `PlanLabel` 로 — servo 설정값 스트림(`/servo_setpoints`) 기록(P1a) · export 변환(P1b) · 남은 과제 P2~P6 |
+| [learning/teleop_P1a_검증_절차.md](learning/teleop_P1a_검증_절차.md) | 절차 | P1a 3단계 검증(Isaac · 펑션베이) — 백엔드 차이(relay · 탭 구독 · 시계 · L3 예상 이동), relay · bridge · 혼입 · 시계 라이브 측정(`servo_setpoints_probe.py`), 유휴 드리프트(P5), 경계 · 경유점 · 두 형식 · L3 대조(`check_servo_labels.py`), 합격 기준과 결과(펑션베이 `t1` 은 P2 재확인의 비교 기준) |
+| [learning/바로잡기_시연_수집_설계.md](learning/바로잡기_시연_수집_설계.md) | 구현됨 · 파일럿 2회(D · P 분리) | Isaac 블록 쌓기 — 수집 때 하강 경로를 일부러 빗나가게 했다 바로잡는 시연(DART 류), 섭동 연산부터 다음 연산 시작까지를 `is_pad` 로 가림, 트윈 `operation_id` · 수집 · export 변경, 카메라에서 본 어긋남 크기(x 방향이 약함)와 실험 계획 |
 | [learning/scene_objects_observation_decision.md](learning/scene_objects_observation_decision.md) | 설계 | `scene_objects` 를 학습 관측에 넣을 것인가 — 적재 O · 관측 X 와 재검토 트리거 |
 
 ## twin/ — REST 게이트웨이 · MCP
@@ -133,7 +140,6 @@
 | [backends/functionbay/펑션베이_카메라_보정_시연_설계.md](backends/functionbay/펑션베이_카메라_보정_시연_설계.md) | 설계 | 실 카메라 calibration 을 시뮬레이터 카메라에 적용한 효과(실 이미지와의 유사도)를 보이는 시연 — 지표(대응점 오차 · 경계선 정렬 · SSIM), 정지 scene 비교, 2×2 화면, 미결 사항. 도구는 ETRI-Sim2Real_tools |
 | [backends/functionbay/grasp_center_frame.md](backends/functionbay/grasp_center_frame.md) | 사양 · 기록 | `grasp_center` 는 손끝이 아니다(−40 mm) — 파지 높이 산정, 데드밴드, 정착 대기 |
 | [backends/functionbay/peg_in_hole_via_mcp_plan.md](backends/functionbay/peg_in_hole_via_mcp_plan.md) | 기록 | peg-in-hole 을 트윈 · MCP 로 — 7단계 완료, 실패 기록(지령 주기 · 파지 판정 지터) |
-| [backends/gazebo_bringup_guide.md](backends/gazebo_bringup_guide.md) | 절차 | Gazebo Fortress 브링업 — **미검증 · 보류** (`ros_gz_sim` 미설치, 프로파일 없음) |
 | [backends/franka_panda_bringup_prep.md](backends/franka_panda_bringup_prep.md) | 설계안 | 실기 Franka Panda 착수 조건 — 로봇 정보 · franka_ros2 · PREEMPT_RT · 코드 변경 4건 |
 
 ## 코드 옆 문서
@@ -175,7 +181,7 @@
 | 적재 파이프라인 내부 · 스키마 | [collect/데이터셋_적재_시스템_설계서.md](collect/데이터셋_적재_시스템_설계서.md) |
 | bag · DB 를 GUI 로 보고 적재 · export 하고 싶다 | [src/rdfp_gui/README.md](../src/rdfp_gui/README.md) |
 | 토픽 하나만 나중에 채우거나 다시 넣고 싶다 · 새 메시지 타입을 담고 싶다 | [collect/데이터셋_관리_GUI_설계안.md](collect/데이터셋_관리_GUI_설계안.md) §4.3 · §4.4 (`import --topics` · `--only-topics-replace` · `rdfp mapping`) |
-| 적재된 에피소드를 재생한다 | [collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md) |
+| 적재된 에피소드를 재생한다 | [collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md) (mock) · [collect/시뮬레이터_재생_가이드.md](collect/시뮬레이터_재생_가이드.md) (펑션베이 · Isaac) · 팔 구동 방식 고르기 → [collect/재생_팔_구동_방식_비교.md](collect/재생_팔_구동_방식_비교.md) |
 | **왜 관절-계획 · ACT · `.npz` 인가** | [learning/결정_기록.md](learning/결정_기록.md) |
 | 학습 샘플이 정확히 무엇인가 / R1 · R2 필드 / 배치 규약 | [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) |
 | export 파일의 모양 | [learning/저장_형식.md §4](learning/저장_형식.md#4-저장-형식-스키마) |

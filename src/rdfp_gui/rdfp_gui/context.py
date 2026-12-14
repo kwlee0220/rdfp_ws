@@ -30,7 +30,7 @@ def mask_dsn(dsn: str) -> str:
 
 
 def fmt_time(ns: Optional[int]) -> str:
-    """epoch ns 를 사람이 읽는 시각으로. sim 시계(작은 값)는 초로 보인다 — 1970-01-01 로 보이면 헷갈린다."""
+    """epoch ns 를 사람이 읽는 시간 표기로. sim 시계(작은 값)는 초로 보인다 — 1970-01-01 로 보이면 헷갈린다."""
     if ns is None:
         return '-'
     if ns < _SIM_CLOCK_LIMIT_NS:

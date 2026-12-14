@@ -116,7 +116,7 @@ def test_aligned_is_the_default_and_moves_elapsed_stamps_to_the_host_clock(node)
 
     node._on_joint_state(_elapsed(4600))
     assert abs(_seconds(sent[0].header.stamp) - time.time()) < 1.0
-    # 짝은 (정렬 시각, 원 stamp) 이다 — 카메라 중계가 같은 오프셋을 쓰려면 둘 다 필요하다.
+    # 짝은 (정렬 timestamp, 원 stamp) 이다 — 카메라 중계가 같은 오프셋을 쓰려면 둘 다 필요하다.
     assert (pairs[0].time_ref.sec, pairs[0].time_ref.nanosec) == (4600, 0)
     assert pairs[0].header.stamp == sent[0].header.stamp
 
@@ -125,7 +125,7 @@ def test_aligned_never_reorders_samples(node):
     """묶음으로 들어온 표본도 순서가 뒤집히지 않는다.
 
     간격 보존(창이 찬 뒤 20 ms)은 `test_stamp_alignment` 가 합성 스트림으로 본다. 여기서는
-    한 묶음만 넣으므로 오프셋이 수렴 중이라 표본이 같은 시각 근처로 모이는 것이 정상이다.
+    한 묶음만 넣으므로 오프셋이 수렴 중이라 표본이 같은 시점 근처로 모이는 것이 정상이다.
     """
     sent = _capture(node)
     node._reference_publisher.publish = lambda _msg: None    # noqa: SLF001 - 테스트 목적

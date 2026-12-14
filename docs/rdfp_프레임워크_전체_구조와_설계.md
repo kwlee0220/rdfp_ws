@@ -67,7 +67,7 @@ flowchart LR
 
 | 서브시스템 | 현재 구현 예 |
 |---|---|
-| ① 실/가상 로봇 환경 | Franka Panda — mock · Isaac Sim · 펑션베이, Gazebo(보류) · 실기(준비 중) (3.2) |
+| ① 실/가상 로봇 환경 | Franka Panda — mock · Isaac Sim · 펑션베이, 실기(준비 중) (3.2) |
 | ② 에피소드 생성기 | robot twin(LLM · 스크립트) · 키보드 teleop · leader-follower(OMY-L100) — **학습 데이터 출처는 당분간 트윈만** (4.5) |
 | ③ 학습 데이터 저장/관리기 | 수집 저장소 = rosbag2(MCAP, 영상 제외) + 세션 레코더 mp4, 학습 데이터 저장소 = PostgreSQL (mp4 는 경로로 참조) |
 
@@ -115,7 +115,8 @@ flowchart LR
 | **관측** | 팔·그리퍼 관절 상태 | 토픽 | 환경 → 트윈 · 저장기 | `/joint_states` · `sensor_msgs/JointState` |
 | 관측 | 엔드이펙터 자세 (`panda_link0` 기준 — 자세를 재는 지점은 백엔드마다 다르다, 아래 TCP 절) | 토픽 | `ee_pose` 노드 → 트윈 · 저장기 | `/ee_pose` · `geometry_msgs/PoseStamped` |
 | 관측 | 그리퍼 상태 | 토픽 | 그리퍼 노드 → 트윈 · 저장기 | `/gripper_states` · `rdfp_msgs/GripperState` (`width`/`stalled`/`at_goal`) |
-| 관측 | 조작 대상 물체 | 토픽 | scene 노드 → 트윈 · 저장기 | `/scene/objects` · `rdfp_msgs/SceneObjects` |
+| 관측 | 조작 대상 물체 | 토픽 | scene 노드 → 트윈 · 저장기 | `/scene/objects` · `rdfp_msgs/SceneObjects` — 적재만 하고 학습 관측에는 넣지 않는다([결정 19](learning/scene_objects_observation_decision.md)) |
+| 관측 | 고정물 위치 (펑션베이) | 토픽 | scene 노드 → 트윈 · 저장기 | `/scene/fixtures` · `rdfp_msgs/SceneObjects` — 시뮬레이터 설정 DB 에서 읽는다(TF 에 없다) |
 | 관측 | 카메라 | 토픽 | 환경 → 세션 레코더 (bag 에는 담지 않는다) | 백엔드마다 다르다 — 아래 |
 | **행동 기록** | 실행 궤적 · 연산 이벤트 | 토픽 | MoveGroup 클라이언트 → 저장기 | `/motion/trajectory` · `/motion/event` — `operation_id` 로 짝짓는다 |
 | 행동 기록 | 팔 관절 명령 (공통 메시지 형식) | 토픽 | `target_joint_cmds_publisher`(수집 계층) → 저장기 · 재생 | `/target_joint_cmds` · `sensor_msgs/JointState` — 백엔드별 관절 명령 채널을 이 형식으로 바꿔 발행한다(아래) |
@@ -123,7 +124,7 @@ flowchart LR
 | 경계 | 작업 라벨 설정 | 서비스 | 생성기 → `session_control_node` | `/session_control/set_task_label` — `IDLE` 또는 `IN_SESSION` 에서만 받는다(에피소드 중에는 거부) |
 | 경계 | 에피소드 경계 상태 | 토픽 (TRANSIENT_LOCAL) | `session_control_node` → rosbag2 · 세션 레코더 · 생성기 | `/session` · `rdfp_msgs/SessionCommand` |
 
-**`/target_joint_cmds` 는 백엔드별 관절 명령을 `JointState` 형식으로 발행한다.** 입력은 백엔드마다 다르다 — mock 은 컨트롤러의 `JointTrajectory` 토픽(`/panda_arm_controller/joint_trajectory`), mock JGPC 는 `Float64MultiArray` 명령 토픽, Isaac 은 ros2_control 이 시뮬레이터로 내는 관절 명령, 펑션베이는 `/input/panda_joint` 다. `JointTrajectory` 토픽을 입력으로 받을 때는 메시지마다 **마지막 궤적점**의 관절값을 기록한다. 이 토픽에 나오는 것은 servo 처럼 토픽으로 명령하는 경로뿐이라, mock 에서 MoveIt 이 컨트롤러 액션으로 보낸 궤적은 `/target_joint_cmds` 에 남지 않는다 — 그 궤적은 `/motion/trajectory` 가 기록한다. 타임스탬프는 노드가 명령을 받은 시각이다.
+**`/target_joint_cmds` 는 백엔드별 관절 명령을 `JointState` 형식으로 발행한다.** 입력은 백엔드마다 다르다 — mock 은 컨트롤러의 `JointTrajectory` 토픽(`/panda_arm_controller/joint_trajectory`), mock JGPC 는 `Float64MultiArray` 명령 토픽, Isaac 은 ros2_control 이 시뮬레이터로 내는 관절 명령, 펑션베이는 `/input/panda_joint` 다. `JointTrajectory` 토픽을 입력으로 받을 때는 메시지마다 **마지막 궤적점**의 관절값을 기록한다. 이 토픽에 나오는 것은 servo 처럼 토픽으로 명령하는 경로뿐이라, mock 에서 MoveIt 이 컨트롤러 액션으로 보낸 궤적은 `/target_joint_cmds` 에 남지 않는다 — 그 궤적은 `/motion/trajectory` 가 기록한다. 타임스탬프는 노드가 명령을 받은 시점이다.
 
 **카메라는 다른 채널과 두 가지가 다르다.** 첫째, 영상은 rosbag 에 담지 않는다 — 세션 레코더가 카메라 토픽에서 이미지를 받아 에피소드별 MP4 파일로 저장한다(5.1). 둘째, 카메라 토픽 이름과 픽셀 형식이 백엔드마다 다르며, 백엔드별 프로파일(`src/robot_control/config/backends/<이름>.yaml` — 이하 '백엔드 프로파일')의 `camera` 항목에서 지정한다.
 
@@ -158,7 +159,7 @@ flowchart LR
 | 원점 | 그리퍼 파지 중심 (두 손가락 안쪽면 사이) |
 | 축 | z 는 접근 방향. 손가락 개폐 방향에 대응하는 축을 하나로 정한다 (규약 미정) |
 | 기준 프레임 · 표현 | `header.frame_id` = `panda_link0`, m, 쿼터니언 xyzw |
-| 시각 | `header.stamp` 는 그 자세가 성립한 시각이며 같은 스택의 다른 관측 채널과 같은 시계다 |
+| timestamp | `header.stamp` 는 그 자세가 성립한 시점이며 같은 스택의 다른 관측 채널과 같은 시계다 |
 | 자세 값 갱신 주파수 | 명시한다. 발행 주파수와 구분한다 |
 | 연속성 | 새 값이 없으면 이전 값을 반복 발행하지 않는다 |
 
@@ -187,12 +188,12 @@ flowchart LR
 | action (팔, 학습에 쓰는 것) | `/motion/trajectory` + `/motion/event` | 연산마다 컨트롤러로 보낸 **계획 궤적**과 연산의 종료 결과 (관절-계획) |
 | action (팔, 비교 기준) | `/target_joint_cmds` | 컨트롤러로 **나간 명령값** (관절-명령) |
 | action (그리퍼) | `/gripper_cmds` | 보낸 **의도** (심볼) |
-| observation (팔) | `/joint_states` | 각 시각에 **관측한 관절 위치** (이동 중 포함 — export 가 카메라 프레임 시각에 맞춰 보간한다) |
+| observation (팔) | `/joint_states` | 각 시점에 **관측한 관절 위치** (이동 중 포함 — export 가 카메라 프레임 timestamp에 맞춰 보간한다) |
 | observation (그리퍼) | `/gripper_states` | 개구 폭(m) `width`, 정체 상태 `stalled`(힘을 내는데 움직이지 않음), 현재 명령의 달성 여부 `at_goal` — `at_goal` 의 판정식은 `open` · `close` · `grasp` 마다 다르다 |
 
-**MoveIt 생성 데이터의 팔 action 은 계획 수준(관절-계획)이다.** MoveGroup 클라이언트가 실행 궤적(`/motion/trajectory`)과 연산 이벤트(`/motion/event`)를 내고, export 가 이 둘로 시각마다의 계획 관절값을 정해 ACT 형식 샘플을 만든다(`export --label joint_plan`, 기본). 첫 팔 동작 전에는 에피소드 시작 시점의 관절 관측값을 사용한다. 동작 사이에는 직전 동작이 끝난 시점의 계획 관절값을 유지한다. 동작이 중단됐다면 중단 시점의 계획값을 쓴다. 결과가 `failed` 이거나 궤적점이 없는 연산은 레이블 계산에서 제외한다.
+**MoveIt 생성 데이터의 팔 action 은 계획 수준(관절-계획)이다.** MoveGroup 클라이언트가 실행 궤적(`/motion/trajectory`)과 연산 이벤트(`/motion/event`)를 내고, export 가 이 둘로 시점마다의 계획 관절값을 정해 ACT 형식 샘플을 만든다(`export --label joint_plan`, 기본). 첫 팔 동작 전에는 에피소드 시작 시점의 관절 관측값을 사용한다. 동작 사이에는 직전 동작이 끝난 시점의 계획 관절값을 유지한다. 동작이 중단됐다면 중단 시점의 계획값을 쓴다. 결과가 `failed` 이거나 궤적점이 없는 연산은 레이블 계산에서 제외한다.
 
-1차 Isaac 수집은 관절 관측을 100 Hz 로 기록한다(결정 22). export 는 실제 카메라 프레임 시각을 샘플 기준으로 삼고, 행동 스텝 간격은 기본 100 ms 로 둔다(`--step-sec 0.1`). 샘플 구조: [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) §4. `/target_joint_cmds` 는 계속 녹화하는 비교 기준이다(`--label joint_command`). 데이터 출처는 당분간 트윈만 다룬다(teleop 제외, 결정 3). 결정 사항 전체: [learning/결정_기록.md](learning/결정_기록.md).
+1차 Isaac 수집은 관절 관측을 100 Hz 로 기록한다(결정 22). export 는 실제 카메라 프레임 timestamp를 샘플 기준으로 삼고, 행동 스텝 간격은 기본 100 ms 로 둔다(`--step-sec 0.1`). 샘플 구조: [learning/학습_샘플_사양.md](learning/학습_샘플_사양.md) §4. `/target_joint_cmds` 는 계속 녹화하는 비교 기준이다(`--label joint_command`). 데이터 출처는 당분간 트윈만 다룬다(teleop 제외, 결정 3). 결정 사항 전체: [learning/결정_기록.md](learning/결정_기록.md).
 
 **팔은 숫자, 그리퍼는 심볼이다 — 비대칭이 의도적이다.** `/gripper_cmds` 에는 열기 · 닫기 · 파지(`open` · `close` · `grasp`) 명령을 기록하고, `/gripper_states` 에는 실제 개구 폭을 미터 단위로 기록한다.
 
@@ -215,7 +216,7 @@ flowchart LR
 | **백엔드** — 로봇 환경 ↔ MoveIt/컨트롤러 | `panda_arm_controller` / `panda_hand_controller` 액션, 관절 이름, TF 트리, `robot_description` (컨트롤러가 없는 펑션베이는 MoveGroup 클라이언트가 명령 채널로 직접 스트리밍한다) | [backends/README.md](backends/README.md) 「백엔드 비교」 (계약 원문 `multi_simulator_backend_design.md` §5 는 삭제된 보관본) |
 | **데이터 수집** — 에피소드 생성기 ↔ 로봇 환경 · 저장기 | 2.1 의 채널 표 | 이 문서 · 이름은 [topic_naming_contract.md](topic_naming_contract.md) |
 
-백엔드 인터페이스는 **Panda 이름을 그대로 고정**하기로 이미 결정되어 있다. MoveIt 의 `moveit_controllers.yaml` 을 백엔드마다 다시 쓰지 않기 위해서다. mock / Gazebo / Isaac Sim 을 바꾸는 데는 이것으로 충분하다 — **다만 "Panda 가 아닌 로봇"으로 가는 것은 그보다 큰 별개의 단계**라는 뜻이기도 하다.
+백엔드 인터페이스는 **Panda 이름을 그대로 고정**하기로 이미 결정되어 있다. MoveIt 의 `moveit_controllers.yaml` 을 백엔드마다 다시 쓰지 않기 위해서다. mock / Isaac Sim / 펑션베이를 바꾸는 데는 이것으로 충분하다 — **다만 "Panda 가 아닌 로봇"으로 가는 것은 그보다 큰 별개의 단계**라는 뜻이기도 하다.
 
 #### 데이터 수집 인터페이스 — servo 입력 이름의 예외
 
@@ -239,14 +240,13 @@ servo 입력을 두는 이유는 규약이 정리해 두었다 — moveit_servo 
 
 ### 3.2 현재 구현 — Franka Panda 백엔드 `현행`
 
-현재 백엔드 프로파일은 네 가지다. mock 은 팔 컨트롤러에 따라 두 프로파일(`panda_mock` · `panda_mock_jgpc`)을 쓰고, Isaac 과 펑션베이는 각각 하나를 쓴다. 아래 표에는 연동을 보류한 Gazebo 도 비교용으로 표시했다. 네 프로파일은 Panda 의 MoveIt 2 설정, 관절 이름, 컨트롤러 이름을 공유한다. 백엔드마다 다른 값(arm 명령 채널 · servo · 카메라 · scene · 시계)은 **백엔드 프로파일**(2.1) 한 파일에 모이고, launch · 트윈 · teleop · `rdfp_collect` 가 `backend:=<이름>` 하나로 그것을 읽는다. 비교표의 정본은 [backends/README.md](backends/README.md) 「백엔드 비교」다.
+현재 백엔드 프로파일은 네 가지다. mock 은 팔 컨트롤러에 따라 두 프로파일(`panda_mock` · `panda_mock_jgpc`)을 쓰고, Isaac 과 펑션베이는 각각 하나를 쓴다. 네 프로파일은 Panda 의 MoveIt 2 설정, 관절 이름, 컨트롤러 이름을 공유한다. 백엔드마다 다른 값(arm 명령 채널 · servo · 카메라 · scene · 시계)은 **백엔드 프로파일**(2.1) 한 파일에 모이고, launch · 트윈 · teleop · `rdfp_collect` 가 `backend:=<이름>` 하나로 그것을 읽는다. 비교표의 정본은 [backends/README.md](backends/README.md) 「백엔드 비교」다.
 
 | 백엔드 | 연동 | 팔 실행 | 시계 | 학습 데이터 |
 |---|---|---|---|---|
 | `panda_mock` / `panda_mock_jgpc` | ros2_control mock hardware | JTC / JGPC | 벽시계 | ✗ — 제어 · 수집 노드 간 연동 확인용. 물체 파지는 지원하지 않는다 |
 | `panda_isaac` | ros2_control `TopicBasedSystem` (Isaac Sim) | JTC | `use_sim_time` | ○ — 1차 학습 데이터 |
 | `panda_functionbay` | ros2_control 없음 — 토픽 직결 | JGPC 식 스트리밍 (`/input/panda_joint`, 50 Hz) | 벽시계 (스택이 stamp 를 정렬) | ○ — peg-in-hole |
-| Gazebo | `ign_ros2_control` | JTC | `/clock` | ✗ — 미검증 · 보류 (프로파일 없음) |
 
 실기는 [backends/franka_panda_bringup_prep.md](backends/franka_panda_bringup_prep.md) 에서 준비 중이다.
 
@@ -277,13 +277,13 @@ flowchart LR
 
 **백엔드 계약의 정본은 [backends/README.md](backends/README.md) 와 백엔드 프로파일이다** (계약 원문 `multi_simulator_backend_design.md` §5 는 삭제된 보관본) — 백엔드는 관절 상태 · TF · `robot_description` 을 제공하고, 팔 명령을 전달하는 방식은 백엔드 프로파일(`arm_command`)에 명시한다. `panda_mock` · `panda_isaac` 은 컨트롤러 액션(JTC)을 쓰고, `panda_mock_jgpc` 는 JGPC 의 명령 토픽(`/panda_arm_controller/commands`)으로, `panda_functionbay` 는 시뮬레이터의 입력 토픽(`/input/panda_joint`)으로 관절 위치를 보낸다(3.2). 보장 조건도 거기 있다. 새 백엔드는 먼저 프로파일로 정의한다. 프로파일의 설정값만으로 구현할 수 없는 동작이 있을 때(예: 값 하나가 여러 파라미터를 함께 바꿔야 할 때) `robot_control/backends/` 에 클래스를 추가한다. 여기서는 **데이터 수집 관점에서만** 덧붙인다.
 
-1. **타임스탬프에는 에피소드 시작 · 종료 시각과 같은 시계를 쓴다.** 적재기는 메시지의 `header.stamp` 로 에피소드 구간에 속하는지 판정하므로, 타임스탬프가 0 이거나 두 시계의 기준이 다르면(벽시계 ↔ sim time) bag 에 기록된 메시지도 구간을 벗어나 적재 대상에서 빠진다 — 오류는 나지 않는다. 펑션베이는 stamp 기준이 회차마다 달라 스택이 경계에서 벽시계로 정렬한다.
+1. **타임스탬프에는 에피소드 시작 · 종료 timestamp와 같은 시계를 쓴다.** 적재기는 메시지의 `header.stamp` 로 에피소드 구간에 속하는지 판정하므로, 타임스탬프가 0 이거나 두 시계의 기준이 다르면(벽시계 ↔ sim time) bag 에 기록된 메시지도 구간을 벗어나 적재 대상에서 빠진다 — 오류는 나지 않는다. 펑션베이는 stamp 기준이 회차마다 달라 스택이 경계에서 벽시계로 정렬한다.
 2. **주기를 유지한다.** `ee_twist` 경로로 재생할 때는 Servo 에 전달되는 속도 명령의 실효 주파수를 확인한다. 현재 설정에서는 10 Hz 미만이면 동작이 끊기고, 10~29 Hz 에서는 움직임이 계단식으로 나타날 수 있다([collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md)).
 3. **그리퍼 상태는 `/gripper_states`(개구 폭)로 낸다.** `/joint_states` 의 손가락 관절은 백엔드에 따라 가짜일 수 있다 — 펑션베이는 TF 를 세우려고 고정값을 주입한다.
-4. **입력 영상의 픽셀 형식과 해상도를 레코더 설정에 맞춘다.** 레코더는 입력 형식이나 해상도가 설정과 다른 프레임을 건너뛰고 경고만 남긴다. 그래서 설정이 어긋나면 에피소드에 유효한 프레임이 하나도 남지 않을 수 있고, 그 에피소드로는 영상 기반 학습 샘플을 만들 수 없다. ⚠️ 지금 export 는 그런 에피소드를 건너뛰지 않는다 — 영상 스트림 행은 있는데 프레임이 0 인 에피소드가 대상에 들어 있으면 `has no camera frames` 로 **명령 전체가 실패**한다. 설정 fps 는 MP4 인코딩(컨테이너의 고정 프레임률)에 쓰는 값이라 어긋나도 프레임을 버리지는 않고 MP4 재생 속도만 달라진다 — 학습 샘플의 시각은 실제로 기록한 프레임의 타임스탬프로 정한다(5.6).
-5. **에피소드 시각에 시뮬레이션 시간을 쓰는 환경에서는 시뮬레이터를 재시작할 때 수집 회차를 나눈다.** 지금은 Isaac(`use_sim_time: true`)이 해당한다 — mock 과 펑션베이는 벽시계 기준이다(펑션베이는 관측 시각을 벽시계에 맞춘다). 시계가 0 부터 다시 시작하면 두 회차의 시간 구간이 겹칠 수 있으므로, 재시작 전후에 기록한 bag 은 따로 적재한다(함께 적재하면 겹친 구간의 메시지가 다른 에피소드에 들어가거나 빠진다). 새 에피소드의 시작 시각이 DB 에 저장된 에피소드와 초 · 나노초까지 같으면 중복 키 처리 정책(`on_existing_episode`, 5.3)이 적용된다.
+4. **입력 영상의 픽셀 형식과 해상도를 레코더 설정에 맞춘다.** 레코더는 입력 형식이나 해상도가 설정과 다른 프레임을 건너뛰고 경고만 남긴다. 그래서 설정이 어긋나면 에피소드에 유효한 프레임이 하나도 남지 않을 수 있고, 그 에피소드로는 영상 기반 학습 샘플을 만들 수 없다. ⚠️ 지금 export 는 그런 에피소드를 건너뛰지 않는다 — 영상 스트림 행은 있는데 프레임이 0 인 에피소드가 대상에 들어 있으면 `has no camera frames` 로 **명령 전체가 실패**한다. 설정 fps 는 MP4 인코딩(컨테이너의 고정 프레임률)에 쓰는 값이라 어긋나도 프레임을 버리지는 않고 MP4 재생 속도만 달라진다 — 학습 샘플의 timestamp는 실제로 기록한 프레임의 타임스탬프로 정한다(5.6).
+5. **에피소드 timestamp에 시뮬레이션 시간을 쓰는 환경에서는 시뮬레이터를 재시작할 때 수집 회차를 나눈다.** 지금은 Isaac(`use_sim_time: true`)이 해당한다 — mock 과 펑션베이는 벽시계 기준이다(펑션베이는 관측 timestamp를 벽시계에 맞춘다). 시계가 0 부터 다시 시작하면 두 회차의 시간 구간이 겹칠 수 있으므로, 재시작 전후에 기록한 bag 은 따로 적재한다(함께 적재하면 겹친 구간의 메시지가 다른 에피소드에 들어가거나 빠진다). 새 에피소드의 시작 timestamp가 DB 에 저장된 에피소드와 초 · 나노초까지 같으면 중복 키 처리 정책(`on_existing_episode`, 5.3)이 적용된다.
 
-Gazebo 브링업 절차는 [backends/gazebo_bringup_guide.md](backends/gazebo_bringup_guide.md), 입력 어댑터 규약은 [teleop/external_input_adapters.md](teleop/external_input_adapters.md).
+입력 어댑터 규약은 [teleop/external_input_adapters.md](teleop/external_input_adapters.md).
 
 ---
 
@@ -306,7 +306,7 @@ stateDiagram-v2
 
 그림은 세션 제어 노드의 내부 상태다. 에피소드 도중 `stop_session` 을 호출하면 노드는 `/session` 에 `IN_SESSION` 과 `IDLE` 을 차례로 발행한 뒤 내부 상태를 `IDLE` 로 바꾼다. 구독자는 첫 메시지로 에피소드 종료를, 두 번째 메시지로 세션 종료를 확인한다 — 그래서 아래의 에피소드 종료 판정은 `stop_episode` 를 거치지 않은 경우에도 성립한다.
 
-적재기는 `/session` 상태가 `IN_EPISODE` 로 바뀐 메시지의 시각을 에피소드 시작으로, 이어서 `IN_SESSION` 으로 바뀐 메시지의 시각을 종료로 기록한다. 녹화가 끝날 때까지 종료 메시지가 없으면 그 에피소드는 적재 대상에서 빠진다(경고 로그 `unfinished episode discarded`) — 녹화가 에피소드 도중에 끊기면 마지막 에피소드를 잃는다는 뜻이다 ([collect/session_control_guide.md](collect/session_control_guide.md)). 세션 노드 (`session_control_node`)는 수집 계층(`rdfp_collect`)이 띄우며, 없으면 생성기의 세션 · 에피소드 명령만 거절되고 로봇 조작은 그대로 된다.
+적재기는 `/session` 상태가 `IN_EPISODE` 로 바뀐 메시지의 timestamp를 에피소드 시작으로, 이어서 `IN_SESSION` 으로 바뀐 메시지의 timestamp를 종료로 기록한다. 녹화가 끝날 때까지 종료 메시지가 없으면 그 에피소드는 적재 대상에서 빠진다(경고 로그 `unfinished episode discarded`) — 녹화가 에피소드 도중에 끊기면 마지막 에피소드를 잃는다는 뜻이다 ([collect/session_control_guide.md](collect/session_control_guide.md)). 세션 노드 (`session_control_node`)는 수집 계층(`rdfp_collect`)이 띄우며, 없으면 생성기의 세션 · 에피소드 명령만 거절되고 로봇 조작은 그대로 된다.
 
 ### 4.2 키보드 teleop `현행`
 
@@ -376,7 +376,7 @@ flowchart LR
 
 **데이터 출처는 당분간 트윈 연산만 다룬다** ([learning/결정_기록.md](learning/결정_기록.md) 결정 3). 이유는 **기록할 수 있는 것**에 있다.
 
-- **action 을 만들고 추적할 수 있다** — MoveIt 으로 팔을 움직일 때는 실행에 사용한 관절 궤적을 `/motion/trajectory` 에, 연산의 종료 결과를 `/motion/event` 에 기록한다(그리퍼 명령이나 세션 시작 · 종료 같은 다른 트윈 연산은 여기에 남지 않는다). export 는 같은 에피소드에서 `operation_id` 가 일치하는 두 기록을 연결해 팔의 행동 레이블(관절-계획, 2.2)을 만든다. 실행 궤적에 대응하는 종료 이벤트가 없으면, export 는 팔이 계획된 궤적을 끝까지 실행했다고 가정해 레이블을 만들고 그 건수를 `episodes.jsonl` 의 `assumed_full_duration` 에 기록한다(5.7 의 주의 참조). `.npz` 에는 `operation_id` 가 저장되지 않으므로, 특정 행동값의 생성 근거는 같은 에피소드의 DB 기록과 **그 행동 스텝의 시각**(5.6)을 대조해 확인한다 — 관측 직후 연산이 바뀌는 구간에서는 관측 시각 `t` 만으로 대조하면 다른 연산을 찾게 된다.
+- **action 을 만들고 추적할 수 있다** — MoveIt 으로 팔을 움직일 때는 실행에 사용한 관절 궤적을 `/motion/trajectory` 에, 연산의 종료 결과를 `/motion/event` 에 기록한다(그리퍼 명령이나 세션 시작 · 종료 같은 다른 트윈 연산은 여기에 남지 않는다). export 는 같은 에피소드에서 `operation_id` 가 일치하는 두 기록을 연결해 팔의 행동 레이블(관절-계획, 2.2)을 만든다. 실행 궤적에 대응하는 종료 이벤트가 없으면, export 는 팔이 계획된 궤적을 끝까지 실행했다고 가정해 레이블을 만들고 그 건수를 `episodes.jsonl` 의 `assumed_full_duration` 에 기록한다(5.7 의 주의 참조). `.npz` 에는 `operation_id` 가 저장되지 않으므로, 특정 행동값의 생성 근거는 같은 에피소드의 DB 기록과 **그 행동 스텝의 timestamp**(5.6)을 대조해 확인한다 — 관측 직후 연산이 바뀌는 구간에서는 관측 timestamp `t` 만으로 대조하면 다른 연산을 찾게 된다.
 - **작업 스크립트를 실행하는 쪽에 ROS 가 필요 없다** — `robot-twin-collect` 는 REST API 로 로봇 동작과 세션 · 에피소드의 시작 · 종료를 함께 요청한다.
 - **teleop 은 action 의 뜻이 다르다** — teleop 에서는 Servo 에 보낸 속도 명령을 기록한다(리더–팔로워는 목표 자세도 계산한다, 2.1). 현재 학습에 쓰는 관절-계획 레이블은 MoveIt 의 계획 궤적과 연산 결과로 만들기 때문에, teleop 데이터에서 행동 레이블을 만드는 방법은 별도 과제로 남겨 두었다.
 
@@ -395,7 +395,7 @@ flowchart LR
     T["토픽<br/>(영상 제외)"] --> B["rosbag2<br/>MCAP"]
     C["카메라"] --> R["세션 레코더<br/>mp4 + sidecar"]
     B --> I["import"]
-    R -.->|"경로 · 프레임 시각만"| I
+    R -.->|"경로 · 프레임 timestamp만"| I
     I --> D["PostgreSQL"]
     D --> X["export<br/>.npz + metadata.json"]
     R -.->|"mp4 는 그대로 참조"| X
@@ -415,7 +415,7 @@ flowchart LR
 
 로봇을 제어하는 동안에는 데이터를 파일에만 기록하고, 수집이 끝난 뒤 DB 에 적재한다. 이렇게 하면 DB 의 응답 지연이나 장애가 제어 주기에 영향을 주는 일을 막을 수 있다. 이 설계가 없애는 것은 **수집의 DB 의존**이지 부하 자체가 아니다 — 파일 기록과 영상 인코딩에 필요한 CPU 와 디스크 자원은 수집 장비에서 따로 확보해야 한다.
 
-**영상은 rosbag 을 거치지 않는다.** 세션 레코더(`rdfp_image_recorder`)가 `IN_EPISODE` 구간만 mp4 로 직접 쓰고 프레임별 stamp 를 sidecar 로 남긴다. 적재는 그 mp4 를 옮기지 않고 경로와 프레임 시각만 DB 에 등록하므로, **레코더 mp4 가 영상의 유일한 원본**이다. raw 영상을 bag 에 담던 때보다 녹화 대역폭이 크게 줄고, 같은 영상을 두 번 인코딩하지 않는다.
+**영상은 rosbag 을 거치지 않는다.** 세션 레코더(`rdfp_image_recorder`)가 `IN_EPISODE` 구간만 mp4 로 직접 쓰고 프레임별 stamp 를 sidecar 로 남긴다. 적재는 그 mp4 를 옮기지 않고 경로와 프레임 timestamp만 DB 에 등록하므로, **레코더 mp4 가 영상의 유일한 원본**이다. raw 영상을 bag 에 담던 때보다 녹화 대역폭이 크게 줄고, 같은 영상을 두 번 인코딩하지 않는다.
 
 대가로 **import(적재) 단계가 하나 는다.** 새로 수집한 데이터를 DB 에서 조회하려면 먼저 적재해야 한다. 적재 전에도 `./scripts/rosbag.sh list-episodes` 로 bag 에 기록된 에피소드 목록을 확인할 수 있다(DB 가 필요 없다).
 
@@ -438,9 +438,9 @@ flowchart LR
     W --> M["레코더 mp4 등록<br/>(episode_key 로 짝짓기)"]
 ```
 
-- 에피소드 식별자는 **`(start_sec, start_nanosec)`** 이고 UNIQUE 다. 대리키 `id` 는 `BIGSERIAL`. 재import 는 `on_existing_episode`(`skip` 기본 / `replace` / `error`) 정책을 따른다. 기본 정책 `skip` 에서는 같은 시작 시각의 에피소드가 이미 DB 에 있으면 다시 적재하지 않으며, 건너뛴 수는 실행 요약의 `skipped` 항목에 나온다(에피소드마다 INFO 로그도 남는다).
+- 에피소드 식별자는 **`(start_sec, start_nanosec)`** 이고 UNIQUE 다. 대리키 `id` 는 `BIGSERIAL`. 재import 는 `on_existing_episode`(`skip` 기본 / `replace` / `error`) 정책을 따른다. 기본 정책 `skip` 에서는 같은 시작 timestamp의 에피소드가 이미 DB 에 있으면 다시 적재하지 않으며, 건너뛴 수는 실행 요약의 `skipped` 항목에 나온다(에피소드마다 INFO 로그도 남는다).
 - 에피소드 하나가 **하나의 트랜잭션**이다. 중간 실패는 그 에피소드만 롤백한다.
-- 영상은 DB 에 넣지 않는다 — 레코더 metadata 의 **에피소드 키**(`/session` IN_EPISODE 의 stamp)로 mp4 를 에피소드에 붙이고, 경로 1행과 프레임 시각 N행만 남긴다. 파일 이름(벽시계)으로 맞추면 `use_sim_time` 스택에서 틀린다. (bag 에 담긴 `sensor_msgs/Image` 를 mp4 로 인코딩하던 경로도 남아 있지만, 레코더 등록과 함께 켜면 같은 행을 두 번 넣어 UNIQUE 제약에 걸린다.)
+- 영상은 DB 에 넣지 않는다 — 레코더 metadata 의 **에피소드 키**(`/session` IN_EPISODE 의 stamp)로 mp4 를 에피소드에 붙이고, 경로 1행과 프레임 timestamp N행만 남긴다. 파일 이름(벽시계)으로 맞추면 `use_sim_time` 스택에서 틀린다. (bag 에 담긴 `sensor_msgs/Image` 를 mp4 로 인코딩하던 경로도 남아 있지만, 레코더 등록과 함께 켜면 같은 행을 두 번 넣어 UNIQUE 제약에 걸린다.)
 - **적재는 ROS 가 필요하다** — 이미지 경로가 `sensor_msgs` 를 import 한다(7.2). export 부터는 필요 없다.
 
 ### 5.4 저장 스키마 개요 `현행`
@@ -454,8 +454,8 @@ flowchart LR
 | `pose_stampeds` / `twist_stampeds` | EE 자세 / 속도 명령 |
 | `joint_jogs` | 키보드로 개별 관절을 조작할 때 `/servo_node/delta_joint_cmds` 로 보낸 관절 속도 명령 |
 | `gripper_cmds` / `gripper_states` | 그리퍼 명령(심볼)과 연속 상태 |
-| `scene_objects` | 조작 대상 물체 배치 (라벨 · 큐레이션용) |
-| `image_streams` / `image_frames` | mp4 파일 1행 + 프레임 시각 N행 |
+| `scene_objects` | 조작 대상 물체(`/scene/objects`)와 펑션베이 고정물(`/scene/fixtures`) 배치 — `topic_id` 로 구분. 학습 관측에는 안 넣는다. 성공 판정은 수집 중 트윈 GT 로 해서 `sessions.success` 에 남고, 이 테이블로 사후에 재판정 · 큐레이션하는 것은 계획만 있다([미구현_목록](learning/미구현_목록.md) E9) |
+| `image_streams` / `image_frames` | mp4 파일 1행 + 프레임 timestamp N행 |
 
 정본은 `src/rdfp/rdfp/dataset/sql/schema.sql` 이다(옛 메시지용 `target_joint_states` 도 남아 있다).
 
@@ -463,14 +463,14 @@ flowchart LR
 
 ### 5.5 재생 — 아키텍처 그림의 "재생용 로봇 환경" `현행`
 
-저장된 에피소드를 **같은 토픽 계약으로 되돌린다.** 저장된 명령이 같은 인터페이스로 로봇을 움직이는지 보면 **기록과 제어 경로**가 성립하는지 — 빠진 채널 · 어긋난 시각 · 잘못된 관절 순서 같은 것 — 를 검증할 수 있다. 다만 로봇이 움직였다고 작업이 재현되거나 학습 레이블이 정확하다는 뜻은 아니다. export 는 실행할 때 관절 이름 같은 샘플 생성에 필요한 정보를 검사한다(이름 없는 관절 행 거부 등). 학습 규약과 배치 규약의 호환성은 export 가 자동으로 보지 않으므로 `ExportSpec.assert_compatible()` 을 따로 호출해 검사해야 한다.
+저장된 에피소드를 **같은 토픽 계약으로 되돌린다.** 저장된 명령이 같은 인터페이스로 로봇을 움직이는지 보면 **기록과 제어 경로**가 성립하는지 — 빠진 채널 · 어긋난 timestamp · 잘못된 관절 순서 같은 것 — 를 검증할 수 있다. 다만 로봇이 움직였다고 작업이 재현되거나 학습 레이블이 정확하다는 뜻은 아니다. export 는 실행할 때 관절 이름 같은 샘플 생성에 필요한 정보를 검사한다(이름 없는 관절 행 거부 등). 학습 규약과 배치 규약의 호환성은 export 가 자동으로 보지 않으므로 `ExportSpec.assert_compatible()` 을 따로 호출해 검사해야 한다.
 
 | 재생기 | 대상 | 방식 |
 |---|---|---|
 | `TopicMessageReplayer` | 비이미지 토픽 | k-way heap merge, 단일 워커 |
 | `Mp4ImageReplayer` | 이미지 토픽 | 디코더 + 발행 스레드 + 백프레셔 큐 |
 
-각 재생기 인스턴스에서 `start()` 는 **한 번만** 호출할 수 있다(두 번째 호출은 `RuntimeError` — 다시 재생하려면 새로 만든다). `replay_gui` 는 재생할 데이터 중 가장 이른 타임스탬프를 공통 기준으로 삼고, 모든 재생기에 같은 재생 시작 시각을 전달해 함께 출발시킨다. 재생용 스택 `replay_panda_mock` 은 arm 어댑터를 `replay_arm_path` (`ee_twist` 기본 / `target_joint_cmds` / `none`) 로 하나만 고른다 ([collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md)).
+각 재생기 인스턴스에서 `start()` 는 **한 번만** 호출할 수 있다(두 번째 호출은 `RuntimeError` — 다시 재생하려면 새로 만든다). `replay_gui` 는 재생할 데이터 중 가장 이른 타임스탬프를 공통 기준으로 삼고, 모든 재생기에 같은 재생 시작 시점을 전달해 함께 출발시킨다. 재생용 스택 `replay_panda_mock` 은 arm 어댑터를 `replay_arm_path` (`ee_twist` 기본 / `target_joint_cmds` / `none`) 로 하나만 고른다 ([collect/replay_mock_stack_guide.md](collect/replay_mock_stack_guide.md)).
 
 ### 5.6 export — 학습 샘플 트리 `현행`
 
@@ -478,8 +478,8 @@ flowchart LR
 
 | 설계 선택 | 이유 |
 |---|---|
-| 샘플 시각 = 실제 카메라 프레임 시각 (고정 fps 격자가 아니다) | 각 샘플의 관측 시각 `t` 에는 해당 영상 프레임에 기록된 타임스탬프를 쓴다. 이렇게 하면 실제 촬영 간격이 일정하지 않아도 영상과 로봇 관측값을 같은 시각에 맞출 수 있다 — 실측 fps 는 설정과 다르고 회차마다 다르다 |
-| action chunk 를 **미리 계산해** 저장한다 | 카메라 프레임 사이의 간격은 일정하지 않다. 다음 프레임의 행동값을 차례로 이어 붙이면 학습에서 정한 행동 간격과 어긋날 수 있다. 따라서 export 할 때 관측 시각 `t`(`.npz` 의 `t`)를 기준으로 각 행동 시각 `t + delta_sec + j × step_sec`(j 는 0 부터; 기본 `--delta-sec 0.1` · `--step-sec 0.1`)를 계산해 팔과 그리퍼의 행동값을 같은 시각에 맞춰 저장한다. 이 어긋남은 로더나 학습기에서 오류를 내지 않으므로 export 에서 미리 막는다 |
+| 샘플 timestamp = 실제 카메라 프레임 timestamp (고정 fps 격자가 아니다) | 각 샘플의 관측 timestamp `t` 에는 해당 영상 프레임에 기록된 타임스탬프를 쓴다. 이렇게 하면 실제 촬영 간격이 일정하지 않아도 영상과 로봇 관측값을 같은 시점에 맞출 수 있다 — 실측 fps 는 설정과 다르고 회차마다 다르다 |
+| action chunk 를 **미리 계산해** 저장한다 | 카메라 프레임 사이의 간격은 일정하지 않다. 다음 프레임의 행동값을 차례로 이어 붙이면 학습에서 정한 행동 간격과 어긋날 수 있다. 따라서 export 할 때 관측 timestamp `t`(`.npz` 의 `t`)를 기준으로 각 행동 timestamp `t + delta_sec + j × step_sec`(j 는 0 부터; 기본 `--delta-sec 0.1` · `--step-sec 0.1`)를 계산해 팔과 그리퍼의 행동값을 같은 시점에 맞춰 저장한다. 이 어긋남은 로더나 학습기에서 오류를 내지 않으므로 export 에서 미리 막는다 |
 | 관측값과 팔 행동값은 원래 단위로 저장한다 (정규화하지 않는다) | 저장된 값을 로봇의 관측값 · 명령값과 직접 비교할 수 있다. 학습 시 정규화에 필요한 통계는 `metadata.json` 에 기록한다 — 에피소드를 더해 통계가 바뀌어도 기존 샘플을 다시 쓸 필요가 없다 |
 | 그리퍼 명령(`action_gripper`)은 원-핫 벡터로 저장한다 | 성분 순서는 `open` · `close` · `grasp` 이며, `close` 는 `[0, 1, 0]` 이다. 첫 그리퍼 명령이 기록되기 전에는 export 가 행동 레이블에 `open` 을 부여한다. 그 시점의 실제 그리퍼 상태는 관측된 개구 폭으로 확인한다 |
 | LeRobot 데이터셋 형식으로 변환하지 않는다 | 학습기(`rdfp-train`)가 이 트리를 직접 읽고 LeRobot 은 정책(`ACTPolicy`)만 쓴다 |
@@ -489,7 +489,7 @@ flowchart LR
 
 별도 저장소 `~/development/rdfp/rdfp-train`(Python 3.10, `lerobot==0.4.4`)이 export 로 만든 샘플과 레코더의 MP4 파일을 읽어 `ACTPolicy` 를 학습한다. ROS 도 DB 도 필요 없다. 데이터 로더 · 학습 루프는 완성됐고 본 학습 실행(D4)이 남아 있다. 현재 학습 코드는 체크포인트에 정책과 전처리기(정규화)를 저장하는데, 추론에서 행동값을 원래 단위로 되돌리려면 후처리기(역정규화)도 함께 저장해야 한다 — 진척은 [learning/미구현_목록.md](learning/미구현_목록.md) §0.
 
-⚠️ **기본 export 에서는 종료 결과를 가정한 에피소드(`assumed_full_duration > 0`)가 `metadata.json` 의 에피소드 목록과 정규화 통계에서 빠진다.** `.npz` 파일과 `episodes.jsonl` 항목은 남는다(그 줄의 `assumed_full_duration` 이 0 보다 크다). 다만 현재 학습기는 `episodes.jsonl` 에 남은 항목을 모두 읽으므로 해당 샘플이 학습에 포함될 수 있다 — 이때 정규화 통계도 그 샘플을 뺀 값이라 학습 데이터와 어긋난다. 학습기가 `metadata.json` 의 목록으로 거르기 전까지는 export 의 경고 로그와 `episodes.jsonl` 의 `assumed_full_duration` 을 확인한다.
+⚠️ **기본 export 에서는 레이블을 믿을 수 없는 에피소드가 `metadata.json` 의 에피소드 목록과 정규화 통계에서 빠진다** — 종료 결과를 가정한 에피소드(`assumed_full_duration > 0`)와 관절-계획 레이블이 쓸 연산이 없는 에피소드(`usable_operations == 0`, 레이블이 내내 시작 자세다). `.npz` 파일과 `episodes.jsonl` 항목은 남고 `manifest.json` 의 `excluded` 에 사유가 적힌다. 학습기(rdfp-train)는 `metadata.json` 의 `episodes` 목록만 읽으므로 제외된 에피소드는 학습에 들어가지 않는다.
 
 ---
 
@@ -516,10 +516,10 @@ sequenceDiagram
 
     G->>T: start_episode (REST)
     T->>C: start_episode 서비스
-    Note over C: 상태 전이 검증 · 경계 시각 확정
+    Note over C: 상태 전이 검증 · 경계 timestamp 확정
     C-->>B: /session: IN_EPISODE (stamp = 에피소드 키)
     C-->>V: /session: IN_EPISODE
-    Note over V: mp4 · 프레임 시각 기록 시작
+    Note over V: mp4 · 프레임 timestamp 기록 시작
 
     loop 에피소드 진행
         G->>T: 연산 (move_linear · move_gripper_to_target …)
@@ -536,7 +536,7 @@ sequenceDiagram
     Note over V: mp4 를 닫고 metadata(에피소드 키)를 쓴다
 ```
 
-**생성기는 경계를 요청하고, 세션 제어기가 경계를 확정하며, 저장 계층은 그 경계를 따른다.** 생성기는 `/session` 을 직접 발행하지 않는다 — 서비스로 요청하면 세션 제어 노드가 상태 전이를 검증하고 경계 시각을 정해 발행한다. 생성기는 데이터가 어디 저장되는지 모르고, 저장기는 누가 로봇을 움직였는지 모른다. teleop 은 트윈을 거치지 않고 세션 서비스를 직접 부를 뿐 흐름은 같다.
+**생성기는 경계를 요청하고, 세션 제어기가 경계를 확정하며, 저장 계층은 그 경계를 따른다.** 생성기는 `/session` 을 직접 발행하지 않는다 — 서비스로 요청하면 세션 제어 노드가 상태 전이를 검증하고 경계 timestamp를 정해 발행한다. 생성기는 데이터가 어디 저장되는지 모르고, 저장기는 누가 로봇을 움직였는지 모른다. teleop 은 트윈을 거치지 않고 세션 서비스를 직접 부를 뿐 흐름은 같다.
 
 **같은 `/session` 메시지가 두 곳에서 다른 시점에 쓰인다는 점이 핵심이다.** 수집 중에 rosbag2 는 `/session` 메시지를 다른 토픽과 함께 **기록만** 하고, 영상 레코더는 이 메시지를 받아 에피소드별 영상을 녹화한다. 수집이 끝난 뒤(오프라인) 적재기는 bag 에 기록된 `/session` 상태 변화로 에피소드 구간을 구하고, 레코더 메타데이터의 `episode_key` 로 각 구간에 해당하는 mp4 파일을 찾는다 — bag 하나에 여러 에피소드가 기록돼 있어도 된다. 그 뒤 export 가 학습 샘플 트리를 만들고, 학습은 ROS 밖 `rdfp-train` 이 한다.
 
@@ -665,7 +665,6 @@ ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 �
 | mock 스택 (JTC / JGPC) — 연동 확인용 | 현행 |
 | Isaac Sim 백엔드 (`TopicBasedSystem` + JTC) | 현행 — 1차 학습 데이터 |
 | 펑션베이 백엔드 (토픽 직결 스트리밍, 처짐 보상은 현재 씬 `r2` 에서 벤더 솔버) | 현행 — peg-in-hole |
-| Gazebo 백엔드 | 보류 (미검증) |
 | 실기 Panda | 준비 중 |
 | 백엔드 프로파일 (`backend:=`) | 현행 |
 | 키보드 teleop | 현행 |
@@ -680,7 +679,7 @@ ROS 설치가 필요한지, `ros2 run` 이 남는지는 **저장소 위치가 �
 | 재생 (토픽 / 이미지 / GUI) | 현행 |
 | 데이터셋 export (에피소드별 `.npz` + `metadata.json`, ACT chunk 미리 계산 — LeRobot 형식은 쓰지 않는다) | 현행 — ROS 불필요 |
 | 실행 궤적 · 연산 이벤트 채널 (R1 · R2, `motion/*`) | 현행 |
-| 학습 (`rdfp-train`, `ACTPolicy`) | 코드 완성 (D1~D3) — 본 학습(D4) 전, 체크포인트에 후처리기 저장이 선행 |
+| 학습 (`rdfp-train`, `ACTPolicy`) | 코드 완성 (D1~D3) · 체크포인트에 후처리기 저장(2026-12-13) — 본 학습(D4) 전 |
 | 추론 배치 (P1~P3) | 미구현 |
 | 표준 토픽 이름 — 1단계 정규 이름 | 현행. 2단계 로봇별 네임스페이스는 미구현 |
 | 저장/관리기 ROS 비의존 경계 테스트 (7.5) | 미구현 |

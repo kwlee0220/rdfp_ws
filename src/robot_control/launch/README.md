@@ -29,7 +29,6 @@ ros2 launch robot_control panda_mock.launch.py        # 가장 많이 쓰는 진
 |---|---|---|
 | `panda_mock.launch.py` | mock | **기본 진입점.** ros2_control(mock) + MoveIt + RViz + 카메라 + ee_pose + 그리퍼 + scene |
 | `panda_mock_jgpc.launch.py` | mock | 위와 노드 구성 동일, arm 컨트롤러 **타입만** JGPC 로 교체 |
-| `panda_gazebo.launch.py` | Gazebo (Fortress) | `panda_mock` 의 Gazebo 대응본 |
 | `panda_functionbay.launch.py` | 펑션베이+Crisp | **ros2_control 없음** — 토픽 브리지로 연동 |
 | `panda_isaac.launch.py` | Isaac Sim | **기본 Isaac 진입점 (2026-09-05~).** `topic_based_ros2_control` 로 `controller_manager` 를 이쪽에서 돌린다 — 팔이 JTC 가 되어 `panda_mock` 과 같은 그림이 된다. 시뮬레이터를 `run_isaac_sim.sh` (인자 없음) 로 띄워야 짝이 맞는다 |
 
@@ -85,7 +84,7 @@ arm 컨트롤러 타입만 바꾼 variant 다 — 컨트롤러 *이름* 은 `pan
 `panda_mock` 과 갈리는 곳은 셋이다.
 
 1. **`readiness_gate` 가 `ros2_control_node` 앞에 있다.** spawner 는 CM 만 뜨면 성공하므로
-   "Isaac 이 Play 중"을 보증하지 못한다. `/clock` 없이 CM 을 띄우면 update 루프가 시각 0 에
+   "Isaac 이 Play 중"을 보증하지 못한다. `/clock` 없이 CM 을 띄우면 update 루프가 시간 0 에
    멈춘 채 **컨트롤러는 `active` 인데 아무것도 안 움직이는** 상태가 된다.
 2. **`use_sim_time` 이 기본 `true`.** Isaac 이 `/clock` 을 발행한다. 한 노드라도 어긋나면
    `move_group` 이 조용히 무력해진다.
@@ -104,17 +103,6 @@ arm 컨트롤러 타입만 바꾼 variant 다 — 컨트롤러 *이름* 은 `pan
 수집 계층까지 쓰려면 다른 터미널에서 `ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac` 를 얹는다.
 
 
-### `panda_gazebo.launch.py`
-
-mock 백엔드와의 차이는 **로봇 백엔드뿐**이고 MoveIt / RViz / ee_pose / 그리퍼는 동일하게 재사용한다.
-
-- 별도 `ros2_control_node` 를 띄우지 않는다 — `ign_ros2_control` 플러그인이 controller_manager 를 호스팅한다.
-- `static_transform_publisher` 대신 URDF 의 `world` 고정 조인트로 베이스를 앵커링.
-- 모든 노드에 `use_sim_time:=true` 를 전파한다.
-- 카메라는 옵션이다 (`simulate_camera:=true` → gz 카메라 센서 + ros_gz 브리지).
-
-상세: [docs/backends/gazebo_bringup_guide.md](../../../docs/backends/gazebo_bringup_guide.md)
-
 ---
 
 ## 2. Launch 인자
@@ -129,7 +117,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 
 ### 2.0 백엔드 횡단표 — 같은 인자가 스택마다 어떻게 다른가
 
-아래 §2.1~2.4 는 **백엔드 하나당 표 하나**라 "이 인자가 저쪽에서는 뭐였지" 를 보려면 표
+아래 §2.1~2.3 은 **백엔드 하나당 표 하나**라 "이 인자가 저쪽에서는 뭐였지" 를 보려면 표
 둘을 펼쳐야 한다. 이 표는 그 반대다 — **백엔드마다 값이 갈리는 인자만** 모았다.
 모든 백엔드에서 같은 것(`log_level` `info`, `base_frame` `panda_link0`,
 `publish_rate` `50.0`, `enable_scene` `true`, `scene_publish_rate` `10.0`)은 뺐다.
@@ -181,9 +169,6 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 > 시뮬레이터가 주는 대로 쓰는 값이라 인자로 열지 않는다 — 열어 두면 실제와 다른 값을
 > 넣을 수 있고, 레코더가 CFR 이라 fps 가 어긋나면 **영상의 시간축이 통째로 밀린다.**
 > `camera_id` 는 값이 절대 경로라 표에서 뺐다(§2.1 에 있다).
->
-> `panda_gazebo` 는 빠져 있다. 이 환경에 `ros_gz_sim` 이 없어 launch 로드 자체가
-> 실패하므로 대조할 수 없다(§2.4 도 같은 이유로 `--show-args` 미확인이다).
 
 ### 값이 어디서 오나 — 상당수는 프로파일이다
 
@@ -196,6 +181,7 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `camera.image_topic` | `/camera/image_raw` | `/camera/image_raw` | `/isaac/camera/image_raw` | `/camera_image` |
 | `servo.linear_scale` | — | — | `0.4` | `0.8` |
 | `servo.joint_source` | — | — | `commanded` | — |
+| `servo.command_out_topic` | — | `/panda_arm_controller/commands` | `/servo_node/joint_trajectory` | `/servo_node/commands` |
 | `arm_command.mode` | `jtc` | `jgpc` | `jtc` | `jgpc` |
 | `ros2_control` | 있음 | 있음 | 있음 | **`null`** |
 | `use_sim_time` | `false` | `false` | `true` | `false` |
@@ -272,12 +258,12 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `ros2_control_hardware_type` | **`isaac`** | xacro 의 하드웨어 분기. `TopicBasedSystem` 을 고른다 |
 | `log_level` | `info` | |
 | `base_frame` / `ee_frame` / `publish_rate` | `panda_link0` / `panda_hand` / `50.0` | `/ee_pose` 공통 인자 |
-| `use_sim_time` | **`true`** | Isaac 이 `/clock` 을 발행한다. CM 에도 얹히므로 `/clock` 이 없으면 update 루프가 시각 0 에 멈춘다 |
+| `use_sim_time` | **`true`** | Isaac 이 `/clock` 을 발행한다. CM 에도 얹히므로 `/clock` 이 없으면 update 루프가 시간 0 에 멈춘다 |
 | `joint_state_topic` | **`/isaac_joint_states`** | Isaac 이 내는 관절 상태. `/joint_states` 를 주면 broadcaster 와 충돌한다 |
 | `arm_command_topic` | `/isaac/arm_command` | `TopicBasedSystem`(팔) 의 명령 출력 |
 | `gripper_command_topic` | `/isaac/gripper_command` | `TopicBasedSystem`(손) 의 명령 출력 |
 | `isaac_ready_timeout` | `60.0` | 첫 관절 보고 대기 한도(초). 넘기면 launch 가 실패한다 |
-| `enable_servo` | **`true`** | teleop 두 경로가 여기로 수렴한다 — 끄면 조용히 죽는다 |
+| `enable_servo` | **`true`** | teleop 두 경로가 여기로 수렴한다 — 끄면 조용히 죽는다. `servo_node` 와 함께 `servo_setpoint_recorder` 가 뜬다 — servo 의 전용 토픽(`/servo_node/joint_trajectory`)을 JTC 로 **relay** 하며 `/servo_setpoints` 를 기록한다(teleop 레이블 통일 P1a). **relay 가 없으면 teleop 이 멈춘다** |
 | `servo_linear_scale` | **`0.4`** | MoveIt 원본값. 펑션베이의 `0.8` 과 다르다 — Isaac 에서 0.8 은 비례가 깨져 미세 조작을 잃는다. **런타임 `param set` 이 안 먹는다** |
 | `servo_joint_source` | **`commanded`** | servo 가 읽을 관절 상태. `measured` 면 부하 처짐을 명령에 적분해 물체를 쥔 채 옆으로 샌다 |
 | `controllers_file` | `config/panda_isaac_ros2_controllers.yaml` | JTC `open_loop_control: true` 사본. 래칫 수정의 나머지 절반이며 **`param set` 으로는 못 바꾼다**(읽기 전용) |
@@ -306,22 +292,9 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `enable_scene` · `scene_publish_rate` | `true` · `10.0` | `functionbay_scene_state_node`. `/scene/fixtures` 도 내고, `/scene/reset` 은 시뮬레이터 설정 파일(vm.xml)을 고친 뒤 씬을 다시 시작한다(약 10 s, 시작 차트가 팔을 `ready` 로) |
 | `fb_joint_report_topic` · `fb_finger_position` · `fb_ready_timeout` | — | 펑션베이 전용 |
 
-### 2.4 `panda_gazebo`
-
-| 인자 | 설명 |
-|---|---|
-| `log_level`, `base_frame`, `ee_frame`, `publish_rate` | 위 공통 인자와 동일 |
-| `world` | gz world 파일 |
-| `enable_rviz` | RViz 기동 여부 |
-| `simulate_camera` | gz 카메라 센서 + ros_gz 브리지 기동 |
-| `camera_image_topic`, `camera_info_topic` | 브리지 출력 토픽 |
-| `gz_args`, `gz_version`, `ign_args`, `ign_version` | gz-sim 실행 인자/버전 |
-| `debugger`, `debug_env`, `on_exit_shutdown` | 디버깅·종료 정책 |
-
-`ros2_control_hardware_type` / `enable_camera` / scene 인자가 **없다** — 백엔드가 Gazebo 라 하드웨어 타입이 무의미하고, 카메라는 `simulate_camera` 로 갈음한다.
-
-> 이 표만 `--show-args` 로 확인하지 못했다. 이 환경에는 `ros_gz_sim` 이 없어
-> launch 로드 자체가 실패한다(`PackageNotFoundError`). 나머지 넷은 실제 출력을 옮겼다.
+servo 출력(`/servo_node/commands`)은 `servo_command_bridge` 와 `servo_setpoint_recorder` 가 **함께
+구독한다** — 뒤의 것은 제어 경로 밖의 탭이라 죽어도 teleop 은 돌고 `/servo_setpoints` 기록만 조용히
+빠진다(teleop 레이블 통일 P1a). 관절 순서는 브리지와 같은 `arm_command.joint_names` 다.
 
 ---
 
@@ -335,9 +308,8 @@ ros2 launch robot_control panda_mock.launch.py --show-args
 | `config/image_pipeline.yaml` | `panda_mock`, `panda_mock_jgpc` | — (기본값 원천) |
 | `config/panda_jgpc_ros2_controllers.yaml` | `panda_mock_jgpc` | — (프로파일이 경로를 갖는다) |
 | `config/panda_isaac_ros2_controllers.yaml` | `panda_isaac` | `controllers_file` (moveit_resources 것 + JTC `open_loop_control: true`; servo 래칫 — docs/teleop/servo_vs_planned_motion.md §3.3·§4) |
-| `config/gazebo_ros2_controllers.yaml` | `panda_gazebo` | — |
 | `config/panda.rviz` | RViz 를 띄우는 전부 | — |
-| `description/*.xacro` | `panda_gazebo` | — |
+| `description/*.xacro` | 전부 (`build_moveit_config()`) | — |
 
 교체 argument 가 비어 있는 것은 경로가 **백엔드 프로파일**이나 코드 상수이기 때문이다.
 
@@ -375,8 +347,7 @@ DeclareLaunchArgument('servo_linear_scale',
 
 스키마·함정·새 백엔드 추가 절차: [`config/backends/README.md`](../config/backends/README.md).
 
-> **`panda_gazebo` 는 아직 프로파일을 쓰지 않는다.** `ros_gz_sim` 이 설치돼 있지 않아
-> 실행 확인이 불가하다. **`panda_functionbay` 는 옮겼으나 실주행 검증은 못 했다** —
+> **`panda_functionbay` 는 옮겼으나 실주행 검증은 못 했다** —
 > 이관 전후로 상수 9 · servo 32키 · 인자 19개가 동일함까지만 확인했다.
 
 ### 3.1 파일이 세 층위로 나뉜다
@@ -385,7 +356,7 @@ DeclareLaunchArgument('servo_linear_scale',
 |---|---|---|---|
 | ⓪ 백엔드별 값 | launch (`get_backend`) | 프로파일 스키마 | `backends/*.yaml` |
 | ① argument 기본값 | launch (`yaml.safe_load`) | 자유 | `image_pipeline.yaml` |
-| ② 노드에 경로째 전달 | 해당 노드 프로세스 | **ROS 파라미터 규격** (`<노드>: ros__parameters:`) | `panda_jgpc_ros2_controllers.yaml`, `gazebo_ros2_controllers.yaml`, `panda.rviz` |
+| ② 노드에 경로째 전달 | 해당 노드 프로세스 | **ROS 파라미터 규격** (`<노드>: ros__parameters:`) | `panda_jgpc_ros2_controllers.yaml`, `panda_isaac_ros2_controllers.yaml`, `panda.rviz` |
 | ③ 외부 패키지 | MoveIt / ros2_control | 각 패키지 규약 | `moveit_resources_panda_moveit_config` 의 6종 |
 
 ⓞ와 ①은 둘 다 argument 기본값을 대지만 갈리는 기준이 있다 — **백엔드마다 달라지는
@@ -488,7 +459,6 @@ from robot_control.launch_helpers.common import build_moveit_config
 | `ee_pose.py` | EE pose argument 선언 + `ee_pose_node` 생성 |
 | `gripper.py` | `create_gripper_node()` → `gripper_action_node` (액션 서버가 있는 스택), `create_robotiq_2f_gripper_node()` → `robotiq_2f_gripper_node` (펑션베이 — 관절 목표각 토픽). **갈리는 축은 백엔드가 아니라 실행 수단이다.** **노드가 하나다** — `GripperState.goal` 에 마지막 명령을 실으려면 상태 발행자가 명령을 알아야 해서 구 `gripper_control_node`·`gripper_state_publisher` 를 합쳤다. `/joint_states` 로 대신할 수 없는 이유는 [토픽 규약](../../../docs/topic_naming_contract.md) §2.2, 설계는 [gripper_node_design.md](../../../docs/control/gripper_node_design.md) |
 | `scene.py` | `enable_scene` / `scene_publish_rate` 선언 + `create_mock_scene_node()` · `create_functionbay_scene_node()`. **Isaac 만 launch 안에서 직접 만든다** (`isaac_scene_state_node`) |
-| `gazebo.py` | Gazebo 백엔드 전용 — gz-sim 기동, 스폰, 브리지 |
 
 ### 두 개의 의도적인 argument 재사용
 
@@ -500,13 +470,12 @@ from robot_control.launch_helpers.common import build_moveit_config
 
 `image_pipeline` 열의 ⭕ 는 `camera` 를 통한 **간접** 의존이다.
 
-| launch | common | controller | controller_startup | camera | image_pipeline | ee_pose | gripper | scene | gazebo |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| `panda_mock` | ✅ | ✅ | ✅ | ✅ | ⭕ | ✅ | ✅ | ✅ | |
-| `panda_mock_jgpc` | ✅ | ✅ | ✅ | ✅ | ⭕ | ✅ | ✅ | ✅ | |
-| `panda_gazebo` | ✅ | ✅ | | | | ✅ | ✅ | | ✅ |
-| `panda_functionbay` | ✅ | | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | |
-| `panda_isaac` | ✅ | ✅ | ✅ | | | ✅ | ✅ | | |
+| launch | common | controller | controller_startup | camera | image_pipeline | ee_pose | gripper | scene |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `panda_mock` | ✅ | ✅ | ✅ | ✅ | ⭕ | ✅ | ✅ | ✅ |
+| `panda_mock_jgpc` | ✅ | ✅ | ✅ | ✅ | ⭕ | ✅ | ✅ | ✅ |
+| `panda_functionbay` | ✅ | | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `panda_isaac` | ✅ | ✅ | ✅ | | | ✅ | ✅ | |
 
 **토픽 브리지 계열(`panda_functionbay`)은 `controller` 를 쓰지 않는다** —
 ros2_control 이 없어 spawner 가 없기 때문이다. 대신 `controller_startup` 의
@@ -529,7 +498,6 @@ ros2_control 이 없어 spawner 가 없기 때문이다. 대신 `controller_star
 |---|---|
 | Panda mock 전체 스택 | `panda_mock.launch.py` |
 | arm 을 JGPC 로 제어 (move_group plan&execute 불가) | `panda_mock_jgpc.launch.py` |
-| Gazebo 물리 시뮬레이션 | `panda_gazebo.launch.py` |
 | **Isaac Sim** 백엔드 | `panda_isaac.launch.py` (Isaac 쪽 준비 선행 — §1) |
 | 펑션베이 시뮬레이터 | `panda_functionbay.launch.py` |
 | **세션·녹화·데이터셋까지** | `rdfp` 패키지의 `rdfp_collect.launch.py` 를 이 위에 얹는다 |
@@ -555,8 +523,6 @@ ros2 launch rdfp rdfp_collect.launch.py backend:=panda_mock           # 터미�
 레코더는 **세션 구동 하나다** — `/session` 이 IN_EPISODE 인 구간만 자동으로 담는다.
 옛 묶음 launch 는 서비스 구동 레코더를 썼지만 그 선택지는 2026-09-13 에 없앴다.
 대응표: [rdfp launch README §6.1](../../rdfp/launch/README.md).
-
-Gazebo 만 프로파일이 없어 인자 넷을 손으로 맞춘다 (같은 §6.1).
 
 robot twin(REST) 을 함께 쓰려면 이 launch 위에 `ros2 run robot_twin robot_twin --config <파일>` 을 띄운다.
 트윈마다 설정 파일이 다르다 — `robot_twin/config/twins/<id>.yaml` 이고 `./scripts/run_robot_twin.sh --twin <id>` 로

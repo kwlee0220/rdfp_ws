@@ -197,12 +197,14 @@ def test_crisp_names_match_the_adapter_default_order(crisp_profile):
 
 
 def test_label_map_stays_within_its_own_scene(profile, crisp_profile):
-    """이름표 보정은 t1 에만 있고, r2 이름에는 걸리지 않는다.
+    """이름표 보정은 씬 규약 파일마다 따로 있고, 출하 규약에는 지금 하나도 없다.
 
     예전에는 백엔드 공통 블록에 있어 `sim_scene: r2` 로 바꾸면 r2 의 `right_inner_knuckle_joint`
-    까지 `right_inner_finger_joint` 로 바꿔 그리퍼 보고가 사라졌을 것이다.
+    까지 `right_inner_finger_joint` 로 바꿔 그리퍼 보고가 사라졌을 것이다. t1 의 보정은
+    `MMR-Build_261209` 에서 벤더가 이름표를 고쳐 지웠다 — 남아 있으면 오른쪽 세 관절이 거꾸로
+    뒤섞인다(이름대로 닫으면 effort ±145 포화).
     """
-    assert crisp_profile.native_label_map
+    assert crisp_profile.native_label_map == []
     assert profile.native_label_map == []
     assert profile.native_joint_names == ['left_inner_knuckle_joint', 'right_inner_knuckle_joint']
 

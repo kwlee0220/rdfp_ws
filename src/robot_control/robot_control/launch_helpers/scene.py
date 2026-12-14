@@ -1,8 +1,8 @@
 """scene 상태 노드(백엔드별 scene_state_node) 및 파라미터 설정.
 
 scene 노드는 백엔드와 **1:1 로 묶인다** — mock 스택은 `mock_scene_state_node`,
-펑션베이는 `functionbay_scene_state_node`, Gazebo 는 `gazebo_scene_state_node`
-(미구현) 를 띄워야 한다. 어느 스택을
+Isaac 은 `isaac_scene_state_node`, 펑션베이는 `functionbay_scene_state_node` 를
+띄워야 한다. 어느 스택을
 기동하느냐가 곧 어느 어댑터가 필요한지를 결정하므로, 그 짝을 사용자에게 맡기지
 않고 launch 파일이 백엔드별 팩토리를 골라 쓴다. 팩토리는 백엔드마다 하나씩
 추가하되 argument 이름(`enable_scene`) 은 공유한다 — 그래야 스택을 바꿔도
@@ -103,8 +103,8 @@ def create_functionbay_scene_node(config_file: Optional[str] = None) -> Node:
 def create_mock_scene_node() -> Node:
     """mock 백엔드(MoveIt planning scene) 의 scene 상태 노드를 생성한다.
 
-    Gazebo / Isaac 백엔드를 추가할 때는 이 함수를 고치지 말고
-    `create_gazebo_scene_node()` 같은 형제 팩토리를 새로 만든다 — executable 만
+    새 백엔드를 추가할 때는 이 함수를 고치지 말고
+    `create_functionbay_scene_node()` 같은 형제 팩토리를 새로 만든다 — executable 만
     다르고 argument 계약은 같다.
     """
     return Node(

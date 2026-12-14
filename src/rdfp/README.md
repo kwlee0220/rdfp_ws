@@ -50,6 +50,8 @@ rdfp/
     ├── rosbag/                # MCAP catalog/discovery + `rosbag` CLI
     ├── dataset/               # DB 스키마(sql/) + 적재 파이프라인 + export(학습 샘플) + 재생
     │                          # CLI: import / stats / list / init-db / export / replay / replay_gui
+    ├── inference/             # act_inference_node — ACT 추론 노드(P1). torch · lerobot 은 학습 venv 에서
+    │                          # (scripts/run_act_inference.sh), docs/learning/추론기_배치_스택_구성.md
     └── samples/               # 수동 샘플/데모 스크립트 (entry_point 아님)
 ```
 
@@ -61,7 +63,7 @@ launch 진입점은 **계층별로 두 패키지에 나뉘어 있고**, 공유 h
 | 위치 | 내용 |
 |---|---|
 | `src/rdfp/launch/` | `rdfp_collect`, `replay_panda_mock`, `teleop_mirror` |
-| `src/robot_control/launch/` | `panda_mock`, `panda_mock_jgpc`, `panda_isaac`, `panda_functionbay`, `panda_gazebo` |
+| `src/robot_control/launch/` | `panda_mock`, `panda_mock_jgpc`, `panda_isaac`, `panda_functionbay` |
 | `robot_control/launch_helpers/` | 공유 argument 선언 · `Node` 팩토리 · startup orchestration |
 
 ```python
@@ -186,13 +188,17 @@ rdfpctl bag record              # 워크스페이스 루트에서. 끝낼 때는
 |                         | `-`       | close — 같은 토픽에 `goal='close'` 발행 |
 |                         | `\`       | grasp — 물체를 집을 때 (`goal='grasp'`) |
 | 세션                    | `<` 또는 `,` | `start_session` |
-|                         | `>` 또는 `.` | `stop_session` |
+|                         | `>` 또는 `.` | `stop_session` — 에피소드 중이면 시연 출처를 실은 `stop_episode`(판정 없음)를 먼저 보낸다 |
 | 에피소드                | `[`       | `start_episode` |
-|                         | `]`       | `stop_episode` |
+|                         | `]`       | `stop_episode` — 판정 없음(`success` NULL) |
+|                         | `S`       | `stop_episode` 를 `outcome='success'` 로 (Shift 필요) |
+|                         | `F`       | `stop_episode` 를 `outcome='failure'` 로 (Shift 필요 — 소문자 `f` 는 roll) |
 | Task                    | `1`–`9`   | `tasks` 파라미터의 라벨 선택 (현재 매핑은 노드 시작 로그 참조) |
 |                         | `0`       | task 라벨 해제 |
 
 > 참고
+> - **에피소드 종료 키 셋은 모두 `metadata` 에 `demonstration_source: teleop_keyboard` 를 싣는다**
+>   (2026-12-11). 백엔드 · 호스트는 세션 노드의 기본값이 채운다(§8.3).
 > - **Deadman 동작**: motion 키(linear/angular/joint)는 `SPACE` 또는 motion 키를 누르는 동안만
 >   발행된다. 마지막 입력으로부터 `deadman_ttl_sec`(기본 0.06초)이 지나면 0 을 한 번 내고
 >   멈춘다. 터미널은 '키를 뗐다'를 알려 주지 않으므로 자동반복으로 판정한다 —
@@ -244,6 +250,14 @@ rdfpctl gui replay --config /data/rdfp/dataset.yaml --ros-args -p backend:=panda
 ```
 
 `backend` 는 **필수**다 (기본값 없음). 재생 전용 스택(`replay_panda_mock`)은 JTC 라 `panda_mock` 을 준다.
+
+#### 3.4.3 시뮬레이터(펑션베이 · Isaac) 위에서 재생
+
+수집 때의 제어 스택(`rdfpctl stack up panda_functionbay` · `panda_isaac`)에 GUI 를 붙이고 `backend` 를 그 백엔드로 준다. `/joint_states` 를 고르면 녹화 관절값이 그 백엔드의 arm 명령 채널로 가고, 카메라를 고르면 녹화 영상이 GUI 화면에 나온다. 순서 · 옵션 · 주의: [docs/collect/시뮬레이터_재생_가이드.md](../../docs/collect/시뮬레이터_재생_가이드.md).
+
+```bash
+rdfpctl gui replay --config /data/rdfp/dataset.yaml --ros-args -p backend:=panda_functionbay
+```
 
 ## 4. 의존성
 
@@ -422,6 +436,9 @@ ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac
   노출한다. 이 원자적 동작은 `stop_session` 핸들러 내부에서 처리되므로 클라이언트는 한 번만
   호출하면 된다. 다만 **depth 1 로 구독하면 앞의 `IN_SESSION` 이 덮여 `IDLE` 만 도착**하므로,
   구독자는 `IDLE` 도 에피소드 종료로 처리해야 한다.
+- 이 경로로 닫힌 에피소드에는 호출자 metadata 가 없다(`Trigger`) — 시스템 기본값(`default_metadata`)만 실리고,
+  `demonstration_source` 같은 키가 빠지면 `stop_episode` 와 같은 경고(`closed by stop_session`)를 낸다.
+  `teleop_keyboard` 의 `>` 는 그래서 에피소드 중이면 출처를 실은 `stop_episode` 를 먼저 부른다.
 
 ### 8.3 서비스 호출
 
@@ -451,6 +468,16 @@ ros2 service call /session_control/get_session_state \
   rdfp_msgs/srv/GetSessionState "{}"
 # 예: state='IN_SESSION', task_label='pick_and_place'
 ```
+
+**에피소드 metadata 기본값 — `default_metadata` 파라미터 (2026-12-11).** 노드는 JSON object
+문자열 파라미터 `default_metadata` 를 받아 **에피소드 종료 메시지**(`stop_episode` 와
+`IN_EPISODE` 의 `stop_session`)의 `metadata` 에 `setdefault` 로 합친다 — **호출자가 준 키가
+이긴다.** `rdfp_collect` 가 백엔드 프로파일에서 `backend` · `host` · (펑션베이) `publish_rate` ·
+`sim_scene` · `gravity_compensation` 과 인자 `demonstration_source:=` 를 넘긴다. 합친 결과에
+`backend` · `demonstration_source` 가 없으면 **경고만 하고 종료는 성공한다**(이미 녹화된
+에피소드를 거부하면 고칠 방법이 없다). 파라미터가 JSON object 가 아니면 기동을 멈춘다.
+시연 출처는 생산자가 스스로 싣는다 — 트윈 `twin`, `teleop_keyboard` `teleop_keyboard`.
+규약: [열린_결정.md](../../docs/learning/열린_결정.md) R4.
 
 ### 8.4 토픽 QoS
 
@@ -539,6 +566,8 @@ rdfp_env      # install/setup.bash + RDFP_DB_DSN 등
 ros2 run rdfp import --config /data/rdfp/dataset.yaml
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_ok --result success   # 성공만 (그 밖의 예: rdfpctl 가이드 4.5절)
+ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_teleop --demonstration-source teleop_keyboard   # 시연 출처로 (키가 없는 에피소드는 unknown)
+ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_mix --source-ratio twin=1,teleop_keyboard=1   # 출처 비율을 맞춰서 (많은 쪽을 덜어 낸다, --source-ratio-seed)
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_floor --floor-ref <실영상.png>   # Sim2Real 바닥 보정본으로 (RDFP_SIM2REAL_TRANSFER 필요, 저장_형식.md §4.5)
 
 # rosbag 조회 (DB 미사용)
@@ -550,6 +579,10 @@ ros2 run rdfp list  --config /data/rdfp/dataset.yaml
 
 # DB 에도 bag 에도 짝이 없는 레코더 mp4 정리 (먼저 --dry-run)
 ros2 run rdfp recordings-prune --config /data/rdfp/dataset.yaml --dry-run
+
+# 물체(scene_objects)가 영상 화면 안에 담겼는지 — 결정 19 의 전제 확인 (가림은 --overlay-dir 그림으로 본다)
+ros2 run rdfp coverage-check --config /data/rdfp/dataset.yaml --backend panda_functionbay --margin-px 30 \
+    --overlay-dir /tmp/coverage
 
 # 적재된 에피소드를 라이브 토픽으로 재생 (별도 MoveIt 스택 필요).
 #   --topic 기본값(/servo_node/delta_twist_cmds)은 재생 스택의 어느 경로와도 맞지 않는다 —
@@ -623,6 +656,22 @@ GUI 동작 특성:
   **노드 생성 시 `backend` 파라미터 하나로** 정해지며 호출마다 갈리지 않는다. `backend` 는
   기본값이 없어 **안 주면 노드가 뜨지 않는다** — 짐작하게 두면 틀린 짐작이 조용히 통과해
   "'위치 초기화' 가 안 먹는다" 로만 보이기 때문이다.
+- **"Arm source" 가 팔을 무엇으로 몰지 정한다** — `measured`(기본, 고른 `/joint_states` 의 실측값) ·
+  `plan`(관절-계획 — export 의 `PlanLabel` 을 50 Hz 로 평가하는 `PlanReplayer`) ·
+  `plan-exec`(연산마다 실행된 부분의 실행 궤적을 수집 때 실행기에 통째로 넘기는 `PlanExecReplayer` —
+  Isaac 은 다점 궤적을 JTC 토픽으로(servo 설정값 연산은 수집 때처럼 단일점을 하나씩), 펑션베이는
+  `TrajectoryStreamer` 로 50 Hz 보간 + 중력 보상(servo 연산이 있는 에피소드는 거부),
+  R1 · R2 는 내지 않는다; `robot_control.moveit.trajectory_runner`) · `off`(옛 동작).
+  어느 쪽이든 라이브 `/joint_states` 에 섞지 않고 `backend` 의 arm 명령 채널로 보낸다
+  (`robot_control.moveit.joint_command_sink`). "Move to episode start pose first" 가 켜져 있으면
+  재생 전에 MoveGroup 으로 첫 명령 자세까지 옮기고, 팔을 모는 동안에는 servo 를 켜지 않는다.
+  `plan` · `plan-exec` 는 연산 경계에서 계획이 0.05 rad 넘게 튀는 에피소드(궤적이 빠진 연산)를
+  거부한다. Isaac 에서 `plan-exec` 는 GUI 를 `use_sim_time:=true` 로 띄운다(연산 시작 timestamp를 sim
+  시계로 잡아야 느린 Isaac 과 어긋나지 않는다).
+- **이미지는 `/replay/<녹화 토픽>` 으로 낸다**(`replay_image_prefix`, `/compressed` 는 뗀다) — 녹화
+  토픽 이름 그대로 내면 라이브 카메라와 겹친다. 재생 중 화면은 토픽을 거치지 않고 replayer 의 프레임
+  콜백으로 그린다. 레코더 mp4 는 받은 토픽 타입(펑션베이 `CompressedImage`)으로 등록되므로 이미지
+  토픽 판정은 타입이 아니라 `image_streams` 행 유무까지 본다(`is_image_topic_in_db`).
 - replayer 들은 **one-shot lifecycle** — `start()` 두 번 호출 시
   `RuntimeError('… already started')`. 재생을 다시 하려면 새 인스턴스를 만든다.
 - 종료 시 use-after-destroy 방지 가드: 워커 스레드가 2초 안에 종료되지 못하면 publisher destroy

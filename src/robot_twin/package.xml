@@ -12,6 +12,8 @@
   <depend>sensor_msgs</depend>
   <exec_depend>robot_control</exec_depend>
   <exec_depend>rdfp_msgs</exec_depend>
+  <!-- set_policy_active — 추론 노드의 켜기 서비스(SetBool) -->
+  <exec_depend>std_srvs</exec_depend>
 
   <exec_depend>python3-yaml</exec_depend>
   <!-- 연산 inputs_schema 검증 (설계서 6.9). 없으면 트윈이 기동을 거부한다 (main.py). -->

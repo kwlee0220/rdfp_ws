@@ -16,7 +16,7 @@ DB 에 적재한 에피소드로 LeRobot v3 형식의 데이터셋을 만드는 
   - [3. RDFP 데이터를 그대로 넣을 수 없는 이유](#3-rdfp-데이터를-그대로-넣을-수-없는-이유)
     - [3.1 RDFP 데이터의 시간 구조](#31-rdfp-데이터의-시간-구조)
     - [3.2 충돌 요약](#32-충돌-요약)
-    - [3.3 고정 FPS 와 실제 카메라 시각](#33-고정-fps-와-실제-카메라-시각)
+    - [3.3 고정 FPS 와 실제 카메라 timestamp](#33-고정-fps-와-실제-카메라-timestamp)
       - [3.3.1 관절-계획 레이블](#331-관절-계획-레이블)
       - [3.3.2 관절-명령 레이블](#332-관절-명령-레이블)
     - [3.4 타임스탬프 허용오차](#34-타임스탬프-허용오차)
@@ -25,7 +25,7 @@ DB 에 적재한 에피소드로 LeRobot v3 형식의 데이터셋을 만드는 
   - [4. 해결 방법 — fps 격자 재샘플링](#4-해결-방법--fps-격자-재샘플링)
     - [4.1 전체 흐름](#41-전체-흐름)
     - [4.2 격자 만들기](#42-격자-만들기)
-    - [4.3 영상 — 격자 시각 이하의 최근 프레임 선택](#43-영상--격자-시각-이하의-최근-프레임-선택)
+    - [4.3 영상 — 격자 timestamp 이하의 최근 프레임 선택](#43-영상--격자-timestamp-이하의-최근-프레임-선택)
     - [4.4 관측과 행동](#44-관측과-행동)
     - [4.5 데이터셋 feature 구성](#45-데이터셋-feature-구성)
     - [4.6 품질 검사와 검증](#46-품질-검사와-검증)
@@ -103,7 +103,7 @@ dataset/
 | 열 | 기록 주체 | 내용 |
 |---|---|---|
 | `observation.state` | RDFP exporter | 관측 벡터 |
-| `action` | RDFP exporter | 그 시각의 행동 벡터 한 행 |
+| `action` | RDFP exporter | 그 timestamp의 행동 벡터 한 행 |
 | `observation.images.<key>` | RDFP exporter | 영상 데이터 항목. 행에는 픽셀도 영상 안의 프레임 번호도 없다 — 로더가 행의 `timestamp` 에 그 에피소드의 영상 시작 오프셋(`videos/<key>/from_timestamp`)을 더한 타임스탬프의 프레임을 영상 파일에서 디코드하고, 디코드한 프레임의 타임스탬프가 `tolerance_s`(기본 0.1 ms) 안에서 맞는지 확인한다(§2.3) |
 | `frame_index` | writer | 에피소드 안의 프레임 번호 |
 | `timestamp` | writer | `add_frame` 에 `timestamp` 를 주지 않으면 `frame_index / fps` |
@@ -130,7 +130,7 @@ dataset/
 
 ### 3.1 RDFP 데이터의 시간 구조
 
-RDFP 는 학습 샘플의 타임스탬프를 카메라 프레임에서 얻는다. 이것을 frame clock 이라 부르며, 프레임 하나가 학습 샘플 하나다. 다른 채널은 모두 이 타임스탬프에 맞춰 계산한다([학습_샘플_사양.md §3.2](학습_샘플_사양.md#32-frame-clock-과-재표본화)).
+RDFP 는 학습 샘플의 타임스탬프를 카메라 프레임에서 얻는다. 이것을 frame clock 이라 부르며, 프레임 하나가 학습 샘플 하나다. 다른 채널은 모두 이 타임스탬프에 맞춰 계산한다([학습_샘플_사양.md §3.2](학습_샘플_사양.md#32-frame-clock과-재표본화)).
 
 | 요소 | RDFP 의 방식 |
 |---|---|
@@ -145,10 +145,10 @@ RDFP 는 학습 샘플의 타임스탬프를 카메라 프레임에서 얻는다
 |---|---|---|
 | 행 간격이 정확히 `1/fps` | 프레임 간격이 고르지 않다 | 행 오프셋으로 만든 chunk 가 실제 타임스탬프와 어긋난다 |
 | 행동 시차는 `1/fps` 의 정수배여야 한다 | 관절-명령의 행동 간격은 20 ms 이고, 카메라 프레임 간격은 약 100 ms 다 | 10 FPS 에서는 20 ms 간격의 시차 요청이 거부된다. 대신 연속 행을 쓰면 행동 간격이 100 ms 로 늘어난다 |
-| 영상 조회 타임스탬프와 프레임 타임스탬프의 차이가 0.1 ms 이내 | 프레임 간격 편차가 수십 ms | 행 `timestamp` 와 영상 재생 시각을 맞추지 않으면 영상 조회에서 예외가 난다 |
+| 영상 조회 타임스탬프와 프레임 타임스탬프의 차이가 0.1 ms 이내 | 프레임 간격 편차가 수십 ms | 행 `timestamp` 와 영상 재생 timestamp를 맞추지 않으면 영상 조회에서 예외가 난다 |
 | 영상을 다시 인코딩해 이어 붙인다 | 에피소드별 레코더 mp4 를 원본으로 유지한다 | 원본 영상을 그대로 쓸 수 없다 |
 
-### 3.3 고정 FPS 와 실제 카메라 시각
+### 3.3 고정 FPS 와 실제 카메라 timestamp
 
 실측한 카메라 프레임률은 설정값과 다르고, 회차마다도 다르다. 아래 값은 [저장_형식.md §2.2](저장_형식.md#22-단일-fps-규약과의-충돌) 에 정리된 측정 결과이며, 수집 환경과 회차에 따라 달라진다.
 
@@ -159,7 +159,7 @@ RDFP 는 학습 샘플의 타임스탬프를 카메라 프레임에서 얻는다
 
 #### 3.3.1 관절-계획 레이블
 
-관절-계획 레이블의 행동 간격은 100 ms 라 명목상 프레임 간격과 같다. 그러나 100 ms 간격을 의도하고 10개 행 뒤의 값을 조회하더라도, 실제 행 간격이 105 ms 이면 그 값은 1.0 초가 아니라 1.05 초 뒤의 상태를 나타낸다. 이러한 차이는 행 오프셋 변환 자체로는 보정되지 않으며, 의도한 행동 시각과 레이블 시각의 불일치를 유발한다. 로더의 검사는 시차가 `1/fps` 의 정수배인지만 보므로 이 불일치를 오류로 알리지 않는다.
+관절-계획 레이블의 행동 간격은 100 ms 라 명목상 프레임 간격과 같다. 그러나 100 ms 간격을 의도하고 10개 행 뒤의 값을 조회하더라도, 실제 행 간격이 105 ms 이면 그 값은 1.0 초가 아니라 1.05 초 뒤의 상태를 나타낸다. 이러한 차이는 행 오프셋 변환 자체로는 보정되지 않으며, 의도한 행동 timestamp와 레이블 timestamp의 불일치를 유발한다. 로더의 검사는 시차가 `1/fps` 의 정수배인지만 보므로 이 불일치를 오류로 알리지 않는다.
 
 #### 3.3.2 관절-명령 레이블
 
@@ -167,7 +167,7 @@ RDFP 는 학습 샘플의 타임스탬프를 카메라 프레임에서 얻는다
 
 ### 3.4 타임스탬프 허용오차
 
-로더는 행에 저장된 `timestamp` 와 영상 안의 에피소드 시작 오프셋으로 조회 타임스탬프를 계산한다. 이 타임스탬프와 디코드한 프레임의 타임스탬프 차이가 `tolerance_s`(기본 0.1 ms)를 넘으면 예외가 발생한다. writer 는 영상을 `fps` 로 인코딩하므로, 카메라 stamp 를 행 `timestamp` 로 저장하려면 시간 원점과 프레임 간격이 영상의 재생 시각과 일치하는지 확인해야 한다. 간격이 불규칙한 실제 stamp 는 이 조건을 만족하기 어렵다.
+로더는 행에 저장된 `timestamp` 와 영상 안의 에피소드 시작 오프셋으로 조회 타임스탬프를 계산한다. 이 타임스탬프와 디코드한 프레임의 타임스탬프 차이가 `tolerance_s`(기본 0.1 ms)를 넘으면 예외가 발생한다. writer 는 영상을 `fps` 로 인코딩하므로, 카메라 stamp 를 행 `timestamp` 로 저장하려면 시간 원점과 프레임 간격이 영상의 재생 timestamp와 일치하는지 확인해야 한다. 간격이 불규칙한 실제 stamp 는 이 조건을 만족하기 어렵다.
 
 ### 3.5 영상 저장 방식
 
@@ -175,7 +175,7 @@ LeRobot writer 는 프레임 이미지를 받아 영상을 새로 인코딩하�
 
 ### 3.6 학습 정본으로 삼지 않는 이유
 
-고정 격자로 다시 샘플링하면 위의 충돌은 모두 사라진다. 대신 영상과 레이블의 시간 위상이 어긋난다. 격자 시각과 촬영 시각이 일치하지 않을 수 있으므로, 현재 구현은 격자 시각 이하의 가장 최근 프레임을 선택한다. RDFP 는 실제 카메라 타임스탬프를 유지하는 편이 정확하다고 보고, 학습에는 chunk 를 미리 계산한 NPZ 를 쓴다(결정 28). 정책 모델 `ACTPolicy` 는 데이터셋 형식과 무관하게 배치 `dict` 만 받으므로, LeRobot 데이터셋 형식 없이도 LeRobot 의 ACT 를 그대로 쓸 수 있다([저장_형식.md §3.4](저장_형식.md#34-lerobot-형식-미채택-및-actpolicy-채택-근거)).
+고정 격자로 다시 샘플링하면 위의 충돌은 모두 사라진다. 대신 영상과 레이블의 시간 위상이 어긋난다. 격자 timestamp와 촬영 timestamp가 일치하지 않을 수 있으므로, 현재 구현은 격자 timestamp 이하의 가장 최근 프레임을 선택한다. RDFP 는 실제 카메라 타임스탬프를 유지하는 편이 정확하다고 보고, 학습에는 chunk 를 미리 계산한 NPZ 를 쓴다(결정 28). 정책 모델 `ACTPolicy` 는 데이터셋 형식과 무관하게 배치 `dict` 만 받으므로, LeRobot 데이터셋 형식 없이도 LeRobot 의 ACT 를 그대로 쓸 수 있다([저장_형식.md §3.4](저장_형식.md#34-lerobot-형식-미채택-및-actpolicy-채택-근거)).
 
 ---
 
@@ -203,7 +203,7 @@ flowchart LR
     CHECK --> PUB["manifest.json 작성 후 원자적 게시"]
 ```
 
-**NPZ 가 아니라 DB 에서 직접 만든다.** NPZ 의 chunk 는 실제 카메라 타임스탬프 기준이라 격자 시각의 값을 꺼낼 수 없기 때문이다. 대신 NPZ export 와 같은 레이블 함수와 관측 함수를 격자 시각에서 평가한다.
+**NPZ 가 아니라 DB 에서 직접 만든다.** NPZ 의 chunk 는 실제 카메라 타임스탬프 기준이라 격자 timestamp의 값을 꺼낼 수 없기 때문이다. 대신 NPZ export 와 같은 레이블 함수와 관측 함수를 격자 timestamp에서 평가한다.
 
 ### 4.2 격자 만들기
 
@@ -211,20 +211,20 @@ flowchart LR
 
 | 값 | 정의 |
 |---|---|
-| `start` | `max(에피소드 시작 시각, 첫 프레임 타임스탬프)` (나노초) |
-| `end` | `min(에피소드 종료 시각, 마지막 프레임 타임스탬프 + 1)` (나노초) |
-| 격자 시각 | `stamp_ns_i = start + (i × 10⁹) // fps` (나노초 정수) |
+| `start` | `max(에피소드 시작 timestamp, 첫 프레임 타임스탬프)` (나노초) |
+| `end` | `min(에피소드 종료 timestamp, 마지막 프레임 타임스탬프 + 1)` (나노초) |
+| 격자 timestamp | `stamp_ns_i = start + (i × 10⁹) // fps` (나노초 정수) |
 | 범위 | `end` 미만인 점만 생성한다 |
 
-따라서 에피소드 종료 시각은 제외하고, 마지막 프레임 타임스탬프는 격자와 일치하면 포함한다. 관측과 행동을 계산할 때는 이 값을 초 단위의 `t_i = stamp_ns_i / 10⁹` 로 바꿔 쓴다. 이후 절의 `t_i` 는 이 초 단위 시각이다. 첫 프레임보다 앞에서 시작하지 않으므로 모든 격자 시각에는 그 이하의 프레임이 반드시 있다.
+따라서 에피소드 종료 timestamp는 제외하고, 마지막 프레임 타임스탬프는 격자와 일치하면 포함한다. 관측과 행동을 계산할 때는 이 값을 초 단위의 `t_i = stamp_ns_i / 10⁹` 로 바꿔 쓴다. 이후 절의 `t_i` 는 이 초 단위 timestamp이다. 첫 프레임보다 앞에서 시작하지 않으므로 모든 격자 timestamp에는 그 이하의 프레임이 반드시 있다.
 
-### 4.3 영상 — 격자 시각 이하의 최근 프레임 선택
+### 4.3 영상 — 격자 timestamp 이하의 최근 프레임 선택
 
-격자 시각마다 그 시각 이하의 가장 최근 프레임을 고른다. 격자 시각보다 나중에 촬영된 프레임은 쓰지 않는다.
+격자 timestamp마다 그 timestamp 이하의 가장 최근 프레임을 고른다. 격자 timestamp보다 나중에 촬영된 프레임은 쓰지 않는다.
 
 가장 가까운 프레임이 아니라 이전 프레임만 쓰는 이유는 다음과 같다.
 
-1. 추론 때 정책은 시각 t 에 t 이전에 촬영된 이미지만 가질 수 있으므로, 학습에서도 같은 조건을 만든다.
+1. 추론 때 정책은 timestamp t 에 t 이전에 촬영된 이미지만 가질 수 있으므로, 학습에서도 같은 조건을 만든다.
 2. t 뒤에 촬영된 이미지에는 그 행의 행동 `a(t)` 로 팔이 움직이기 시작한 모습이 담겨 있어, 모델이 장면 대신 이 단서로 행동을 맞히는 법을 배울 수 있다. 이 경우 학습 손실은 낮지만 실제 로봇에서는 그 단서가 없어 성능이 떨어지고, 에러로 드러나지 않는다.
 3. 시차가 항상 '이미지가 얼마나 오래되었나'(0 이상) 한 방향이 되어 `max_skew_sec` 를 추론 때 감수할 카메라 지연과 같은 뜻의 허용 지연으로 읽을 수 있다.
 
@@ -241,9 +241,9 @@ flowchart LR
 | 처리 | 동작 |
 |---|---|
 | 같은 프레임 반복 | 프레임이 격자보다 성기면 같은 프레임을 여러 행에 쓴다. 반복 수는 `manifest.json` 의 `repeated_frames` 에 남는다 |
-| 프레임 누락 | 두 격자 시각 사이에 프레임이 둘 이상 들어오면 마지막 것만 쓰고 나머지는 어느 행에도 들어가지 않는다. 카메라보다 낮은 fps 를 고르면 체계적으로 일어나고(10 Hz 카메라에 `--fps 5` 면 절반), 비슷한 fps 에서도 간격이 흔들리는 곳에서 가끔 일어난다 |
-| 에피소드 경계 | 격자는 에피소드 시작과 첫 프레임 중 늦은 시각에서 시작해 에피소드 끝과 마지막 프레임 중 이른 시각에서 끝난다. 그 바깥의 프레임은 쓰지 않는다 |
-| 시차 한도 | 격자 시각과 고른 프레임의 차이가 `max_skew_sec`(기본 0.2 s)를 넘으면 공백을 메우지 않고 **그 에피소드를 제외한다** — 행을 하나도 쓰지 않고(격자를 프레임을 쓰기 전에 모두 계산한다) `manifest.json` 의 `excluded` 에 `{episode_id, reason: image_gap, skew_sec, at_sec}` 로 남긴 뒤 다음 에피소드를 계속 내보낸다 |
+| 프레임 누락 | 두 격자 timestamp 사이에 프레임이 둘 이상 들어오면 마지막 것만 쓰고 나머지는 어느 행에도 들어가지 않는다. 카메라보다 낮은 fps 를 고르면 체계적으로 일어나고(10 Hz 카메라에 `--fps 5` 면 절반), 비슷한 fps 에서도 간격이 흔들리는 곳에서 가끔 일어난다 |
+| 에피소드 경계 | 격자는 에피소드 시작과 첫 프레임 중 늦은 timestamp에서 시작해 에피소드 끝과 마지막 프레임 중 이른 timestamp에서 끝난다. 그 바깥의 프레임은 쓰지 않는다 |
+| 시차 한도 | 격자 timestamp와 고른 프레임의 차이가 `max_skew_sec`(기본 0.2 s)를 넘으면 공백을 메우지 않고 **그 에피소드를 제외한다** — 행을 하나도 쓰지 않고(격자를 프레임을 쓰기 전에 모두 계산한다) `manifest.json` 의 `excluded` 에 `{episode_id, reason: image_gap, skew_sec, at_sec}` 로 남긴 뒤 다음 에피소드를 계속 내보낸다 |
 | 타임스탬프 검사 | 프레임 타임스탬프가 비었거나 엄격히 증가하지 않으면 `ExportError` 를 낸다 |
 | 디코드 | 격자에서 고른 프레임 번호가 단조 증가하므로 PyAV 로 앞으로만 디코드한다. 탐색이 필요 없다 |
 
@@ -251,28 +251,28 @@ flowchart LR
 
 | 값 | 적용 단계 | 의미 | 기본값 |
 |---|---|---|---|
-| `max_skew_sec` | RDFP export (데이터셋을 만들 때) | 격자 시각과 원본 영상에서 고른 프레임의 타임스탬프 사이에 허용하는 차이 | 0.2 s |
+| `max_skew_sec` | RDFP export (데이터셋을 만들 때) | 격자 timestamp와 원본 영상에서 고른 프레임의 타임스탬프 사이에 허용하는 차이 | 0.2 s |
 | `tolerance_s` | LeRobot 로더 (데이터셋을 읽을 때) | 조회 타임스탬프와 재인코딩된 영상에서 디코드한 프레임의 타임스탬프 사이에 허용하는 차이 | 0.1 ms |
 
 그래서 `--fps` 는 실측 카메라 주기에 맞춰 고른다 — 높이면 반복이, 낮추면 누락이 는다. writer 는 고른 프레임들로 영상을 새로 인코딩하므로 데이터셋의 `frame_index` 는 격자 스텝 번호이자 새 영상의 프레임 번호이며, 원본 레코더 mp4 의 프레임 번호와 다르다(npz 정본에서는 카메라 프레임 하나가 샘플 하나이고 `frame_index` 가 원본 mp4 의 프레임 번호다).
 
-export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 데이터셋은 `tolerance_s` 검사를 통과한다. 위상 오차는 `max_skew_sec` 단계에서 이미 데이터에 들어간 것이다.
+export 가 영상을 격자 timestamp에 맞춰 다시 인코딩하므로, 만든 데이터셋은 `tolerance_s` 검사를 통과한다. 위상 오차는 `max_skew_sec` 단계에서 이미 데이터에 들어간 것이다.
 
 ### 4.4 관측과 행동
 
-관측의 보간과 행동의 평가는 모두 격자 시각 `t_i` 를 목표로 한다. §4.3 에서 고른 카메라 프레임의 원래 타임스탬프는 쓰지 않는다 — 프레임에서 쓰는 것은 붙일 프레임 번호와 시차뿐이다. 이렇게 하는 이유는 다음과 같다.
+관측의 보간과 행동의 평가는 모두 격자 timestamp `t_i` 를 목표로 한다. §4.3 에서 고른 카메라 프레임의 원래 타임스탬프는 쓰지 않는다 — 프레임에서 쓰는 것은 붙일 프레임 번호와 시차뿐이다. 이렇게 하는 이유는 다음과 같다.
 
-1. 행의 `timestamp` 가 `i/fps` 이므로, 상태와 행동이 정확히 그 시각의 값이어야 행의 타임스탬프와 내용이 일치한다.
-2. 추론 때와 조건이 같다. 로봇은 현재 시각의 관절 상태를 읽지만 이미지는 가장 최근에 받은 프레임이라 조금 늦다.
+1. 행의 `timestamp` 가 `i/fps` 이므로, 상태와 행동이 정확히 그 timestamp의 값이어야 행의 타임스탬프와 내용이 일치한다.
+2. 추론 때와 조건이 같다. 로봇은 현재 관절 상태를 읽지만 이미지는 가장 최근에 받은 프레임이라 조금 늦다.
 
-| 항목 | 격자 시각 `t_i` 에서의 값 | 사용하는 함수 |
+| 항목 | 격자 timestamp `t_i` 에서의 값 | 사용하는 함수 |
 |---|---|---|
 | 팔 관측 | `/joint_states`(`--joint-topic`)를 선형 보간. 관측 범위 밖은 양 끝 값을 유지한다 | `qpos(joints, widths, t)` |
 | 그리퍼 관측 | `gripper_states` 폭의 최근접 값. 행이 없거나 값이 비었으면 `NaN` | `qpos` 에 포함 |
 | 팔 행동 | 레이블 함수를 `t_i` 에서 평가한 한 행. 관절-계획이면 `plan(t_i)`(첫 연산 이전은 에피소드 시작의 관절 관측), 관절-명령이면 `/target_joint_cmds`(`--command-topic`) 보간(명령 공백에서는 직전 명령 유지, 첫 명령 이전은 에피소드 시작의 관절 관측) | `label_fn.at(t)` |
 | 그리퍼 행동 | `t_i` 이하의 마지막 그리퍼 명령의 one-hot (`open` · `close` · `grasp`). 첫 명령 이전은 `open`, 모르는 심볼이면 전부 0 | `grip.one_hot(t)` |
 
-행동은 chunk 가 아니라 격자 시각의 한 행 `a(t_i)` 이다. chunk 는 데이터셋을 읽는 쪽이 `delta_timestamps` 로 만든다. npz 정본의 chunk 는 관측 시각에서 Δ(기본 100 ms) 뒤부터 시작하지만, 이 형식의 행에는 그런 오프셋이 없다. 관측과 행동은 정확히 `t_i` 의 값이고 이미지는 `t_i` 이하의 가장 최근 프레임이므로(§4.3), 한 행 안에서 이미지가 상태 · 행동보다 최대 `max_skew_sec` 만큼 오래되었을 수 있다. 관측이나 행동에 `NaN` · `inf` 가 하나라도 있으면 `ExportError` 로 멈춘다. 그래서 `gripper_states` 가 적재되지 않은 에피소드는 그리퍼 폭이 `NaN` 이 되어 이 형식으로 내보낼 수 없다.
+행동은 chunk 가 아니라 격자 timestamp의 한 행 `a(t_i)` 이다. chunk 는 데이터셋을 읽는 쪽이 `delta_timestamps` 로 만든다. npz 정본의 chunk 는 관측 timestamp에서 Δ(기본 100 ms) 뒤부터 시작하지만, 이 형식의 행에는 그런 오프셋이 없다. 관측과 행동은 정확히 `t_i` 의 값이고 이미지는 `t_i` 이하의 가장 최근 프레임이므로(§4.3), 한 행 안에서 이미지가 상태 · 행동보다 최대 `max_skew_sec` 만큼 오래되었을 수 있다. 관측이나 행동에 `NaN` · `inf` 가 하나라도 있으면 `ExportError` 로 멈춘다. 그래서 `gripper_states` 가 적재되지 않은 에피소드는 그리퍼 폭이 `NaN` 이 되어 이 형식으로 내보낼 수 없다.
 
 ### 4.5 데이터셋 feature 구성
 
@@ -288,6 +288,7 @@ export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 �
 
 | 단계 | 동작 |
 |---|---|
+| 연산이 없는 에피소드 | 관절-계획 레이블이 쓸 연산이 하나도 없는 에피소드(`no_usable_operation` — 레이블이 내내 시작 자세다)는 기본으로 뺀다. servo · teleop 에피소드는 실행 궤적(R1)을 남기지 않으므로 servo 설정값 스트림(`/servo_setpoints`)이 녹화되지 않았으면 여기에 걸린다. 트윈 연산과 servo 가 같은 시간에 팔을 몬 에피소드도 뺀다(`mixed_command_sources`) |
 | 정상 종료를 가정한 에피소드 | 관절-계획 레이블에서 종료 이벤트가 누락되어 정상 종료로 가정한 연산(`assumed_full_duration`)이 있는 에피소드는 기본으로 뺀다. `--keep-untrustworthy` 로 포함하면 그 에피소드가 가정을 포함한다는 사실은 manifest 에 남지 않는다. 관절-명령 레이블에는 이 검사가 없다. 겹친 연산 · 궤적 없는 연산 수는 이 형식에서 기록하지 않는다 |
 | 백엔드 혼합 | 관절-명령 레이블은 에피소드의 `sessions.metadata.backend` 가 첫 에피소드와 다르면 `ExportError` 를 낸다. 에피소드 metadata 에 `backend` 를 싣는 규약(R4)이 구현되지 않아 지금은 값이 모두 비어 있으므로, 이 검사는 실제로 걸리지 않는다. 백엔드를 섞지 않는 것은 에피소드를 고르는 쪽이 챙긴다 |
 | 재읽기 검증 | 기록 완료 후 임시 디렉터리 안에서 공식 로더(`LeRobotDataset(..., video_backend='pyav')`)로 데이터셋을 다시 열어 전체 프레임 수를 확인하고, 각 에피소드의 첫 행과 마지막 행을 조회해(영상 디코드 포함) 읽기 가능 여부를 검증한다 |
@@ -299,11 +300,11 @@ export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 �
 | 항목 | NPZ (학습 정본) | LeRobot v3 (교환용) |
 |---|---|---|
 | 샘플 타임스탬프 | 실제 카메라 stamp | 고정 fps 격자 |
-| 영상 | 원본 mp4 의 프레임을 그대로 가리킨다 | 격자 시각 직전 프레임을 다시 인코딩한다 |
-| 관측 보간 목표 | 그 샘플의 카메라 프레임 타임스탬프 | 격자 시각 `t_i` (고른 프레임의 타임스탬프가 아니다, §4.4) |
-| 행동 | 미리 계산한 chunk (`k × 관절`) | 격자 시각의 한 행. chunk 는 로더가 만든다 |
+| 영상 | 원본 mp4 의 프레임을 그대로 가리킨다 | 격자 timestamp 직전 프레임을 다시 인코딩한다 |
+| 관측 보간 목표 | 그 샘플의 카메라 프레임 타임스탬프 | 격자 timestamp `t_i` (고른 프레임의 타임스탬프가 아니다, §4.4) |
+| 행동 | 미리 계산한 chunk (`k × 관절`) | 격자 timestamp의 한 행. chunk 는 로더가 만든다 |
 | 영상 · 레이블 위상 | 일치 | 최대 `max_skew_sec` 어긋남 |
-| 미래 행동의 패딩 기준 | 요청 시각이 원래 에피소드 종료 시각을 넘는지로 판단한다 | 요청 행이 저장된 에피소드의 행 범위를 벗어나는지로 판단하고, 범위 밖 조회값은 경계 행의 값으로 대체한다 |
+| 미래 행동의 패딩 기준 | 요청 timestamp가 원래 에피소드 종료 timestamp를 넘는지로 판단한다 | 요청 행이 저장된 에피소드의 행 범위를 벗어나는지로 판단하고, 범위 밖 조회값은 경계 행의 값으로 대체한다 |
 | 정규화 통계 | `metadata.json` | `meta/stats.json` (writer 가 계산) |
 | 만드는 곳 | ROS 파이썬 또는 순수 파이썬 | `lerobot==0.4.4` 가 있는 파이썬 |
 
@@ -313,7 +314,7 @@ export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 �
 
 | | NPZ (학습 정본) | LeRobot v3 (교환용) |
 |---|---|---|
-| 장점 | 영상 · 관측 · 레이블의 시각이 같은 카메라 타임스탬프라 위상 오차가 없다. 원본 mp4 를 재인코딩하지 않는다. chunk 를 실제 타임스탬프 기준으로 미리 계산하므로 로더가 행을 이어 붙이며 생기는 레이블 밀림이 없다. 공백이 큰 에피소드도 그대로 쓸 수 있다 | 공식 형식이라 다른 도구 · 정책 구현 · Hugging Face Hub 와 바로 호환되고, 공식 로더와 시각화 도구를 그대로 쓴다. chunk 길이와 시간 오프셋을 읽을 때 `delta_timestamps` 로 자유롭게 정한다 |
+| 장점 | 영상 · 관측 · 레이블이 같은 카메라 타임스탬프를 기준으로 하므로 위상 오차가 없다. 원본 mp4 를 재인코딩하지 않는다. chunk 를 실제 타임스탬프 기준으로 미리 계산하므로 로더가 행을 이어 붙이며 생기는 레이블 밀림이 없다. 공백이 큰 에피소드도 그대로 쓸 수 있다 | 공식 형식이라 다른 도구 · 정책 구현 · Hugging Face Hub 와 바로 호환되고, 공식 로더와 시각화 도구를 그대로 쓴다. chunk 길이와 시간 오프셋을 읽을 때 `delta_timestamps` 로 자유롭게 정한다 |
 | 단점 | RDFP 전용 형식이라 읽으려면 `rdfp-train` 의 어댑터(`RdfpEpisodeDataset`)가 필요하다. `chunk_len` 상한 · Δ · 스텝 간격이 export 때 고정되어, 상한보다 긴 chunk 나 다른 Δ 가 필요하면 다시 export 한다 | 한 행 안에서 이미지가 최대 `max_skew_sec` 만큼 늦다(§4.4). 프레임 반복 · 누락이 생긴다(§4.3). 영상을 다시 인코딩한다. 시차 한도를 넘는 에피소드는 제외된다(Isaac 실측에서는 기본 한도 0.2 s 로 대부분 제외됐다). `lerobot==0.4.4` 가 설치된 파이썬이 필요하다 |
 | 쓰는 곳 | RDFP 의 ACT 학습 | 외부 도구와 데이터 교환, 다른 프레임워크 실험 |
 
@@ -329,8 +330,8 @@ export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 �
 |---|---|
 | signature | `export_lerobot_v3(conn, episode_ids: Sequence[int], *, out_dir: str, fps: int, max_skew_sec: float = 0.2, label: str = LABEL_PLAN, camera_topic: str = '', joint_topic: str = DEFAULT_JOINT_TOPIC, command_topic: str = DEFAULT_COMMAND_TOPIC, media_roots: Sequence[str] = (), repo_id: str = 'local/rdfp', skip_untrustworthy: bool = True) -> dict` |
 | 입력 검사 | 에피소드가 없거나, `fps` 가 1 ~ 120 밖이거나, `max_skew_sec` 가 유한한 양수가 아니면 DB 를 건드리기 전에 `ExportError` 를 낸다. 그다음 `lerobot` 을 import 하고, 없으면 `ExportError` 를 낸다 |
-| 수행 내용 | 에피소드마다 frame clock · 관절 · 레이블 · 그리퍼 데이터를 읽고, `grid_frames` 가 준 격자 시각마다 영상 프레임 · `observation.state` · `action` 을 만들어 `add_frame` 한다. 에피소드 끝에 `save_episode`, 모두 끝나면 `finalize` 하고 다시 읽어 검증한 뒤 manifest 를 쓰고 게시한다 |
-| 반환값 | `{'output': 출력 경로, 'kept': [채택 에피소드], 'excluded': [제외 항목], 'frames': 전체 프레임 수}`. 제외 항목은 사유에 따라 `{episode_id, reason: 'assumed_full_duration', count}` 또는 `{episode_id, reason: 'image_gap', skew_sec, at_sec}` 다 |
+| 수행 내용 | 에피소드마다 frame clock · 관절 · 레이블 · 그리퍼 데이터를 읽고, `grid_frames` 가 준 격자 timestamp마다 영상 프레임 · `observation.state` · `action` 을 만들어 `add_frame` 한다. 에피소드 끝에 `save_episode`, 모두 끝나면 `finalize` 하고 다시 읽어 검증한 뒤 manifest 를 쓰고 게시한다 |
+| 반환값 | `{'output': 출력 경로, 'kept': [채택 에피소드], 'excluded': [제외 항목], 'frames': 전체 프레임 수}`. 제외 항목은 사유에 따라 `{episode_id, reason: 'no_usable_operation'}`, `{episode_id, reason: 'mixed_command_sources', count}`, `{episode_id, reason: 'assumed_full_duration', count}` 또는 `{episode_id, reason: 'image_gap', skew_sec, at_sec}` 다 |
 | 실패 | 입력 조건과 격자 · 영상 · 품질 검사 실패에는 `ExportError` 를 쓴다. 보조 함수의 예외는 원래 형식 그대로 전달된다 — frame clock 은 `FrameClockError`, 관절 관측은 `ObservationError`, 레이블 생성은 `ValueError` 이고, DB 접근 · 영상 처리 · LeRobot API 의 예외도 마찬가지다. 어느 경우든 출력 경로로 게시되지 않는다. `export` 명령은 `ExportError` 를 메시지 한 줄로, 그 밖의 예외를 `export failed` 와 traceback 으로 기록하고 둘 다 종료 코드 1 을 낸다 |
 
 ### 5.2 `grid_frames`
@@ -338,7 +339,7 @@ export 가 영상을 격자 시각에 맞춰 다시 인코딩하므로, 만든 �
 | 항목 | 내용 |
 |---|---|
 | signature | `grid_frames(clock: FrameClock, fps: int, max_skew_sec: float) -> Iterator[tuple]` |
-| 수행 내용 | 격자 시각마다 `(stamp_ns, frame_index, skew_sec)` 를 낸다. `frame_index` 는 그 시각 이하의 가장 가까운 프레임의 원본 mp4 안 번호(`image_frames.frame_index`)이고, `skew_sec` 는 격자 시각과 그 프레임 타임스탬프의 차이(초)다 |
+| 수행 내용 | 격자 timestamp마다 `(stamp_ns, frame_index, skew_sec)` 를 낸다. `frame_index` 는 그 timestamp 이하의 가장 가까운 프레임의 원본 mp4 안 번호(`image_frames.frame_index`)이고, `skew_sec` 는 격자 timestamp와 그 프레임 타임스탬프의 차이(초)다 |
 | 예외 | 프레임 타임스탬프가 비었거나 엄격히 증가하지 않을 때 `ExportError`(데이터 손상이라 export 전체가 멈춘다). 시차가 `max_skew_sec` 를 넘을 때 `ImageGapError`(`ExportError` 의 하위 클래스) — `export_lerobot_v3` 가 잡아 그 에피소드만 제외한다 |
 
 ### 5.3 `_ForwardDecoder`
@@ -361,7 +362,7 @@ NPZ export 와 같은 함수를 쓰므로 관측과 레이블의 정의가 두 �
 | `load_gripper_width` · `load_gripper_commands` | `export/observation.py` | `(conn, episode_id: int)` | `gripper_states` 의 폭, `gripper_cmds` 의 심볼 시간열 |
 | `qpos` | `export/observation.py` | `qpos(joints: JointSeries, widths: GripperWidthSeries, t: float) -> tuple` | 팔 관절 선형 보간과 그리퍼 폭 최근접 값을 이은 관측 벡터 |
 | `GripperCommandSeries.one_hot` | `export/observation.py` | `one_hot(t: float) -> tuple` | `t` 이하의 마지막 그리퍼 명령을 `open` · `close` · `grasp` 순서의 one-hot 으로 |
-| `_build_label` | `export/writer.py` | `_build_label(conn, episode_id, clock, joints, *, label, arm_joints, command_topic)` | 레이블 함수(`PlanLabel` 또는 `CommandLabel`)와 `assumed_full_duration` 등 카운트를 만든다. 두 레이블 함수 모두 `at(τ)` 로 한 행을 준다 |
+| `_build_label` | `export/writer.py` | `_build_label(conn, episode_id, clock, joints, *, label, arm_joints, command_topic, servo_topic)` | `BuiltLabel` — 레이블 함수(`PlanLabel` 또는 `CommandLabel`)와 `assumed_full_duration` · `usable_operations` · `cross_source_overlap` 등 카운트를 만든다. 관절-계획은 R1 · R2 연산에 servo 설정값 스트림 연산을 합친다. 두 레이블 함수 모두 `at(τ)` 로 한 행을 준다 |
 | `default_arm_joints` | `export/writer.py` | `default_arm_joints(conn, episode_id: int, *, label: str, command_topic: str = DEFAULT_COMMAND_TOPIC) -> tuple` | 행동 채널에서 팔 관절 순서를 얻는다. 관절-계획인데 `motion_trajectories` 가 없으면 `ExportError` |
 | `resolve_media` | `export/writer.py` | `resolve_media(mp4_path: str, roots: Sequence[str]) -> str` | `image_streams.mp4_path` 를 `recordings_dir` · `output_mp4_dir` 아래에서 찾는다. 없으면 `ExportError('mp4 not found …')` |
 | `episode_backend` | `export/dataset_meta.py` | `episode_backend(conn, episode_id: int) -> Optional[str]` | `sessions.metadata` 의 `backend`. 지금은 기록되지 않아 `None` 이다 |
@@ -373,7 +374,7 @@ NPZ export 와 같은 함수를 쓰므로 관측과 레이블의 정의가 두 �
 | API | 쓰는 방식 |
 |---|---|
 | `LeRobotDataset.create(repo_id, fps, features, root, robot_type, use_videos)` | 첫 채택 에피소드에서 한 번 만든다. `root`(임시 디렉터리 아래 `dataset/`)는 존재하지 않는 디렉터리여야 한다. `vcodec` · `tolerance_s` 는 넘기지 않아 기본값(`libsvtav1` · `1e-4`)이다 |
-| `add_frame(frame: dict)` | 격자 시각마다 `observation.state` · `action` · 영상 배열(RGB `uint8`) · `task` 를 넣는다. `timestamp` 는 주지 않아 writer 가 `frame_index / fps` 로 채운다 |
+| `add_frame(frame: dict)` | 격자 timestamp마다 `observation.state` · `action` · 영상 배열(RGB `uint8`) · `task` 를 넣는다. `timestamp` 는 주지 않아 writer 가 `frame_index / fps` 로 채운다 |
 | `save_episode()` | 에피소드 하나를 데이터 · 영상 파일에 기록한다. 이때 영상을 인코딩하고, 에피소드 통계를 계산해 `meta/stats.json` 에 합친다 |
 | `finalize()` | 데이터 · 메타데이터 parquet writer 를 닫는다. 호출하지 않으면 parquet footer 가 없어 데이터셋을 읽을 수 없다 |
 | `LeRobotDataset(repo_id, root=..., video_backend='pyav')` | 검증을 위해 다시 연다 |
@@ -413,7 +414,7 @@ with psycopg.connect(os.environ['RDFP_DB_DSN']) as conn:
 
 | 실측 | 고르는 방법 |
 |---|---|
-| `max` 가 `max_skew_sec` 보다 크다 | 허용 시차를 넘을 가능성이 있다. 실제 제외 여부는 선택한 FPS 의 각 격자 시각에서 계산한 시차로 정해지므로, 예를 들어 프레임 타임스탬프가 0 s · 0.21 s 이고 10 FPS · 한도 0.2 s 이면 격자 시차가 0 · 0.1 · 0.2 s 라 통과한다. 넘는 에피소드는 `image_gap` 으로 제외되므로, 그 에피소드가 필요하면 한도를 올린다 |
+| `max` 가 `max_skew_sec` 보다 크다 | 허용 시차를 넘을 가능성이 있다. 실제 제외 여부는 선택한 FPS 의 각 격자 timestamp에서 계산한 시차로 정해지므로, 예를 들어 프레임 타임스탬프가 0 s · 0.21 s 이고 10 FPS · 한도 0.2 s 이면 격자 시차가 0 · 0.1 · 0.2 s 라 통과한다. 넘는 에피소드는 `image_gap` 으로 제외되므로, 그 에피소드가 필요하면 한도를 올린다 |
 | `hz` 가 fps 보다 한참 낮다 | 같은 프레임이 여러 행에 반복된다. fps 를 실측 주기에 가깝게 낮춘다 |
 | 학습 쪽 chunk 설계 | 행동 간격은 `1/fps` 의 정수배로 지정해야 한다. 예를 들어 100 ms 간격은 10 FPS 에서 한 행, 50 FPS 에서 다섯 행 간격으로 표현할 수 있다 |
 
@@ -439,13 +440,13 @@ PYTHONPATH=src/rdfp ~/development/rdfp/rdfp-train/.venv/bin/python \
 | `--out` | (필수) | 출력 경로. 없거나 비어 있어야 한다 |
 | `--format` | `npz` | `lerobot_v3` 로 LeRobot 데이터셋을 만든다 |
 | `--fps` | 10 | 격자 fps (1 ~ 120) |
-| `--max-skew-sec` | 0.2 | 격자 시각과 영상 프레임의 최대 시차 |
+| `--max-skew-sec` | 0.2 | 격자 timestamp와 영상 프레임의 최대 시차 |
 | `--label` | `joint_plan` | `joint_plan`(관절-계획) 또는 `joint_command`(관절-명령) |
 | `--episodes` | `image_streams` 가 있는 에피소드 전부 | 예: `1-3,7` |
 | `--camera-topic` | (자동) | 카메라가 여럿이면 필수 |
 | `--joint-topic` | `/joint_states` | 팔 관측 토픽 |
 | `--command-topic` | `/target_joint_cmds` | 관절-명령 레이블과 그 관절 순서를 읽는 토픽 |
-| `--keep-untrustworthy` | 꺼짐 | 정상 종료를 가정한 에피소드도 넣는다 |
+| `--keep-untrustworthy` | 꺼짐 | 연산이 없거나 정상 종료를 가정한 에피소드도 넣는다 |
 | `--log-level` | `info` | 로그 수준 |
 
 성공하면 `<채택 수> episode(s), <프레임 수> frame(s) -> <출력 경로> (LeRobot v3 @ <fps> fps)` 를 출력하고, 제외한 에피소드를 `excluded: episode <id> (<이유>)` 로 한 줄씩 보여 준다. `--chunk-len` · `--delta-sec` · `--step-sec` · `--copy-media` · `--arm-joints` 는 NPZ 전용이라 이 형식에서는 넘겨도 쓰지 않는다 — 관절 순서는 항상 `default_arm_joints` 가 정한다.
@@ -470,7 +471,7 @@ sample = ds[0]
 print(sample['observation.state'].shape, sample['action'].shape, sample['action_is_pad'].sum())
 ```
 
-위 예의 `(j + 1) / FPS` 는 NPZ 의 기본 시간 설정인 Δ = 0.1 s, step = 0.1 s 와 같은 상대 시각을 요청한 것이다. 다만 샘플 기준 시각이 다르므로(NPZ 는 실제 카메라 stamp, 이 데이터셋은 격자 시각) 값이 일치한다는 뜻은 아니다. 또한 저장된 격자의 마지막 시각은 마지막 카메라 프레임까지라 원래 에피소드 종료 시각보다 이를 수 있으므로, 같은 상대 시각을 요청해도 NPZ 와 패딩 마스크가 달라질 수 있다. 현재 행부터 시작하려면 `j / FPS` 를 쓴다. 영상 key 를 `delta_timestamps` 에 넣지 않았으므로 `observation.images.camera` 는 현재 행의 프레임 한 장이다.
+위 예의 `(j + 1) / FPS` 는 NPZ 의 기본 시간 설정인 Δ = 0.1 s, step = 0.1 s 와 같은 상대 시간을 요청한 것이다. 다만 샘플 기준 timestamp가 다르므로(NPZ 는 실제 카메라 stamp, 이 데이터셋은 격자 timestamp) 값이 일치한다는 뜻은 아니다. 또한 저장된 격자의 마지막 timestamp는 마지막 카메라 프레임까지라 원래 에피소드 종료 timestamp보다 이를 수 있으므로, 같은 상대 시간을 요청해도 NPZ 와 패딩 마스크가 달라질 수 있다. 현재 행부터 시작하려면 `j / FPS` 를 쓴다. 영상 key 를 `delta_timestamps` 에 넣지 않았으므로 `observation.images.camera` 는 현재 행의 프레임 한 장이다.
 
 ### 6.6 manifest 확인
 
@@ -486,12 +487,12 @@ jq '.episodes[] | {source_episode_id, episode_index, frames, repeated_frames, ma
 | 항목 | 내용 |
 |---|---|
 | `format` · `media_root` · `dataset_dir` | `lerobot_v3` · `dataset` · `dataset` — 데이터셋 루트가 출력 경로 아래 `dataset/` 이다 |
-| `requested_episodes` · `kept_episodes` · `excluded` | 요청 · 채택 · 제외 에피소드. `excluded` 항목은 `{episode_id, reason: 'assumed_full_duration', count}` 또는 `{episode_id, reason: 'image_gap', skew_sec, at_sec}` 다 |
+| `requested_episodes` · `kept_episodes` · `excluded` | 요청 · 채택 · 제외 에피소드. `excluded` 항목은 `{episode_id, reason: 'no_usable_operation'}`, `{episode_id, reason: 'mixed_command_sources', count}`, `{episode_id, reason: 'assumed_full_duration', count}` 또는 `{episode_id, reason: 'image_gap', skew_sec, at_sec}` 다 |
 | `files` | 출력 경로 기준 상대 경로별 sha256 (`manifest.json` 자신은 빠진다) |
 | `fps` · `max_skew_sec` · `label` · `camera_topic` · `arm_joints` · `gripper_symbols` | 재샘플 조건과 벡터 구성 |
 | `source_episode_id` · `episode_index` | DB 에피소드 id 와 LeRobot 에피소드 번호의 대응 |
 | `first_index` · `frames` | 그 에피소드가 차지하는 전체 행 범위 |
-| `origin_ns` | 첫 격자 시각(원래 시계 기준). LeRobot 의 `timestamp` 0 이 이 시각이다 |
+| `origin_ns` | 첫 격자 timestamp(원래 시계 기준). LeRobot 의 `timestamp` 0 이 이 timestamp이다 |
 | `repeated_frames` · `max_image_skew_sec` | 같은 프레임 반복 수와 최대 시차. 위상 오차의 크기를 보여 준다 |
 | `lerobot_version` · `resampling` · `action_meaning` | 만든 환경과 재샘플 규칙 |
 | `version` · `created_at` | manifest 형식 버전(1)과 작성 타임스탬프(UTC, ISO 8601) |
@@ -507,15 +508,15 @@ jq '.episodes[] | {source_episode_id, episode_index, frames, repeated_frames, ma
 | ``LeRobot v3 export needs `lerobot==0.4.4` `` | 실행한 파이썬에 lerobot 이 있는가 | §6.1 의 별도 파이썬 환경에서 실행한다 |
 | `ModuleNotFoundError: No module named 'psycopg'` | lerobot 환경에 `psycopg` 를 더했는가. `export_cmd` 를 import 하는 단계에서 멈춘다 | 그 venv 에 `psycopg` 를 넣는다(§6.1) |
 | `No interpreter found at path ~/…` | `RDFP_LEROBOT_PYTHON` 에 `~` 를 따옴표 안에 썼는가 | `$HOME` 으로 확장한 경로를 쓴다(§6.1) |
-| 출력에 `excluded: episode <id> (image_gap)` 가 있다 | 그 에피소드에 `max_skew_sec` 보다 긴 영상 공백이 있다. manifest 의 `skew_sec` 는 격자 시각과 선택 프레임 사이의 차이이고 `at_sec` 는 격자 시작부터의 경과 시간이다. 나머지 에피소드는 정상으로 내보내졌다 | 그 에피소드가 필요하면 `--max-skew-sec` 를 올린다. 한도를 올리면 그만큼 위상 오차를 받아들이는 것이다 |
+| 출력에 `excluded: episode <id> (image_gap)` 가 있다 | 그 에피소드에 `max_skew_sec` 보다 긴 영상 공백이 있다. manifest 의 `skew_sec` 는 격자 timestamp와 선택 프레임 사이의 차이이고 `at_sec` 는 격자 시작부터의 경과 시간이다. 나머지 에피소드는 정상으로 내보내졌다 | 그 에피소드가 필요하면 `--max-skew-sec` 를 올린다. 한도를 올리면 그만큼 위상 오차를 받아들이는 것이다 |
 | `joint_command label: do not mix backends` | 관절-명령 레이블로 서로 다른 백엔드의 에피소드를 골랐는가. 관절-명령은 백엔드별 보간 방식과 보상 설정의 영향을 받는다(펑션베이도 scene 에 따라 중력 보상 오프셋이 포함될 수 있다). 에피소드 metadata 에 `backend` 가 기록되지 않아 지금은 이 메시지가 나오지 않으므로(§4.6), 메시지가 없어도 섞였을 수 있다 | 백엔드별로 나눠 export 하거나 관절-계획 레이블을 쓴다. 관절-계획도 관절 구성과 순서는 같아야 한다 |
 | `arm joints differ from episode <id>` | 에피소드마다 행동 채널의 관절 순서가 같은가 | 관절 구성이 같은 에피소드끼리 export 한다 |
 | `has no motion_trajectories to take the arm joint order from; pass arm_joints explicitly (--arm-joints)` | 관절-계획 레이블인데 그 에피소드에 실행 궤적(R1)이 적재되지 않았는가. 이 형식은 `--arm-joints` 를 쓰지 않으므로 메시지의 안내대로 해도 풀리지 않는다 | 그 에피소드를 빼거나 `--label joint_command` 를 쓴다 |
 | `has N cameras …; pass topic= to choose the frame clock` (`FrameClockError`) | 에피소드에 카메라가 여럿인가 | `--camera-topic` 을 준다 |
-| `non-finite state/action at t=…` | 그 시각에 그리퍼 폭이나 관절 관측이 비어 있는가. `gripper_states` 행이 없는 에피소드는 항상 여기 걸린다 | 해당 에피소드의 적재 상태를 확인하거나 에피소드를 뺀다 |
+| `non-finite state/action at t=…` | 그 timestamp에 그리퍼 폭이나 관절 관측이 비어 있는가. `gripper_states` 행이 없는 에피소드는 항상 여기 걸린다 | 해당 에피소드의 적재 상태를 확인하거나 에피소드를 뺀다 |
 | `no frames on the <fps> fps grid` | 에피소드 구간과 카메라 프레임 구간이 겹치는가(§4.2) | 그 에피소드의 `image_frames` 와 에피소드 경계를 확인하거나 에피소드를 뺀다 |
 | `video ended before frame <n>` | 원본 mp4 의 실제 프레임 수가 `image_frames` 의 `frame_index` 보다 적은가 | 레코더 mp4 와 sidecar 를 확인하고 그 에피소드를 다시 적재하거나 뺀다 |
-| `nothing to export after quality checks` | 고른 에피소드가 모두 정상 종료 가정(`assumed_full_duration`) 또는 영상 공백(`image_gap`)으로 제외됐는가 | 출력의 `excluded` 이유를 확인한다. `assumed_full_duration` 이면 `--keep-untrustworthy` 로 포함하고, `image_gap` 이면 `--max-skew-sec` 를 올린다 |
+| `nothing to export after quality checks` | 고른 에피소드가 모두 연산 없음(`no_usable_operation`) · 정상 종료 가정(`assumed_full_duration`) · 영상 공백(`image_gap`)으로 제외됐는가 | 출력의 `excluded` 이유를 확인한다. `assumed_full_duration` 이면 `--keep-untrustworthy` 로 포함하고, `image_gap` 이면 `--max-skew-sec` 를 올린다 |
 | `mp4 not found` | `dataset_config.yaml` 의 영상 루트(`recordings_dir` · `output_mp4_dir`)와 mp4 위치가 맞는가 | 설정을 고치거나 mp4 를 제자리에 둔다 |
 | `output directory is not empty` · `output path exists and is not a directory` | 출력 경로에 이전 결과나 파일이 있는가 | 기존 결과를 지우거나 새 경로를 준다 |
 | `export failed` 와 traceback | `ExportError` 가 아닌 예외(관측 · 레이블 · DB · 영상 · LeRobot)인가(§5.1) | traceback 의 마지막 메시지를 보고 해당 에피소드의 적재 상태를 확인한다 |

@@ -232,7 +232,7 @@ sequenceDiagram
 └── <file_prefix>_<start_ts>_metadata.json   ← recording metadata
 ```
 
-**`<start_ts>` 는 에피소드 시작 시각이다 — 파일은 에피소드마다 하나씩 생긴다.**
+**`<start_ts>` 는 에피소드 시작 timestamp이다 — 파일은 에피소드마다 하나씩 생긴다.**
 한 세션 안에서 `start_episode` ↔ `stop_episode` 가 반복되므로 세션 하나가 여러
 파일을 남긴다.
 

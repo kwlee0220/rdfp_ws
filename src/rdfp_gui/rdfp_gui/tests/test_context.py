@@ -1,4 +1,4 @@
-"""앱 컨텍스트 — 설정 로드 · DSN 가리기 · 시각 표기 (Qt 없음)."""
+"""앱 컨텍스트 — 설정 로드 · DSN 가리기 · 시간 표기 (Qt 없음)."""
 
 from __future__ import annotations
 

@@ -1,10 +1,24 @@
 """Replay 제어용 GUI 노드.
 
 dataset DB 에 적재된 에피소드 목록을 표시하고, 사용자가 선택한 에피소드의
-지정 토픽들을 원본 타이밍으로 재발행한다. ``/camera/image_raw`` 토픽을
-GUI 영역에 실시간 표시하여 재생 상황을 시각적으로 확인할 수 있다.
+지정 토픽들을 원본 타이밍으로 재발행한다. 평소에는 라이브 카메라 토픽(``image_topic``)을,
+**재생 중에는 녹화 영상(mp4)을** GUI 영역에 표시한다.
 "초기화" 버튼은 ``MoveGroupClient.move_to_named_target_async`` 를 호출해
 SRDF 의 named target (예: ``ready``) 으로 로봇을 이동시킨다.
+
+시뮬레이터 재생 (펑션베이 · Isaac):
+    * "Arm source" 가 팔을 무엇으로 몰지 정한다 — ``off``(토픽을 그대로 발행, 옛 동작) ·
+      ``measured``(``/joint_states`` 를 골랐을 때 그 실측값) · ``plan``(관절-계획 ``plan(τ)`` —
+      학습 레이블과 같은 함수를 50 Hz 로 평가, ``PlanReplayer`` — servo 설정값 스트림
+      ``/servo_setpoints`` 가 있으면 그 연산도 포함한다) · ``plan-exec``(연산마다 실행
+      궤적(L2)을 수집 때의 실행기 — 펑션베이 스트리머 · Isaac JTC — 에 통째로,
+      ``PlanExecReplayer``). 어느 쪽이든 라이브
+      ``/joint_states`` 에 섞지 않고 **백엔드의 arm 명령 채널**로 보낸다
+      (``robot_control.moveit.joint_command_sink``). "Move to start pose" 가 켜져 있으면
+      재생 전에 MoveGroup 으로 첫 명령 자세까지 옮긴다 — 안 옮기면 첫 명령이 현재
+      자세에서 녹화 자세로 순간 이동을 요구한다.
+    * 카메라는 ``/replay/<녹화 토픽>`` 로 낸다 (``replay_routing.replay_image_topic``) —
+      녹화 토픽 이름 그대로 내면 라이브 시뮬레이터 카메라와 겹친다.
 
 스레딩 모델:
     * tkinter mainloop 은 메인 스레드.
@@ -16,7 +30,7 @@ SRDF 의 named target (예: ``ready``) 으로 로봇을 이동시킨다.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import argparse
 import base64
@@ -44,13 +58,23 @@ from rdfp.dataset.cli_common import load_dataset_or_fail
 from rdfp.dataset.db.connection import open_connection
 from rdfp.dataset.db.image_message_reader import is_image_topic_in_db
 from rdfp.dataset.db.mp4_image_replayer import Mp4ImageReplayer
+from rdfp.dataset.db.plan_replayer import PlanExecReplayer, PlanReplayer, describe_stats
 from rdfp.dataset.db.registry import (
     IMAGE_MESSAGE_TYPES, MESSAGE_TYPE_REGISTRY, resolve_message_type,
 )
 from rdfp.dataset.db.topic_message_replayer import TopicMessageReplayer
+from rdfp.dataset.replay_routing import (
+    ARM_SOURCE_MEASURED, ARM_SOURCE_OFF, ARM_SOURCE_PLAN, ARM_SOURCE_PLAN_EXEC, ARM_SOURCES,
+    DEFAULT_REPLAY_IMAGE_PREFIX, JOINT_STATES_TOPIC, arm_from_plan, arm_is_driven, joint_goal,
+    replay_image_topic, to_bgr)
 from robot_control.backend_profiles import canonical_backend
 from robot_control.moveit import backends, create_move_group_client
+from robot_control.moveit.joint_command_sink import JointCommandSink
+from robot_control.moveit.trajectory_runner import JointTrajectoryRunner
 from robot_control.moveit.servo_client import ServoClient
+
+#: 관절-계획 재생기 둘 — 수명주기 · ``start_positions`` · ``joint_names`` 가 같다.
+_AnyPlanReplayer = Union[PlanReplayer, PlanExecReplayer]
 
 
 _DEFAULT_IMAGE_TOPIC = '/camera/image_raw'
@@ -69,6 +93,9 @@ _LEFT_PANEL_WIDTH = 460
 # 부드럽게 흐르도록 한다.
 _REPLAY_START_DELAY_SEC = 2.0
 
+# 시작 자세로 옮기는 데 허용할 시간 (초). 계획 + 실행 전체다.
+_MOVE_TO_START_TIMEOUT_SEC = 60.0
+
 
 # ---------------------------------------------------------------------------
 # ROS 2 노드.
@@ -86,7 +113,10 @@ class ReplayControlNode(Node):
         # **기본값이 없다.** 어느 스택에 붙는지는 사람이 안다 — 짐작하게 두면 틀린
         # 짐작이 조용히 통과하고, 증상은 "'위치 초기화' 가 안 먹는다" 로만 보인다.
         self.declare_parameter('backend', Parameter.Type.STRING)
+        # 재생 카메라를 낼 접두사. 빈 문자열이면 녹화 토픽 이름 그대로 낸다(옛 동작).
+        self.declare_parameter('replay_image_prefix', DEFAULT_REPLAY_IMAGE_PREFIX)
         self._image_topic: str = self.get_parameter('image_topic').value
+        self._replay_image_prefix: str = str(self.get_parameter('replay_image_prefix').value)
         self._init_named_target: str = self.get_parameter('init_named_target').value
         self._backend: str = self._require_backend()
 
@@ -100,6 +130,9 @@ class ReplayControlNode(Node):
         self._bridge = CvBridge()
         self._latest_frame_lock = threading.Lock()
         self._latest_frame_bgr: Optional[np.ndarray] = None
+        # 'live' 면 image_topic 구독, 'replay' 면 재생 중인 mp4 프레임을 표시한다.
+        self._display_source: str = 'live'
+        self._display_topic: str = ''
         self._cv_bridge_fail_logged: set[str] = set()
 
         self._image_sub = self.create_subscription(
@@ -116,6 +149,10 @@ class ReplayControlNode(Node):
         # service client 등 상태를 들고 있으므로 인스턴스 자체는 한 번만 만들고
         # 재사용한다.
         self._servo_client: ServoClient = ServoClient.create(self)
+
+        # --- 관절 재생 채널. 처음 쓸 때 만든다 (중력 보상 모델을 읽는 데 시간이 든다).
+        self._arm_sink: Optional[JointCommandSink] = None
+        self._arm_runner: Optional[JointTrajectoryRunner] = None
 
         # --- replay worker 상태 ---
         self._replay_thread: Optional[threading.Thread] = None
@@ -165,7 +202,27 @@ class ReplayControlNode(Node):
                 )
             return
         with self._latest_frame_lock:
+            if self._display_source != 'live':
+                return   # 재생 영상을 보여 주는 동안 라이브 프레임이 끼어들지 않게 한다
             self._latest_frame_bgr = frame
+
+    def _on_replay_frame(self, pixels: np.ndarray, pixel_format: str) -> None:
+        """재생 프레임을 화면 버퍼에 넣는다 (``Mp4ImageReplayer`` 발행 스레드에서 불린다)."""
+        frame = to_bgr(pixels, pixel_format)
+        with self._latest_frame_lock:
+            self._latest_frame_bgr = frame
+
+    def _set_display(self, source: str, topic: str = '') -> None:
+        with self._latest_frame_lock:
+            self._display_source = source
+            self._display_topic = topic
+
+    def display_label(self) -> str:
+        """화면 제목 — 지금 무엇을 보여 주는가."""
+        with self._latest_frame_lock:
+            if self._display_source == 'replay':
+                return f'Camera (replay: {self._display_topic})'
+        return f'Camera (live: {self._image_topic})'
 
     def get_latest_frame(self) -> Optional[np.ndarray]:
         """최신 BGR 프레임의 사본을 반환한다 (없으면 None)."""
@@ -204,12 +261,16 @@ class ReplayControlNode(Node):
         result: list[str] = []
         with open_connection(self._cfg.db) as conn:
             with conn.cursor() as cur:
+                # 레코더 mp4 는 받은 토픽 타입(펑션베이는 CompressedImage)으로 등록되므로
+                # 타입만이 아니라 image_streams 행이 있는지도 본다.
                 cur.execute(
-                    'SELECT topic_name, topic_type FROM topics ORDER BY topic_name'
+                    'SELECT t.topic_name, t.topic_type, EXISTS ('
+                    '  SELECT 1 FROM image_streams s WHERE s.topic_id = t.id) '
+                    'FROM topics t ORDER BY t.topic_name'
                 )
-                for topic_name, topic_type in cur.fetchall():
+                for topic_name, topic_type, has_mp4 in cur.fetchall():
                     if (resolve_message_type(topic_type) is not None
-                            or topic_type in IMAGE_MESSAGE_TYPES):
+                            or topic_type in IMAGE_MESSAGE_TYPES or has_mp4):
                         result.append(str(topic_name))
             conn.rollback()
         return result
@@ -319,12 +380,20 @@ class ReplayControlNode(Node):
     def is_replay_running(self) -> bool:
         return self._replay_thread is not None and self._replay_thread.is_alive()
 
-    def start_replay(self, episode_id: int, topics: list[str]) -> None:
+    def start_replay(self, episode_id: int, topics: list[str], *,
+                     arm_source: str = ARM_SOURCE_MEASURED, move_to_start: bool = True) -> None:
         """worker 스레드를 띄워 비동기로 replay 를 시작한다 (즉시 반환).
 
         실제 DB 조회 / mp4 디코딩 / publish 모두 worker 스레드에서 수행된다.
         본 메서드는 기본적인 인자 검증만 하고 즉시 반환하므로, GUI 메인
         스레드는 무거운 이미지 디코딩에 의해 블록되지 않는다.
+
+        Args:
+            episode_id: ``sessions.id``.
+            topics: 재생할 토픽.
+            arm_source: ``off`` · ``measured`` · ``plan`` · ``plan-exec``
+                (``replay_routing.ARM_SOURCES``).
+            move_to_start: 팔을 몰 때 재생 전에 첫 명령 자세로 옮긴다.
 
         Raises:
             RuntimeError: 다른 replay 가 이미 실행 중일 때.
@@ -332,7 +401,10 @@ class ReplayControlNode(Node):
         """
         if self.is_replay_running():
             raise RuntimeError('replay is already running')
-        if not topics:
+        if arm_source not in ARM_SOURCES:
+            raise ValueError(f'arm_source must be one of {list(ARM_SOURCES)}, got {arm_source!r}')
+        # 관절-계획은 토픽이 아니라 DB 의 실행 궤적에서 오므로 토픽 없이도 돈다.
+        if not topics and not arm_from_plan(arm_source):
             raise ValueError('no topics selected for replay')
 
         self._replay_stop_event = threading.Event()
@@ -341,7 +413,7 @@ class ReplayControlNode(Node):
         )
         self._replay_thread = threading.Thread(
             target=self._replay_worker,
-            args=(episode_id, list(topics), self._replay_stop_event),
+            args=(episode_id, list(topics), self._replay_stop_event, arm_source, move_to_start),
             name='replay-worker',
             daemon=True,
         )
@@ -413,7 +485,8 @@ class ReplayControlNode(Node):
             )
 
     def _replay_worker(self, episode_id: int, topics: list[str],
-                       stop_event: threading.Event) -> None:
+                       stop_event: threading.Event, arm_source: str = ARM_SOURCE_MEASURED,
+                       move_to_start: bool = True) -> None:
         """워커 스레드: replayer 구성 → servo → start → 모니터링.
 
         본 스레드는 다음을 수행한다:
@@ -431,11 +504,12 @@ class ReplayControlNode(Node):
         """
         image_replayers: list[Mp4ImageReplayer] = []
         msg_replayer: Optional[TopicMessageReplayer] = None
+        plan_replayer: Optional[_AnyPlanReplayer] = None
         try:
             # 1) replayer 구성.
             try:
-                image_replayers, msg_replayer = self._build_replayers(
-                    episode_id, topics)
+                image_replayers, msg_replayer, plan_replayer = self._build_replayers(
+                    episode_id, topics, arm_source=arm_source)
             except ValueError as exc:
                 self.get_logger().error(f'failed to build replayers: {exc}')
                 self._set_replay_status('error', str(exc))
@@ -448,6 +522,8 @@ class ReplayControlNode(Node):
             all_replayers: list[Any] = list(image_replayers)
             if msg_replayer is not None:
                 all_replayers.append(msg_replayer)
+            if plan_replayer is not None:
+                all_replayers.append(plan_replayer)
             if not all_replayers:
                 msg = (f'episode {episode_id} has no replayable replayers '
                        f'for topics {topics}')
@@ -457,14 +533,30 @@ class ReplayControlNode(Node):
 
             self.get_logger().info(
                 f'replaying episode {episode_id}: {len(image_replayers)} image '
-                f'replayer(s) + {1 if msg_replayer else 0} message replayer; '
+                f'replayer(s) + {1 if msg_replayer else 0} message replayer + '
+                f'{1 if plan_replayer else 0} plan replayer; '
                 f'expected_count_total={self._sum_expected(all_replayers)}'
             )
 
-            # 2) servo 기동 (실패 시 경고만 남기고 계속).
-            self._ensure_servo_started(timeout_sec=5.0)
+            # 2) 팔을 몰면 먼저 첫 명령 자세로 옮긴다.
+            arm_driven = plan_replayer is not None or (
+                arm_is_driven(arm_source, topics) and msg_replayer is not None
+                and JOINT_STATES_TOPIC in msg_replayer.topic_names)
+            if arm_driven and move_to_start:
+                goal = self._start_goal(msg_replayer, plan_replayer)
+                if not self._move_to_episode_start(goal, stop_event):
+                    return
 
-            # 3) anchor 계산 + 모든 replayer 동시 start.
+            # 3) servo 기동 (실패 시 경고만 남기고 계속). 관절로 팔을 몰 때는 켜지 않는다 —
+            #    servo 는 명령이 없어도 팔을 끌고 가며 같은 컨트롤러를 두고 싸운다.
+            if not arm_driven:
+                self._ensure_servo_started(timeout_sec=5.0)
+
+            # 재생 영상을 화면에 — 첫 이미지 replayer 의 프레임을 보여 준다.
+            if image_replayers:
+                self._set_display('replay', image_replayers[0].topic_name)
+
+            # 4) anchor 계산 + 모든 replayer 동시 start.
             first_history_time = self._earliest_stamp(all_replayers)
             start_time = (self.get_clock().now()
                           + Duration(seconds=_REPLAY_START_DELAY_SEC)).to_msg()
@@ -480,16 +572,25 @@ class ReplayControlNode(Node):
             self._set_replay_status(
                 'running', f'episode={episode_id}, replayers={len(all_replayers)}')
 
-            # 4) 모니터링 — 모든 replayer 가 종료할 때까지 0.2 초 단위로 polling.
+            # 5) 모니터링 — 모든 replayer 가 종료할 때까지 0.2 초 단위로 polling.
             while any(r.is_running for r in all_replayers):
                 if stop_event.wait(timeout=0.2):
                     for r in all_replayers:
                         r.stop()
                     break
 
-            # 모든 워커가 자연 종료했더라도 join 으로 race 차단.
+            # 모든 워커가 자연 종료했더라도 join 으로 race 차단. join 은 워커가 남긴 예외를
+            # 다시 던진다 — 관절 sink 가 거부한 경우(팔 관절 누락 등)가 여기서 드러난다.
+            errors = [r.error for r in all_replayers if r.error is not None]
             for r in all_replayers:
-                r.join(timeout=2.0)
+                try:
+                    r.join(timeout=2.0)
+                except Exception:   # noqa: BLE001 — 아래 errors 로 보고한다
+                    pass
+            if errors:
+                self._set_replay_status('error', f'replay worker failed: {errors[0]}')
+                self.get_logger().error(f'replay worker failed: {errors[0]}')
+                return
 
             published = sum(r.published_count for r in all_replayers)
             per_replayer = ', '.join(
@@ -511,6 +612,7 @@ class ReplayControlNode(Node):
             self.get_logger().exception('replay worker crashed')
             self._set_replay_status('error', str(exc))
         finally:
+            self._set_display('live')
             # 모든 replayer close — publisher destroy 포함 (누수 방지).
             for r in image_replayers:
                 try:
@@ -523,12 +625,22 @@ class ReplayControlNode(Node):
                     msg_replayer.close()
                 except Exception:   # noqa: BLE001
                     self.get_logger().exception('msg replayer close failed')
+            if plan_replayer is not None:
+                plan_replayer.close()
 
     def _build_replayers(self, episode_id: int,
-                         topics: list[str]
-                         ) -> tuple[list[Mp4ImageReplayer],
-                                    Optional[TopicMessageReplayer]]:
+                         topics: list[str], *, arm_source: str = ARM_SOURCE_MEASURED
+                         ) -> tuple[list[Mp4ImageReplayer], Optional[TopicMessageReplayer],
+                                    Optional[_AnyPlanReplayer]]:
         """토픽을 이미지/비이미지로 분류해 각각 replayer 를 만든다.
+
+        이미지는 ``replay_image_prefix`` 아래 이름으로 내고 프레임을 화면에도 넘긴다.
+        ``arm_source`` 가 ``measured`` 면 ``/joint_states`` 를 발행하지 않고 arm 명령 sink 로
+        돌린다. ``plan`` 이면 ``PlanReplayer``, ``plan-exec`` 면 ``PlanExecReplayer`` 가 팔을
+        몰고, ``/joint_states`` 는 골랐더라도
+        **재생하지 않는다** — 그대로 내면 라이브 상태를 망치고, sink 로 보내면 두 출처가
+        같은 채널을 두고 싸운다. 관절-계획을 만들 수 없으면(실행 궤적 없음) ValueError 다 —
+        팔 없이 영상만 도는 재생을 조용히 시작하지 않는다.
 
         episode 미존재는 ValueError. 개별 토픽 실패 (빈 source / mp4 미존재 /
         binding 미등록 등) 는 warning 후 skip 하여 부분 성공을 허용한다.
@@ -552,29 +664,129 @@ class ReplayControlNode(Node):
                             'neither recordings_dir nor output_mp4_dir is set')
                         continue
                     try:
+                        out_topic = replay_image_topic(topic, self._replay_image_prefix)
                         r = Mp4ImageReplayer(
                             self, conn, episode_id=episode_id,
-                            topic_name=topic, mp4_root=mp4_roots)
+                            topic_name=topic, mp4_root=mp4_roots,
+                            output_topic=out_topic, frame_callback=self._on_replay_frame)
                         image_replayers.append(r)
+                        self.get_logger().info(f'image {topic} -> {out_topic}')
                     except (ValueError, RuntimeError) as e:
                         self.get_logger().warning(
                             f'skip image topic {topic}: {e}')
                 else:
                     msg_topics.append(topic)
 
-            # 2) 비이미지 토픽들은 모아서 TopicMessageReplayer 1 개.
+            # 2) 관절-계획 — 실행 궤적에서 팔 명령을 만든다.
+            plan_replayer: Optional[_AnyPlanReplayer] = None
+            if arm_from_plan(arm_source):
+                if JOINT_STATES_TOPIC in msg_topics:
+                    msg_topics.remove(JOINT_STATES_TOPIC)
+                    self.get_logger().warning(
+                        f'{JOINT_STATES_TOPIC} is not replayed while the arm follows the plan')
+                if arm_source == ARM_SOURCE_PLAN_EXEC:
+                    runner = self._get_arm_runner()
+                    plan_replayer = PlanExecReplayer(self, conn, episode_id, runner)
+                    route = (f'{runner.topic} ({runner.mode}, publish_rate={runner.publish_rate}, '
+                             f'gravity_compensated={runner.gravity_compensated})')
+                else:
+                    sink = self._get_arm_sink()
+                    plan_replayer = PlanReplayer(self, conn, episode_id, sink.send)
+                    route = (f'{sink.topic} ({sink.mode}, '
+                             f'gravity_compensated={sink.gravity_compensated})')
+                self.get_logger().info(
+                    f'{arm_source} -> {route}, backend={self._backend}: '
+                    f'{describe_stats(plan_replayer.stats, plan_replayer.source_counts)}')
+                for note in plan_replayer.stats.notes:
+                    self.get_logger().warning(f'{arm_source}: {note}')
+
+            # 3) 비이미지 토픽들은 모아서 TopicMessageReplayer 1 개.
             msg_replayer: Optional[TopicMessageReplayer] = None
+            sinks = {}
+            if arm_source == ARM_SOURCE_MEASURED and JOINT_STATES_TOPIC in msg_topics:
+                sink = self._get_arm_sink()
+                sinks[JOINT_STATES_TOPIC] = sink.send_joint_state
+                self.get_logger().info(
+                    f'{JOINT_STATES_TOPIC} -> {sink.topic} ({sink.mode}, backend={sink.backend}, '
+                    f'gravity_compensated={sink.gravity_compensated})')
             if msg_topics:
                 try:
                     msg_replayer = TopicMessageReplayer(
                         self, conn, episode_id=episode_id,
-                        topic_names=msg_topics)
+                        topic_names=msg_topics, sinks=sinks)
                 except (ValueError, RuntimeError) as e:
                     self.get_logger().warning(
                         f'skip message replayer: {e} (topics={msg_topics})')
 
             conn.rollback()
-        return image_replayers, msg_replayer
+        return image_replayers, msg_replayer, plan_replayer
+
+    def _get_arm_sink(self) -> JointCommandSink:
+        """백엔드 arm 명령 sink (한 번 만들어 재사용한다)."""
+        if self._arm_sink is None:
+            self._arm_sink = JointCommandSink(self, self._backend)
+        return self._arm_sink
+
+    def _get_arm_runner(self) -> JointTrajectoryRunner:
+        """백엔드 궤적 실행기 — ``plan-exec`` 용 (한 번 만들어 재사용한다)."""
+        if self._arm_runner is None:
+            self._arm_runner = JointTrajectoryRunner(self, self._backend)
+        return self._arm_runner
+
+    def _start_goal(self, msg_replayer: Optional[TopicMessageReplayer],
+                    plan_replayer: Optional[_AnyPlanReplayer]) -> Optional[dict[str, float]]:
+        """첫 명령 자세 — 관절-계획이면 ``plan`` 의 첫 값, 실측이면 첫 ``/joint_states`` 행."""
+        arm_joints = self._get_arm_sink().arm_joints
+        if plan_replayer is not None:
+            return joint_goal(plan_replayer.joint_names, plan_replayer.start_positions(),
+                              arm_joints)
+        first = None if msg_replayer is None else msg_replayer.first_message(JOINT_STATES_TOPIC)
+        if first is None:
+            return None
+        return joint_goal(list(first.name), list(first.position), arm_joints)
+
+    def _move_to_episode_start(self, goal: Optional[dict[str, float]],
+                               stop_event: threading.Event) -> bool:
+        """첫 명령 자세로 MoveGroup 이동한다. 성공하면 True.
+
+        실패하면 재생하지 않는다 — 첫 관절 명령이 현재 자세에서 녹화 자세로 순간 이동을
+        요구하게 된다(JTC 는 `time_from_start=0` 이라 최대 속도로, 펑션베이는 계단으로 간다).
+        """
+        if goal is None:
+            msg = (f'cannot move to start pose: the first arm command lacks '
+                   f'{list(self._get_arm_sink().arm_joints)}')
+            self.get_logger().error(msg)
+            self._set_replay_status('error', msg)
+            return False
+
+        self._set_replay_status('moving', 'moving to the episode start pose')
+        self.get_logger().info(f'moving to the episode start pose: {goal}')
+        done = threading.Event()
+        try:
+            future = self._move_group.move_to_joints_async(goal, externally_spun=True)
+        except Exception as exc:   # noqa: BLE001
+            self.get_logger().error(f'move to start pose failed to start: {exc}')
+            self._set_replay_status('error', f'move to start pose failed: {exc}')
+            return False
+        future.add_done_callback(lambda _f: done.set())
+        deadline = time.monotonic() + _MOVE_TO_START_TIMEOUT_SEC
+        while not done.wait(timeout=0.2):
+            if stop_event.is_set():
+                self._set_replay_status('stopped', 'stopped while moving to the start pose')
+                return False
+            if time.monotonic() >= deadline:
+                msg = f'move to start pose timed out after {_MOVE_TO_START_TIMEOUT_SEC:.0f}s'
+                self.get_logger().error(msg)
+                self._set_replay_status('error', msg)
+                return False
+        try:
+            future.result()
+        except Exception as exc:   # noqa: BLE001
+            self.get_logger().error(f'move to start pose failed: {exc}')
+            self._set_replay_status('error', f'move to start pose failed: {exc}')
+            return False
+        self.get_logger().info('reached the episode start pose')
+        return True
 
     @staticmethod
     def _earliest_stamp(replayers: list[Any]) -> Time:
@@ -594,9 +806,13 @@ class ReplayControlNode(Node):
 
     @staticmethod
     def _replayer_label(replayer: Any) -> str:
-        """로그용 라벨 — 이미지면 토픽 이름, 메시지 replayer 면 'msg'."""
+        """로그용 라벨 — 이미지면 토픽 이름, 관절-계획이면 'plan', 메시지 replayer 면 'msg'."""
         if isinstance(replayer, Mp4ImageReplayer):
             return replayer.topic_name
+        if isinstance(replayer, PlanExecReplayer):
+            return 'plan-exec'
+        if isinstance(replayer, PlanReplayer):
+            return 'plan'
         return 'msg'
 
     # ----- Initialize (move_to_named_target) ------------------------------
@@ -640,6 +856,13 @@ class ReplayControlNode(Node):
             self._move_group.close()
         except Exception:   # noqa: BLE001
             pass
+        for channel in (self._arm_sink, self._arm_runner):
+            if channel is None:
+                continue
+            try:
+                channel.close()
+            except Exception:   # noqa: BLE001
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +1048,23 @@ class ReplayControlGui:
         ttk.Button(topic_btn_row, text='Clear all',
                    command=self._select_no_topics).pack(side='left', padx=(8, 0))
 
+        # --- 좌측: 시뮬레이터 재생 옵션 ---
+        opt_row = ttk.Frame(left)
+        opt_row.pack(fill='x', pady=(8, 0))
+        self._arm_source_var = tk.StringVar(value=ARM_SOURCE_MEASURED)
+        self._move_to_start_var = tk.BooleanVar(value=True)
+        src_row = ttk.Frame(opt_row)
+        src_row.pack(anchor='w', fill='x')
+        ttk.Label(src_row, text='Arm source:').pack(side='left')
+        for value, text in ((ARM_SOURCE_MEASURED, f'measured ({JOINT_STATES_TOPIC})'),
+                            (ARM_SOURCE_PLAN, 'plan'),
+                            (ARM_SOURCE_PLAN_EXEC, 'plan-exec'),
+                            (ARM_SOURCE_OFF, 'off')):
+            ttk.Radiobutton(src_row, text=text, value=value,
+                            variable=self._arm_source_var).pack(side='left', padx=(6, 0))
+        ttk.Checkbutton(opt_row, text='Move to episode start pose first',
+                        variable=self._move_to_start_var).pack(anchor='w')
+
         # --- 좌측: 실행 버튼 행 ---
         btn_row = ttk.Frame(left)
         btn_row.pack(fill='x', pady=(8, 0))
@@ -840,10 +1080,11 @@ class ReplayControlGui:
 
         # --- 우측: 이미지 표시 (기본 1280x720 보장) ---
         img_frame = ttk.LabelFrame(
-            right, text=f'Camera ({self._node._image_topic})', padding=4,
+            right, text=self._node.display_label(), padding=4,
             width=_DEFAULT_DISPLAY_W, height=_DEFAULT_DISPLAY_H,
         )
         img_frame.pack(fill='both', expand=True)
+        self._img_frame = img_frame
         # 자식이 작아도 LabelFrame 이 1280x720 크기를 유지하도록 propagate off.
         img_frame.pack_propagate(False)
         self._image_label = ttk.Label(img_frame, anchor='center',
@@ -971,11 +1212,13 @@ class ReplayControlGui:
             messagebox.showwarning('Replay', 'Select an episode first.')
             return
         topics = self._selected_topics()
-        if not topics:
+        arm_source = self._arm_source_var.get()
+        if not topics and not arm_from_plan(arm_source):
             messagebox.showwarning('Replay', 'Select at least one topic.')
             return
         try:
-            self._node.start_replay(ep_id, topics)
+            self._node.start_replay(ep_id, topics, arm_source=arm_source,
+                                    move_to_start=self._move_to_start_var.get())
         except (RuntimeError, ValueError) as exc:
             messagebox.showerror('Replay', str(exc))
             return
@@ -1010,6 +1253,9 @@ class ReplayControlGui:
 
     def _tick_image(self) -> None:
         try:
+            label = self._node.display_label()
+            if self._img_frame.cget('text') != label:
+                self._img_frame.configure(text=label)
             frame = self._node.get_latest_frame()
             if frame is not None:
                 self._render_frame(frame)

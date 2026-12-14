@@ -118,7 +118,8 @@ def test_functionbay_geometry_comes_from_the_profile(collect):
     """
     defaults = collect._backend_defaults('panda_functionbay')
 
-    assert defaults['camera_resolution'] == '640x480'
+    # 2026-12-10 부터 1280x720 이다(시뮬레이터 카메라 설정을 따른다).
+    assert defaults['camera_resolution'] == '1280x720'
     assert defaults['image_recorder_fps'] == 10
 
 

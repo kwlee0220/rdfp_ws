@@ -224,3 +224,41 @@ def test_ramp_endpoints_are_exact() -> None:
         value = start + (target - start) * ratio
         assert value == pytest.approx(target * ratio)
     assert start + (target - start) * 1.0 == target
+
+
+# --- 닫힘만 늦추기 (2026-12-09) ----------------------------------------------
+#
+# 계단 지령이면 t1 그리퍼는 빈손 0 → 0.725 rad 를 약 0.5 s(2.8 rad/s)에 닫는다. 닫힘만
+# 절반 속도로 늦추고 여는 쪽은 그대로 둔다.
+
+def test_close_ramp_applies_only_when_closing() -> None:
+    """닫힘(`s` 증가)만 `close_ramp_sec` 을 쓰고, 열기는 `command_ramp_sec`(0 = 계단)이다."""
+    from robot_control.gripper.robotiq_2f_gripper_node import ramp_duration
+
+    assert ramp_duration(0.0, 0.725, 0.0, 0.5) == 0.5
+    assert ramp_duration(0.725, 0.0, 0.0, 0.5) == 0.0
+    assert ramp_duration(0.725, 0.0, 2.0, 0.5) == 2.0
+    assert ramp_duration(0.0, 0.725, 2.0, 0.0) == 2.0
+
+
+def test_close_ramp_needs_a_known_start() -> None:
+    """출발점을 모르면 램프를 걸지 않는다 — 첫 발행이 점프가 된다."""
+    from robot_control.gripper.robotiq_2f_gripper_node import ramp_duration
+
+    assert ramp_duration(math.nan, 0.725, 2.0, 0.5) == 0.0
+
+
+def test_crisp_profile_closes_at_half_the_step_speed() -> None:
+    """t1(Crisp) 은 닫힘만 0.5 s 램프다 — 계단(2.8 rad/s)의 절반인 1.45 rad/s."""
+    crisp = _convention('crisp')
+    assert crisp.close_ramp_sec == pytest.approx(0.5)
+    assert crisp.command_ramp_sec == 0.0
+    speed = crisp.targets['close'] / crisp.close_ramp_sec
+    assert 1.2 < speed < 1.6
+
+
+def test_negative_ramp_is_refused() -> None:
+    from robot_control.gripper.profile import GripperProfile
+
+    with pytest.raises(ValueError):
+        GripperProfile({'axis_count': 1, 'axis_signs': [1.0], 'close_ramp_sec': -1.0}, 'test')

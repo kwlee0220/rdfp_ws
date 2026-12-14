@@ -519,7 +519,7 @@ def build_graph(robot_prim: str) -> None:
         # Stop 할 때 sim time 을 0 으로 되돌리지 않는다.
         #
         # 되돌리면 **시간이 거꾸로 간다.** 오래 떠 있는 ROS 스택의 TF 버퍼는 이미
-        # 미래 시각의 변환을 갖고 있으므로 새로 오는 데이터를 과거로 보고 버린다
+        # 미래 timestamp의 변환을 갖고 있으므로 새로 오는 데이터를 과거로 보고 버린다
         #   TF_OLD_DATA ignoring data from the past for frame panda_link6
         # 그러면 TF 조회가 조용히 실패하고 move_group 이 현재 상태를 못 읽는다.
         # Isaac 을 Stop/Play 할 때마다 스택을 재시작하지 않으려면 이 값이 False 여야 한다.

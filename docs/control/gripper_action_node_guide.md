@@ -205,7 +205,7 @@ launch 가 띄우므로 직접 실행할 일은 드물다.
 ros2 run robot_control gripper_action_node --ros-args -r __node:=gripper
 ```
 
-**띄우는 launch** — `panda_mock`, `panda_mock_jgpc`, `panda_gazebo`, `replay_panda_mock` 은 항상, `panda_isaac` 은 `enable_gripper:=true` 일 때 (`panda_hand_controller` 와 함께).
+**띄우는 launch** — `panda_mock`, `panda_mock_jgpc`, `replay_panda_mock` 은 항상, `panda_isaac` 은 `enable_gripper:=true` 일 때 (`panda_hand_controller` 와 함께).
 
 `panda_functionbay` 는 **띄우지 않는다** — 액션 서버가 없어 이 구현을 쓸 수 없다.
 

@@ -890,7 +890,7 @@ if emergency:
 | `MoveGroupJtcClient` | 컨트롤러의 `FollowJointTrajectory` 액션에 `CancelGoal` 전송 + 추적 중인 MoveGroup/ExecuteTrajectory goal 취소 | 컨트롤러가 감속 후 정지 |
 | `MoveGroupJgpcClient` | 명령 스트리밍 중단(`stop_streaming()`) + 계획 단계의 MoveGroup goal 취소 | 마지막으로 보낸 명령 위치에서 정지 — **감속 프로파일 없음** |
 
-JTC 구현이 컨트롤러를 직접 끊는 이유: `move_group` 이 goal 을 실행 중일 때 `CancelGoal` 요청에 응답하지 않는 것으로 관측되었다(mock/Gazebo 무관). 궤적을 실제로 실행하는 주체는 컨트롤러이므로 거기서 끊는 것이 확실하다.
+JTC 구현이 컨트롤러를 직접 끊는 이유: `move_group` 이 goal 을 실행 중일 때 `CancelGoal` 요청에 응답하지 않는 것으로 관측되었다(mock 실측). 궤적을 실제로 실행하는 주체는 컨트롤러이므로 거기서 끊는 것이 확실하다.
 
 > **부작용**: JTC 구현의 취소 요청은 `goal_id` 와 `stamp` 를 채우지 않는다. ROS 2 action 규격상 이는 **해당 서버의 모든 goal 취소**를 뜻하므로, 이 클라이언트가 시작하지 않은 궤적도 함께 취소된다. 한 팔을 여러 주체가 동시에 지휘하지 않는다는 전제 위에서 안전한 동작이다.
 

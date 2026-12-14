@@ -36,7 +36,7 @@
 
 ## 1. 개요 및 아키텍처
 
-mock(MoveIt planning scene), Isaac Sim, 펑션베이(FunctionBay), Gazebo는 내부적으로 물체를 표현하고 관리하는 방식이 서로 다르다. **백엔드별 발행 노드(`*_scene_state_node`)가 각 환경의 물체 정보를 공통 메시지 형식으로 변환**하고, 외부 소비자(Robot Twin, rosbag2, RViz 등)에는 단일 토픽과 서비스만 노출한다.
+mock(MoveIt planning scene), Isaac Sim, 펑션베이(FunctionBay)는 내부적으로 물체를 표현하고 관리하는 방식이 서로 다르다. **백엔드별 발행 노드(`*_scene_state_node`)가 각 환경의 물체 정보를 공통 메시지 형식으로 변환**하고, 외부 소비자(Robot Twin, rosbag2, RViz 등)에는 단일 토픽과 서비스만 노출한다.
 
 ```mermaid
 flowchart LR
@@ -44,7 +44,6 @@ flowchart LR
         M["mock<br/>/monitored_planning_scene (diff)"]
         I["Isaac Sim<br/>물체 TF + /set_entity_state"]
         F["펑션베이<br/>물체 TF + 씬 설정 파일 · /scene/stop · start"]
-        G["Gazebo (미구현)<br/>ros_gz_bridge (Pose_V)"]
     end
 
     subgraph Adapter["발행 노드 (좌표·단위·쿼터니언 변환)"]
@@ -60,7 +59,6 @@ flowchart LR
     M --> N
     I <-->|"TF 읽기 / 서비스 쓰기"| N
     F <-->|"TF 읽기 / 설정 파일 쓰기 + 재시작"| N
-    G -.-> N
 
     N -->|"/scene/objects (10 Hz, TRANSIENT_LOCAL)"| T
     N -->|"/scene/objects"| B
@@ -111,8 +109,8 @@ std_msgs/Header  header
 SceneObject[]    objects
 ```
 
-- **`header.stamp` (필수)**: 노드가 사용하는 ROS 시계로 발행 시각을 기록한다. 적재는 이 값(`dataset/db/writers/base.py` 의 `extract_stamp`)으로 메시지를 에피소드 시간 구간에 배정한다(`ingest/episode/dispatcher.py`). 값을 설정하지 않으면 기본값 0 이 쓰인다. 메시지의 타임스탬프가 에피소드의 `[시작, 종료)` 구간 밖에 있으면 적재 대상에서 제외된다. 로봇 제어 자체는 정상 동작하므로 데이터를 열어보기 전까지 누락을 알아차리기 어렵다.
-- **`header.frame_id` (로봇 베이스 프레임)**: 현재 스택에서는 `panda_link0`을 사용한다. Gazebo의 world 프레임처럼 로봇 베이스와 다른 좌표계를 쓰는 환경에서는 **발행 노드가 반드시 베이스 프레임으로 변환**해야 한다. DB의 `scene_objects` 테이블이 다른 테이블과 달리 `frame_id` 컬럼을 함께 저장하는 이유도, 좌표 변환 누락으로 인한 데이터셋 오염을 사후에 식별할 수 있게 하기 위함이다.
+- **`header.stamp` (필수)**: 노드가 사용하는 ROS 시계로 발행 timestamp 를 기록한다. 적재는 이 값(`dataset/db/writers/base.py` 의 `extract_stamp`)으로 메시지를 에피소드 시간 구간에 배정한다(`ingest/episode/dispatcher.py`). 값을 설정하지 않으면 기본값 0 이 쓰인다. 메시지의 타임스탬프가 에피소드의 `[시작, 종료)` 구간 밖에 있으면 적재 대상에서 제외된다. 로봇 제어 자체는 정상 동작하므로 데이터를 열어보기 전까지 누락을 알아차리기 어렵다.
+- **`header.frame_id` (로봇 베이스 프레임)**: 현재 스택에서는 `panda_link0`을 사용한다. 시뮬레이터의 world 프레임처럼 로봇 베이스와 다른 좌표계를 쓰는 환경에서는 **발행 노드가 반드시 베이스 프레임으로 변환**해야 한다. DB의 `scene_objects` 테이블이 다른 테이블과 달리 `frame_id` 컬럼을 함께 저장하는 이유도, 좌표 변환 누락으로 인한 데이터셋 오염을 사후에 식별할 수 있게 하기 위함이다.
 - **`objects` (빈 배열 허용)**: 빈 배열 `[]` 은 유효한 메시지이며 메시지 미수신 상태와 구분된다. 다만 현재 구현은 조회에 실패한 물체를 빼고 발행하므로(§4.2), 모든 물체의 TF 조회가 실패해도 빈 배열이 나간다. 따라서 빈 배열만으로 실제 scene 에 물체가 없다고 판단하면 안 된다.
 
 ---
@@ -227,19 +225,19 @@ Isaac · 펑션베이 같은 물리 백엔드에서 관측한 물체 상태를 M
 
 ### 4.1 백엔드 비교 요약
 
-| 항목 | mock | Isaac Sim | 펑션베이 (FunctionBay) | Gazebo (미구현) |
-|---|---|---|---|---|
-| **발행 노드** | `mock_scene_state_node` | `isaac_scene_state_node` | `functionbay_scene_state_node` | `gazebo_scene_state_node` |
-| **상태 원천** | `/monitored_planning_scene` (diff) | `/tf` (`ROS2PublishTransformTree`) | `/tf` (시뮬레이터 ~29 Hz) | `ros_gz_bridge` (`Pose_V`) 예정 |
-| **좌표 변환** | 2단계 합성 (`pose_math.py`) | `tf2` `lookup_transform` | `tf2` `lookup_transform` | 예정 |
-| **쿼터니언** | ROS `xyzw` | TF 경유 시 `xyzw` (원본은 `wxyz`) | ROS `xyzw` (**`w < 0` 주의**) | 예정 |
-| **메타데이터 파일** | 없음 (`/scene/reset`으로 전달) | `config/isaac_scene.json` (생성·읽기 겸용) | `config/functionbay_scene.json` (이름·치수 보충) + 시뮬레이터 씬 설정(배치) | 예정 |
-| **`/scene/reset` 지원** | ✅ (world 물체 목록 교체) | ✅ (`/set_entity_state` + 읽기 검증) | ✅ (씬 설정 파일 수정 + `/scene/stop` → `/scene/start`, 약 10 s) | 예정 |
-| **물리 시뮬레이션** | ❌ (연동·기록 경로 검증용) | ✅ | ✅ | ✅ |
+| 항목 | mock | Isaac Sim | 펑션베이 (FunctionBay) |
+|---|---|---|---|
+| **발행 노드** | `mock_scene_state_node` | `isaac_scene_state_node` | `functionbay_scene_state_node` |
+| **상태 원천** | `/monitored_planning_scene` (diff) | `/tf` (`ROS2PublishTransformTree`) | `/tf` (시뮬레이터 ~29 Hz) |
+| **좌표 변환** | 2단계 합성 (`pose_math.py`) | `tf2` `lookup_transform` | `tf2` `lookup_transform` |
+| **쿼터니언** | ROS `xyzw` | TF 경유 시 `xyzw` (원본은 `wxyz`) | ROS `xyzw` (**`w < 0` 주의**) |
+| **메타데이터 파일** | 없음 (`/scene/reset`으로 전달) | `config/isaac_scene.json` (생성·읽기 겸용) | `config/functionbay_scene.json` (이름·치수 보충) + 시뮬레이터 씬 설정(배치) |
+| **`/scene/reset` 지원** | ✅ (world 물체 목록 교체) | ✅ (`/set_entity_state` + 읽기 검증) | ✅ (씬 설정 파일 수정 + `/scene/stop` → `/scene/start`, 약 10 s) |
+| **물리 시뮬레이션** | ❌ (연동·기록 경로 검증용) | ✅ | ✅ |
 
 ### 4.2 공통 동작 규칙
 
-1. **이벤트 구독 + 주기 발행(기본 10 Hz)**: 물리 시뮬레이터는 물체가 연속적으로 움직이므로 주기 발행이 적합하다. 백엔드들이 같은 기본 주기를 사용하면 Robot Twin의 `staleness_ms` 기준을 공유하기 쉽다. 이벤트만 발행하면 물체가 정지한 정상 상태와 발행 중단을 구분하기 어려우므로 mock도 주기적으로 전체 상태를 발행한다. 발행 중단은 `staleness_ms`(Isaac 트윈 3000 ms)를 넘기면 `STALE`로 판정한다. 발행 타이머는 노드 시계를 따르므로 `use_sim_time` 스택에서는 sim 이 느려지는 만큼 벽시계 간격이 늘어난다 — 2 Hz · 1000 ms 일 때 Isaac 에서 파지 직후 `STALE` 로 수집이 멈춘 적이 있어, 발행을 10 Hz 로 올리고 한도를 3000 ms 로 늘렸다. `STALE` 은 `/scene/objects` **메시지 수신**이 끊긴 것만 감지한다 — Isaac·펑션베이 노드는 최신 TF 를 조회해 현재 ROS 시각으로 `header.stamp` 를 채워 발행할 뿐 TF 변환 자체의 타임스탬프 경과 시간은 검사하지 않으므로, `STALE` 이 아니더라도 실제 물체 관측값은 오래된 상태일 수 있다. 10 Hz는 `scene_publish_rate`로 조정 가능한 기본값이며, 주기를 바꿀 때는 stale 기준도 함께 검토한다.
+1. **이벤트 구독 + 주기 발행(기본 10 Hz)**: 물리 시뮬레이터는 물체가 연속적으로 움직이므로 주기 발행이 적합하다. 백엔드들이 같은 기본 주기를 사용하면 Robot Twin의 `staleness_ms` 기준을 공유하기 쉽다. 이벤트만 발행하면 물체가 정지한 정상 상태와 발행 중단을 구분하기 어려우므로 mock도 주기적으로 전체 상태를 발행한다. 발행 중단은 `staleness_ms`(Isaac 트윈 3000 ms)를 넘기면 `STALE`로 판정한다. 발행 타이머는 노드 시계를 따르므로 `use_sim_time` 스택에서는 sim 이 느려지는 만큼 벽시계 간격이 늘어난다 — 2 Hz · 1000 ms 일 때 Isaac 에서 파지 직후 `STALE` 로 수집이 멈춘 적이 있어, 발행을 10 Hz 로 올리고 한도를 3000 ms 로 늘렸다. `STALE` 은 `/scene/objects` **메시지 수신**이 끊긴 것만 감지한다 — Isaac·펑션베이 노드는 최신 TF 를 조회해 현재 ROS 시계 값으로 `header.stamp` 를 채워 발행할 뿐 TF 변환 자체의 타임스탬프 경과 시간은 검사하지 않으므로, `STALE` 이 아니더라도 실제 물체 관측값은 오래된 상태일 수 있다. 10 Hz는 `scene_publish_rate`로 조정 가능한 기본값이며, 주기를 바꿀 때는 stale 기준도 함께 검토한다.
 2. **물체별 오류 처리**: 특정 물체의 정보를 변환하거나 조회하지 못하면(기하 정보 누락, TF 조회 실패) 그 물체를 발행 목록에서 빼고 경고 로그를 남긴 뒤 나머지 물체의 상태를 발행한다.
 3. **읽기/쓰기 비대칭**: 발행 방향(`/scene/objects`)은 `type: 'mesh'`(`dimensions: []`)를 허용한다. 쓰기 방향은 백엔드마다 다르다 — mock 의 `/scene/reset` 은 primitive 변환만 지원하므로 `mesh` 를 `unsupported type 'mesh'` 오류로 거부하고, Isaac 은 설정에 등록된 기존 물체를 옮기며 요청의 형상·치수를 설정값과 비교한다. 펑션베이는 씬에 있는 세 물체를 이름으로만 옮기고 형상·치수는 보지 않는다. 어느 경우에도 이 메시지로 새 메시 기하를 만들 수는 없다 — 메시 경로/URI나 정점 데이터를 실을 필드가 없기 때문이다.
 
@@ -412,14 +410,18 @@ launch 헬퍼([`launch_helpers/scene.py`](../../src/robot_control/robot_control/
 - **저장 구조**: 메시지 1건을 DB 1행으로 저장하고, 물체 목록은 `objects` JSONB 컬럼에 저장한다. 이 구조는 메시지 단위의 읽기·쓰기 방식(reader 계약: 1행 = 1메시지)을 유지하고, 형상마다 길이가 다른 `dimensions` 를 공통 구조로 저장하기 위한 선택이다.
 - **저장 형식은 REST 응답과 다르다**: DB 에서는 각 물체의 위치를 `position: [x, y, z]`, 방향을 `orientation: [x, y, z, w]` 배열로 저장한다(`pose` 객체로 감싸지 않는다 — [`writers/scene_objects.py`](../../src/rdfp/rdfp/dataset/db/writers/scene_objects.py)).
 
+펑션베이에서는 고정물(`/scene/fixtures`) 행이 같은 테이블에 `topic_id`로 구분되어 들어오므로, 조회할 때 토픽을 지정한다(고정물 위치가 필요하면 `'/scene/fixtures'`로 같은 조회를 한다).
+
 ```sql
-SELECT o->>'name' AS name, (o->'position'->>0)::float8 AS x
-FROM scene_objects s, jsonb_array_elements(s.objects) o
-WHERE s.episode_id = %s AND s.object_count > 0
+SELECT s.stamp_ts, o->>'name' AS name, (o->'position'->>0)::float8 AS x
+FROM scene_objects s
+JOIN topics t ON t.id = s.topic_id
+CROSS JOIN LATERAL jsonb_array_elements(s.objects) o
+WHERE s.episode_id = %s AND t.topic_name = '/scene/objects' AND s.object_count > 0
 ORDER BY s.stamp_ts DESC;
 ```
 
-> `/scene/objects`를 학습 모델의 관측 입력(`observation`)으로 포함할지 여부는 미결 사항이다 → [scene_objects_observation_decision.md](../learning/scene_objects_observation_decision.md)
+> `/scene/objects`는 적재만 하고 학습 모델의 관측 입력(`observation`)에는 포함하지 않는다(결정 19, 재검토 트리거 있음) → [scene_objects_observation_decision.md](../learning/scene_objects_observation_decision.md)
 
 ---
 
@@ -453,7 +455,7 @@ ORDER BY s.stamp_ts DESC;
 |---|---|
 | 메시지 · 서비스 정의 (정본) | [`SceneObject.msg`](../../src/rdfp_msgs/msg/SceneObject.msg) · [`SceneObjects.msg`](../../src/rdfp_msgs/msg/SceneObjects.msg) · [`ResetScene.srv`](../../src/rdfp_msgs/srv/ResetScene.srv) |
 | 발행 노드 (mock / Isaac / 펑션베이) | [`mock_scene_state_node.py`](../../src/robot_control/robot_control/scene/mock_scene_state_node.py) · [`isaac/scene_state_node.py`](../../src/robot_control/robot_control/isaac/scene_state_node.py) · [`functionbay/scene_state_node.py`](../../src/robot_control/robot_control/functionbay/scene_state_node.py) |
-| 백엔드별 씬 설정 및 고정물 | `config/isaac_scene.json` · `config/functionbay_scene.json` · [`fixtures.py`](../../src/robot_control/robot_control/scene/fixtures.py) + `config/functionbay_fixtures.json` |
+| 백엔드별 씬 설정 및 고정물 | `src/robot_control/config/isaac_scene.json` · `src/robot_control/config/functionbay_scene.json` · [`fixtures.py`](../../src/robot_control/robot_control/scene/fixtures.py) + `src/robot_control/config/functionbay_fixtures.json` |
 | pose 합성 (ROS 비의존) | [`pose_math.py`](../../src/robot_control/robot_control/scene/pose_math.py) |
 | launch 헬퍼 | [`launch_helpers/scene.py`](../../src/robot_control/robot_control/launch_helpers/scene.py) |
 | Robot Twin 설정 및 핸들러 | `src/robot_twin/config/twins/` (`panda01.yaml`, `rdfp01.yaml`) · [`backends.py`](../../src/robot_twin/robot_twin/backends.py) (`_sample_scene`, `_reset_scene`) |
@@ -465,6 +467,6 @@ ORDER BY s.stamp_ts DESC;
 - [로봇_트윈_사용자_가이드.md](../twin/로봇_트윈_사용자_가이드.md) — §4.1 변수 응답 형식, §4.2 `reset_scene`, §4.4 자원 락, 자동 에피소드 수집
 - [로봇_트윈_설계서.md](../twin/로봇_트윈_설계서.md) — §5.5 projection 어휘(`scene_object_map`), §6.3 `reset_scene`의 `[scene, arm]` 자원
 - [isaac_scene_reset.md](../backends/isaac/isaac_scene_reset.md) · [isaac_bringup_runbook.md](../backends/isaac/isaac_bringup_runbook.md) — Isaac scene reset 상세 및 수집 루프
-- [scene_objects_observation_decision.md](../learning/scene_objects_observation_decision.md) — 학습 입력 포함 여부(미결)
+- [scene_objects_observation_decision.md](../learning/scene_objects_observation_decision.md) — 학습 입력 포함 여부(결정 19: 적재 유지 · 관측 제외)
 - [backends/README.md](../backends/README.md) — 백엔드 비교 및 공통 함정
 - [robot_control/launch/README.md](../../src/robot_control/launch/README.md) · [rdfp/launch/README.md](../../src/rdfp/launch/README.md) — launch 헬퍼 인벤토리 및 인자 설계

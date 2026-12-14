@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 
-"""frame clock (E1) — 카메라 프레임 시각열과 팔 행동 chunk 결합.
+"""frame clock (E1) — 카메라 프레임 timestamp 열과 팔 행동 chunk 결합.
 
-**카메라 프레임 하나가 학습 샘플 하나다.** 시각의 출처는 적재된 `image_frames` 이고
+**카메라 프레임 하나가 학습 샘플 하나다.** timestamp의 출처는 적재된 `image_frames` 이고
 그 값은 레코더 sidecar 에서 왔으므로, `frame_index` 가 곧 mp4 안의 프레임 번호다 —
-시각과 영상이 같은 근거를 갖는다.
+timestamp와 영상이 같은 근거를 갖는다.
 
 지키는 것:
 

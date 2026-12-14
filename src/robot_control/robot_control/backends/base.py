@@ -79,6 +79,17 @@ class Backend:
         return list(self._profile.get('arm_command_joint_names') or [])
 
     @property
+    def arm_command_publish_rate(self) -> Optional[float]:
+        """JGPC 명령 스트리밍 주기(Hz). 없으면 `None` (궤적의 원래 point 시점을 따른다)."""
+        value = self._profile.get('arm_command_publish_rate')
+        return None if value is None else float(value)
+
+    @property
+    def sim_scene(self) -> Optional[str]:
+        """씬을 골라 띄우는 백엔드(펑션베이)의 지금 씬. 그런 백엔드가 아니면 `None`."""
+        return self._profile.get('sim_scene') or None
+
+    @property
     def velocity_scaling(self) -> Optional[float]:
         """팔 이동의 전역 기본 속도 배율. 없으면 `None` (코드 기본값 1.0 을 쓴다).
 

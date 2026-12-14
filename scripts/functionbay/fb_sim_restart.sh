@@ -25,7 +25,7 @@
 # 환경: `/scene/start` · 차트 대기에 ROS 가 필요하다 — `rdfp_env` 를 켠 셸에서 돌린다. 빌드 폴더는
 # `FB_BUILD_DIR`(Windows 경로)로 바꾸고, 없으면 프로파일 `simulator.database_dir`(`FB_MMR_DATABASE`)의 부모를
 # 쓴다 — 빌드를 바꿀 때 프로파일 한 줄만 고치면 된다. 실행 파일 폴더는 그 아래 `sim/build_*` 를
-# 이름순으로 정렬한 마지막 것(수정 시각이 아니다)이고, `FB_SIM_DIR`(예: `sim\build_1125`)로 정할 수 있다.
+# 이름순으로 정렬한 마지막 것(수정 시간이 아니다)이고, `FB_SIM_DIR`(예: `sim\build_1125`)로 정할 수 있다.
 # 문서: docs/backends/functionbay/펑션베이_시뮬레이터_사용법.md §2 · §4
 set -euo pipefail
 
@@ -42,6 +42,7 @@ DO_START=1
 WAIT_CHART=1
 STOP_ONLY=0
 STOP_TIMEOUT_SEC=20
+SOLVER_START_TIMEOUT_SEC=20
 LOAD_TIMEOUT_SEC=180
 
 while [[ $# -gt 0 ]]; do
@@ -135,8 +136,15 @@ fi
 SOLVER_LOG_WIN="${BUILD_DIR_WIN}\\solver_${SCENE}.log"
 echo "[sim] 솔버 기동: $SOLVER_EXE (씬 $SCENE, 콘솔 → $SOLVER_LOG_WIN)"
 (setsid powershell.exe -NoProfile -Command "Start-Process -FilePath '${BUILD_DIR_WIN}\\${SOLVER_DIR}\\${SOLVER_EXE}' -WorkingDirectory '${BUILD_DIR_WIN}\\${SOLVER_DIR}' -RedirectStandardOutput '${SOLVER_LOG_WIN}' -RedirectStandardError '${SOLVER_LOG_WIN}.err' -WindowStyle Minimized -Wait" >/dev/null 2>&1 &)
-sleep 4
-_running "$SOLVER_EXE" || fail "솔버가 뜨지 않았다"
+# 한 번만 보면 PowerShell 이 늦게 뜰 때 솔버가 곧 뜨는데도 실패로 멈춘다(2026-12-14 — 4 초 확인에 걸렸다).
+# 그래서 SOLVER_START_TIMEOUT_SEC 까지 1 초마다 본다.
+solver_up=0
+for i in $(seq 1 "$SOLVER_START_TIMEOUT_SEC"); do
+    sleep 1
+    if _running "$SOLVER_EXE"; then solver_up=1; break; fi
+done
+[[ "$solver_up" == "1" ]] || fail "솔버가 ${SOLVER_START_TIMEOUT_SEC}초 안에 뜨지 않았다 — $SOLVER_LOG_WIN 을 본다"
+echo "[sim]   솔버 확인 (${i}초)"
 
 STARTED_AT=$(date +%s)
 # `-Role Host` 는 `MMR-Build_261120`~ 에서 필수다(빠지면 바로 종료). 옛 빌드는 모르는 인자를 무시한다.

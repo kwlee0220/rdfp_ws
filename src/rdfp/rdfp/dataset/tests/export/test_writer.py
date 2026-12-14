@@ -26,7 +26,7 @@ from rdfp.dataset.export.writer import (  # noqa: E402
 SCHEMA = os.path.join(os.path.dirname(__file__), '..', '..', 'sql', 'schema.sql')
 NS = 1_000_000_000
 ARM = ['panda_joint1', 'panda_joint2']
-#: 에피소드는 `(start_sec, start_nanosec)` 로 유일하다 — 시험마다 시각을 벌린다.
+#: 에피소드는 `(start_sec, start_nanosec)` 로 유일하다 — 시험마다 timestamp를 벌린다.
 _EPOCH = itertools.count(1000, 1000)
 
 
@@ -145,7 +145,8 @@ def _gripper(conn, ep: int, *, t0: float, n: int, dt: float):
                     (ep, cm, int(t0), int(0.5 * NS), 'close'))
 
 
-def _make_episode(conn, *, truncate=False, with_event=True, n_frames=10, dt=0.1):
+def _make_episode(conn, *, truncate=False, with_event=True, n_frames=10, dt=0.1,
+                  with_trajectory=True):
     """카메라 n 프레임 + 관절 + 그리퍼 + 연산 하나짜리 에피소드.
 
     Returns:
@@ -160,6 +161,10 @@ def _make_episode(conn, *, truncate=False, with_event=True, n_frames=10, dt=0.1)
     points = [{'t': 0.0, 'positions': [0.0, 0.0], 'velocities': [0.0, 0.0]},
               {'t': 1.0, 'positions': [2.0, 4.0], 'velocities': [0.0, 0.0]},
               {'t': 2.0, 'positions': [4.0, 8.0], 'velocities': [0.0, 0.0]}]
+    if not with_trajectory:
+        # servo · teleop 에피소드 — 팔은 움직였을 수 있지만 R1 · R2 가 한 건도 없다.
+        conn.commit()
+        return ep, t0
     _trajectory(conn, ep, t0=t0, op_id='op-1', points=points, duration=2.0)
     if with_event:
         _event(conn, ep, t=t0 + 2.0, op_id='op-1',
@@ -194,7 +199,7 @@ def test_npz_has_the_shapes_the_design_declares(conn, tmp_path):
 
 
 def test_dtypes_follow_the_design(conn, tmp_path):
-    """`t` 만 float64 다 — 초 단위 절대 시각이라 float32 로는 밀리초를 잃는다."""
+    """`t` 만 float64 다 — 초 단위 절대 timestamp라 float32 로는 밀리초를 잃는다."""
     ep, t0 = _make_episode(conn)
     export_episode(conn, ep, out_dir=str(tmp_path), spec=_spec())
     a = load_episode(str(tmp_path / 'episodes' / f'{ep}.npz'))
@@ -211,7 +216,7 @@ def test_float32_would_have_lost_milliseconds(conn, tmp_path):
     export_episode(conn, ep, out_dir=str(tmp_path), spec=_spec())
     a = load_episode(str(tmp_path / 'episodes' / f'{ep}.npz'))
     lost = np.abs(a.t - a.t.astype(np.float32).astype(np.float64)).max()
-    assert lost > 1e-5, '이 시각 범위에서는 float32 손실이 밀리초급이어야 한다'
+    assert lost > 1e-5, '이 timestamp 범위에서는 float32 손실이 밀리초급이어야 한다'
 
 
 def test_frame_index_matches_the_mp4_frames(conn, tmp_path):
@@ -370,6 +375,89 @@ def test_keeping_untrustworthy_is_opt_in(conn, tmp_path):
                              skip_untrustworthy=False)
     assert meta.episodes == (ep,)
     assert meta.samples == 10
+
+
+# ----- 쓸 수 있는 연산이 없는 에피소드 ---------------------------------------
+
+def test_episode_without_trajectories_is_excluded_even_with_arm_joints_given(conn, tmp_path):
+    """**`--arm-joints` 를 주면 관절 순서 추론을 건너뛰어 R1 없는 에피소드가 통과했다.**
+
+    그 레이블은 내내 시작 자세라 "아무것도 하지 말라"를 가르친다 — 에피소드마다 거른다.
+    """
+    good, _ = _make_episode(conn)
+    bare, _ = _make_episode(conn, with_trajectory=False)
+    meta, lines = export_dataset(conn, [good, bare], out_dir=str(tmp_path / 'out'),
+                                 arm_joints=ARM, camera_topic='/camera/image_raw', chunk_len=4)
+    assert meta.episodes == (good,)
+    by_id = {e.episode_id: e for e in lines}
+    assert by_id[bare].usable_operations == 0
+    assert by_id[bare].exclusion_reason == 'no_usable_operation'
+    assert by_id[good].usable_operations == 1 and by_id[good].trustworthy
+    assert any('no_usable_operation' in n for n in meta.notes)
+    manifest = json.loads((tmp_path / 'out' / 'manifest.json').read_text())
+    assert manifest['excluded'] == [{'episode_id': bare, 'reason': 'no_usable_operation'}]
+    jsonl = [json.loads(x) for x in
+             (tmp_path / 'out' / 'episodes.jsonl').read_text().splitlines()]
+    assert {x['episode_id']: x['usable_operations'] for x in jsonl} == {good: 1, bare: 0}
+
+
+def test_a_later_episode_without_trajectories_is_excluded(conn, tmp_path):
+    """관절 순서는 첫 에피소드에서 정해지므로 **뒤 에피소드의 R1 부재가 안 보였다.**"""
+    good, _ = _make_episode(conn)
+    bare, _ = _make_episode(conn, with_trajectory=False)
+    meta, _ = export_dataset(conn, [good, bare], out_dir=str(tmp_path),
+                             camera_topic='/camera/image_raw', chunk_len=4)
+    assert meta.episodes == (good,)
+
+
+def test_a_first_episode_without_trajectories_no_longer_aborts(conn, tmp_path):
+    """관절 순서는 **R1 이 있는 첫 에피소드**에서 가져온다 — 목록 맨 앞이라고 멈추지 않는다."""
+    bare, _ = _make_episode(conn, with_trajectory=False)
+    good, _ = _make_episode(conn)
+    meta, _ = export_dataset(conn, [bare, good], out_dir=str(tmp_path),
+                             camera_topic='/camera/image_raw', chunk_len=4)
+    assert meta.episodes == (good,)
+    assert meta.spec.arm_joints == tuple(ARM)
+
+
+def test_no_episode_with_trajectories_is_an_error(conn, tmp_path):
+    bare, _ = _make_episode(conn, with_trajectory=False)
+    with pytest.raises(ExportError, match='motion_trajectories'):
+        export_dataset(conn, [bare], out_dir=str(tmp_path / 'out'),
+                       camera_topic='/camera/image_raw', chunk_len=4)
+    assert not (tmp_path / 'out').exists()
+
+
+def test_only_unusable_trajectories_count_as_no_operation(conn, tmp_path):
+    """기준은 R1 행 수가 아니라 **레이블이 쓸 수 있는 궤적**이다 — 경유점 없는 R1 만 있으면 0."""
+    ep, t0 = _make_episode(conn, with_trajectory=False)
+    _trajectory(conn, ep, t0=t0 + 0.2, op_id='empty', points=[], duration=0.0)
+    _event(conn, ep, t=t0 + 0.2, op_id='empty', result='aborted', truncated=0.0)
+    conn.commit()
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path), arm_joints=ARM,
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    assert lines[0].usable_operations == 0
+    assert lines[0].skipped_failed == 1
+    assert meta.episodes == ()
+
+
+def test_keeping_untrustworthy_also_keeps_episodes_without_operations(conn, tmp_path):
+    bare, _ = _make_episode(conn, with_trajectory=False)
+    meta, _ = export_dataset(conn, [bare], out_dir=str(tmp_path), arm_joints=ARM,
+                             camera_topic='/camera/image_raw', chunk_len=4,
+                             skip_untrustworthy=False)
+    assert meta.episodes == (bare,)
+
+
+def test_command_label_has_no_operation_count(conn, tmp_path):
+    """관절-명령에는 연산이 없다 — 이 검사로 빠지면 안 된다."""
+    ep, t0 = _make_episode(conn, with_trajectory=False)
+    _joint_states(conn, ep, t0=t0, n=50, dt=0.02, topic='/target_joint_cmds')
+    conn.commit()
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path), label=LABEL_COMMAND,
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    assert lines[0].usable_operations is None
+    assert meta.episodes == (ep,)
 
 
 # ----- k 를 잘라 쓰기 (설계 §5) ---------------------------------------------
@@ -582,3 +670,209 @@ def test_media_filter_writes_the_converted_video_into_the_tree(conn, tmp_path):
     manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
     assert manifest['media_root'] == 'dataset'
     assert manifest['sim2real'] == {'method': 'fake', 'seed': 1}
+
+
+# ----- servo 설정값 스트림 (teleop 레이블 통일 P1b) ------------------------------
+
+SERVO_TOPIC = '/servo_setpoints'
+
+
+def _servo(conn, ep: int, *, t0: float, n: int = 29, dt: float = 0.034, base: float = 0.0):
+    """설정값 기록 노드의 출력 — `JointState`, `header.stamp` = 목표 timestamp(선택지 C)."""
+    _joint_states(conn, ep, t0=t0, n=n, dt=dt, topic=SERVO_TOPIC, base=base)
+    conn.commit()
+
+
+def test_a_servo_only_episode_is_labelled_from_its_setpoints(conn, tmp_path):
+    """R1 이 없어도 설정값 스트림이 있으면 레이블이 선다 — 값은 설정값 그대로다."""
+    from rdfp.dataset.export import PlanLabel, load_frame_clock, stream_to_operations
+    from rdfp.dataset.export.observation import load_joint_series
+    ep, t0 = _make_episode(conn, with_trajectory=False)
+    _servo(conn, ep, t0=t0 + 0.05)
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path / 'out'),
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    assert meta.episodes == (ep,)
+    line = lines[0]
+    assert (line.usable_operations, line.twin_operations, line.servo_operations) == (1, 0, 1)
+    assert line.cross_source_overlap == 0 and line.trustworthy
+    assert any('servo stream' in n for n in line.notes)
+
+    a = load_episode(str(tmp_path / 'out' / 'episodes' / f'{ep}.npz'))
+    clock = load_frame_clock(conn, ep, topic='/camera/image_raw')
+    ops, _ = stream_to_operations(load_joint_series(conn, ep, SERVO_TOPIC, joint_names=ARM))
+    initial = load_joint_series(conn, ep, '/joint_states', joint_names=ARM).at(t0)
+    label = PlanLabel(ops, joint_names=ARM, initial_positions=initial,
+                      episode_end=clock.episode_end)
+    for i, frame in enumerate(clock.frames):
+        values, _ = label.chunk(frame.t, k=4, step=0.1, delta=0.1)
+        assert np.allclose(a.action_arm[i], np.array(values, dtype=np.float32))
+    jsonl = json.loads((tmp_path / 'out' / 'episodes.jsonl').read_text().splitlines()[0])
+    assert (jsonl['twin_operations'], jsonl['servo_operations'],
+            jsonl['cross_source_overlap']) == (0, 1, 0)
+
+
+def test_a_servo_only_dataset_takes_the_joint_order_from_the_setpoints(conn, tmp_path):
+    """R1 이 어디에도 없으면 관절 순서를 `/servo_setpoints` 에서 가져온다 (`--arm-joints` 없이)."""
+    bare, _ = _make_episode(conn, with_trajectory=False)
+    ep, t0 = _make_episode(conn, with_trajectory=False)
+    _servo(conn, ep, t0=t0 + 0.05)
+    meta, lines = export_dataset(conn, [bare, ep], out_dir=str(tmp_path),
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    assert meta.spec.arm_joints == tuple(ARM)
+    assert meta.episodes == (ep,)
+    assert {e.episode_id: e.exclusion_reason for e in lines}[bare] == 'no_usable_operation'
+
+
+def test_twin_and_servo_driving_together_is_excluded(conn, tmp_path):
+    """트윈 연산(0~2 s) 도중 servo 가 명령했다 — 어느 명령이 반영됐는지 레이블이 보장 못 한다."""
+    ep, t0 = _make_episode(conn)
+    _servo(conn, ep, t0=t0 + 0.5, n=10)
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path / 'out'), arm_joints=ARM,
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    line = lines[0]
+    assert line.cross_source_overlap == 1
+    assert line.overlapping == 0            # 트윈끼리 겹침과 섞지 않는다
+    assert line.exclusion_reason == 'mixed_command_sources'
+    assert meta.episodes == ()
+    manifest = json.loads((tmp_path / 'out' / 'manifest.json').read_text())
+    assert manifest['excluded'] == [{'episode_id': ep, 'reason': 'mixed_command_sources'}]
+
+
+def test_twin_then_servo_taking_turns_is_kept(conn, tmp_path):
+    """트윈 연산이 끝난 뒤(2 s) servo 가 이어받으면 겹침이 아니다 — 두 출처가 한 레이블에 이어진다."""
+    ep, t0 = _make_episode(conn, n_frames=40)
+    _servo(conn, ep, t0=t0 + 2.5, n=20, base=10.0)
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path), arm_joints=ARM,
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    line = lines[0]
+    assert (line.twin_operations, line.servo_operations, line.cross_source_overlap) == (1, 1, 0)
+    assert meta.episodes == (ep,)
+    a = load_episode(str(tmp_path / 'episodes' / f'{ep}.npz'))
+    # 2.0~2.5 s 사이는 트윈 끝점(4, 8)을 쥐고, servo 시작부터는 설정값(10.0, 10.0)이다.
+    t = a.t - a.t[0]
+    hold = (t > 2.0 - 0.1 - 1e-6) & (t < 2.4 - 0.1 - 1e-6)
+    assert np.allclose(a.action_arm[hold, 0], [4.0, 8.0])
+    # 경계(τ = 2.5)는 부동소수점에 따라 어느 쪽에도 설 수 있어 한 프레임 뒤(τ = 2.6)를 본다 —
+    # 설정값 사이의 선형 보간이라 (10.0, 10.0) 에서 몇 센티라디안 안이다.
+    after = np.argmax(t >= 2.5 - 1e-6)
+    assert np.allclose(a.action_arm[after, 0], [10.0, 10.0], atol=0.06)
+
+
+def test_keeping_untrustworthy_also_keeps_mixed_sources(conn, tmp_path):
+    ep, t0 = _make_episode(conn)
+    _servo(conn, ep, t0=t0 + 0.5, n=10)
+    meta, _ = export_dataset(conn, [ep], out_dir=str(tmp_path), arm_joints=ARM,
+                             camera_topic='/camera/image_raw', chunk_len=4,
+                             skip_untrustworthy=False)
+    assert meta.episodes == (ep,)
+
+
+# ----- 바로잡기 시연 — 섭동 연산의 레이블 가림 --------------------------------
+#
+# above(0~0.5) → P(1.0~1.5, 공백 1.5~2.0) → C(2.0~2.5). P 의 시작부터 C 의 시작 직전까지 가린다.
+
+def _perturbed_episode(conn, *, perturbation, n_frames=30, dt=0.1):
+    t0 = float(next(_EPOCH))
+    ep = _episode(conn, start=t0, stop=t0 + n_frames * dt,
+                  metadata={'scene': 'two_objects', 'perturbation': perturbation})
+    _frames(conn, ep, t0=t0, n=n_frames, dt=dt)
+    _joint_states(conn, ep, t0=t0, n=n_frames * 5, dt=dt / 5)
+    _gripper(conn, ep, t0=t0, n=n_frames, dt=dt)
+    for op_id, start, goal in (('op-a', 0.0, 1.0), ('op-p', 1.0, 5.0), ('op-c', 2.0, 1.5)):
+        points = [{'t': 0.0, 'positions': [goal - 0.5, goal], 'velocities': [0.0, 0.0]},
+                  {'t': 0.5, 'positions': [goal, goal], 'velocities': [0.0, 0.0]}]
+        _trajectory(conn, ep, t0=t0 + start, op_id=op_id, points=points, duration=0.5)
+        _event(conn, ep, t=t0 + start + 0.5, op_id=op_id, result='succeeded', truncated=0.5)
+    conn.commit()
+    return ep, t0
+
+
+def _perturbation(masked=('op-p',), **kw) -> dict:
+    return {'version': 1, 'masked_operations': list(masked), 'complete': True, **kw}
+
+
+def _export_one(conn, tmp_path, ep, **kw):
+    return export_dataset(conn, [ep], out_dir=str(tmp_path / 'out'), arm_joints=ARM,
+                          camera_topic='/camera/image_raw', chunk_len=4, **kw)
+
+
+def test_perturbation_masks_from_p_start_to_the_next_operation(conn, tmp_path):
+    """P 의 실행 구간만이 아니라 C 가 시작하기 전 공백까지 가린다."""
+    ep, t0 = _perturbed_episode(conn, perturbation=_perturbation())
+    _, lines = _export_one(conn, tmp_path, ep)
+    a = load_episode(str(tmp_path / 'out' / 'episodes' / f'{ep}.npz'))
+
+    taus = a.t[:, None] + 0.1 + np.arange(4)[None, :] * 0.1 - t0
+    # 경계에 정확히 걸린 원소(τ = 1.0 · 2.0)는 부동소수 반올림에 따라 갈리므로 판정에서 뺀다.
+    on_edge = (np.abs(taus - 1.0) < 1e-6) | (np.abs(taus - 2.0) < 1e-6)
+    in_window = (taus > 1.0) & (taus < 2.0) & ~on_edge
+    beyond_end = taus > 3.0 - 1e-6
+    assert (a.is_pad[in_window]).all()
+    assert not (a.is_pad[~in_window & ~beyond_end & ~on_edge]).any()
+    # 공백(1.5~2.0)에 떨어진 원소가 실제로 있고, 가려졌다 — 실행 구간만 가리는 구현을 잡는다.
+    gap = (taus >= 1.55) & (taus < 1.95)
+    assert gap.any() and a.is_pad[gap].all()
+    info = lines[0].perturbation_mask
+    assert info['masked_operations'] == 1 and info['unmatched'] == []
+    assert int(in_window.sum()) <= info['masked_elements'] <= int((in_window | on_edge).sum())
+    assert lines[0].trustworthy
+
+
+def test_rows_whose_first_step_is_masked_stay_out_of_the_action_stats(conn, tmp_path):
+    ep, t0 = _perturbed_episode(conn, perturbation=_perturbation())
+    meta, _ = _export_one(conn, tmp_path, ep)
+    a = load_episode(str(tmp_path / 'out' / 'episodes' / f'{ep}.npz'))
+    keep = ~a.is_pad[:, 0]                    # 이 에피소드는 끝 뒤 패딩이 첫 스텝까지 오지 않는다
+    assert not keep.all()
+    assert meta.arm_action.mean[0] == pytest.approx(float(a.action_arm[keep, 0, 0].mean()),
+                                                    rel=1e-4)
+
+
+def test_manifest_and_episode_line_record_the_mask(conn, tmp_path):
+    ep, _ = _perturbed_episode(conn, perturbation=_perturbation())
+    _export_one(conn, tmp_path, ep)
+    manifest = json.loads((tmp_path / 'out' / 'manifest.json').read_text())
+    assert manifest['perturbation_mask']['window'] == 'p_start_to_next_start'
+    assert manifest['perturbation_mask']['perturbed_episodes'] == 1
+    line = json.loads((tmp_path / 'out' / 'episodes.jsonl').read_text().splitlines()[0])
+    assert line['perturbation_mask']['masked_operations'] == 1
+
+
+def test_clean_episode_from_a_perturbed_run_is_kept_unmasked(conn, tmp_path):
+    """확률로 섭동하지 않게 뽑힌 에피소드 — 키는 있고 가릴 것은 없다."""
+    ep, _ = _perturbed_episode(conn, perturbation=_perturbation(masked=()))
+    _, lines = _export_one(conn, tmp_path, ep)
+    a = load_episode(str(tmp_path / 'out' / 'episodes' / f'{ep}.npz'))
+    assert lines[0].perturbation_mask['masked_elements'] == 0
+    assert lines[0].trustworthy
+    assert not a.is_pad[:20].any()
+
+
+def test_episode_without_the_key_has_no_mask_record(conn, tmp_path):
+    ep, _ = _make_episode(conn)
+    _, lines = _export_one(conn, tmp_path, ep)
+    assert lines[0].perturbation_mask is None
+    assert 'perturbation_mask' not in lines[0].to_dict()
+    assert 'perturbation_mask' not in json.loads((tmp_path / 'out' / 'manifest.json').read_text())
+
+
+@pytest.mark.parametrize('masked', [('op-ghost',), ('op-c',)])
+def test_unmatched_mask_excludes_the_episode(conn, tmp_path, masked):
+    """없는 연산이거나 마지막 연산이라 구간을 닫을 수 없으면 섭동 동작을 가렸다고 장담할 수 없다."""
+    ep, _ = _perturbed_episode(conn, perturbation=_perturbation(masked=masked))
+    meta, lines = _export_one(conn, tmp_path, ep)
+    assert lines[0].exclusion_reason == 'perturbation_unmatched'
+    assert meta.episodes == ()
+
+
+def test_incomplete_record_excludes_the_episode(conn, tmp_path):
+    ep, _ = _perturbed_episode(conn, perturbation=_perturbation(complete=False))
+    _, lines = _export_one(conn, tmp_path, ep)
+    assert lines[0].exclusion_reason == 'perturbation_incomplete'
+
+
+def test_unknown_perturbation_version_stops_the_export(conn, tmp_path):
+    ep, _ = _perturbed_episode(conn, perturbation={'version': 99, 'masked_operations': []})
+    with pytest.raises(ExportError, match='version 99'):
+        _export_one(conn, tmp_path, ep)
+    assert not (tmp_path / 'out').exists()

@@ -14,7 +14,7 @@
 |:-:|---|---|
 | D1″ | **연동 방식은 하나다 — bridge 를 삭제했다 (2026-09-05)** | D1′ 로 둘이 됐던 것을 다시 하나로 줄였다. bridge 가 **고유하게 덮는 것이 없었다** — `MoveGroupJgpcClient`·`TrajectoryStreamer` 는 `panda_mock_jgpc` 이, `arm_command_format='joint_state'` 와 `servo_command_bridge` 는 펑션베이가 덮는다. 반면 방식이 둘이면 **launch 와 어긋났을 때 에러 없이 관절 상태가 오지 않는** 함정이 생기고(§7), 검사 다섯을 모드 인지로 유지해야 하며, 모든 변경을 두 번 검증해야 했다. 게다가 bridge 의 팔 실행은 개루프라 **"성공을 반환했는데 도달하지 않음"이 원리적으로 가능**해 수집 데이터의 신뢰도에 직접 걸린다. 지운 것: launch 2개 · 트윈 설정 · `isaac_gripper_bridge` (합계 1,235줄) + `is_backend.py` 의 모드 분기 |
 | D1′ | **(구) 연동 방식이 둘이 됐다 — 기본은 `plugin` (2026-09-05)** | D1 의 전제가 틀렸다. 연동 A안·B안 말고 **세 번째 길**이 있었다 — `topic_based_ros2_control/TopicBasedSystem` 은 `controller_manager` 를 **ROS 쪽**에서 돌리고 하드웨어만 토픽으로 Isaac 과 말한다. Isaac 이 CM 을 호스팅할 필요가 없으니 **Windows 여부와 무관**하다. 게다가 배선이 이미 있었다 — 상위 MoveIt 원본 xacro 의 `isaac` 분기가 그것이다. 실측 결과는 §2 Phase 11 | 
-| D1 | **(구) 연동 방식은 토픽 브리지** — [설계 문서](../README.md) §6.3 의 **연동 B안**(Isaac 은 `/joint_states` 발행 + `JointState` 명령 구독만 하고, trajectory adapter 와 readiness gate 는 ROS 쪽에 둔다) | **연동 A안**(`ros2_control` 하드웨어 플러그인 — Gazebo 처럼 `controller_manager` 를 Isaac 이 호스팅)은 Windows 에서 불가능하다. 두 호스트에서 같은 코드를 쓰려면 연동 B안뿐이다. 구현체는 `MoveGroupJgpcClient`+`TrajectoryStreamer`(adapter) · `fb_readiness_gate`(gate) · `isaac_servo_bridge` · `isaac_gripper_bridge` · `setup_graph.py` 다 |
+| D1 | **(구) 연동 방식은 토픽 브리지** — [설계 문서](../README.md) §6.3 의 **연동 B안**(Isaac 은 `/joint_states` 발행 + `JointState` 명령 구독만 하고, trajectory adapter 와 readiness gate 는 ROS 쪽에 둔다) | **연동 A안**(`ros2_control` 하드웨어 플러그인 — 시뮬레이터 프로세스가 `controller_manager` 를 호스팅)은 Windows 에서 불가능하다. 두 호스트에서 같은 코드를 쓰려면 연동 B안뿐이다. 구현체는 `MoveGroupJgpcClient`+`TrajectoryStreamer`(adapter) · `fb_readiness_gate`(gate) · `isaac_servo_bridge` · `isaac_gripper_bridge` · `setup_graph.py` 다 |
 | D2 | **경계 메시지는 표준 타입만** (`rdfp_msgs` 금지) | **적용 조건은 "시뮬레이터가 별도 프로세스이고 그쪽이 우리 빌드가 아닐 때"** 다. **이유는 결합이다**: `rdfp_msgs` 를 경계에 쓰면 시뮬레이터가 우리 IDL 을 자기 환경에 빌드해 넣어야 하는데 그건 통제할 수 없다. 변환은 **우리 쪽에서** 한다 — `isaac_scene_state_node` 가 TF → `rdfp_msgs/SceneObjects` 로 바꾼다. 표준 패키지를 우리가 설치해 쓰는 것은 무방하다 (`simulation_interfaces` 로 `/scene/reset` 을 구현했다). |
 | D3 | **팔 명령은 `sensor_msgs/JointState`** | Isaac OmniGraph 가 기본 제공한다(`ROS2SubscribeJointState`). 그 토픽을 채우는 것은 `TopicBasedSystem` 이고, MoveGroup 은 **JTC** 판이다 |
 | D4 | **`use_sim_time:=true` 전역** | Isaac 은 `/clock` 을 발행한다. 펑션베이(§6.3 에서 sim time 포기)와 갈리는 가장 큰 지점이며, **시계 오프셋 문제가 구조적으로 사라진다** |
@@ -80,7 +80,7 @@ Isaac 쪽 `ROS2Context` 노드는 `useDomainIDEnvVar=False` + `domain_id=31` 로
    ```
 
    Windows 머신이면 `NVIDIA Omniverse Kit` 인바운드를 사설 네트워크에 허용한다.
-3. **시계** — 두 머신에 `chrony`/NTP. `use_sim_time:=true` 라 `/clock` 을 함께 쓰므로 대부분 면역이지만, 로그 시각과 rosbag 파일 타임스탬프가 어긋나면 추적이 어렵다. 펑션베이에서 2.22 초 오프셋으로 데이터셋이 오염될 뻔한 사례가 있다.
+3. **시계** — 두 머신에 `chrony`/NTP. `use_sim_time:=true` 라 `/clock` 을 함께 쓰므로 대부분 면역이지만, 로그 timestamp와 rosbag 파일 타임스탬프가 어긋나면 추적이 어렵다. 펑션베이에서 2.22 초 오프셋으로 데이터셋이 오염될 뻔한 사례가 있다.
 
 **멀티캐스트가 스위치에서 막히면** 상대 IP 를 initialPeers 에 넣는다(부록의 프로파일에서 주소만 `127.0.0.1` → 상대 IP 로 바꾼다). 증상은 한쪽만 상대를 보고, 발행은 되는데 수신이 0 인 것이다.
 
@@ -226,7 +226,7 @@ static_transform_publisher · robot_state_publisher · readiness_gate
 
 **게이트가 `ros2_control_node` 보다 앞이다.** spawner 는 `controller_manager` 만 뜨면
 성공하므로 "Isaac 이 Play 중"을 보증하지 못한다. `use_sim_time` 이 켜진 채 `/clock` 이
-없으면 CM 의 update 루프가 시각 0 에 멈추고, **컨트롤러는 `active` 인데 아무것도 안
+없으면 CM 의 update 루프가 시간 0 에 멈추고, **컨트롤러는 `active` 인데 아무것도 안
 움직이는** 상태가 된다(§7).
 
 게이트가 실패 종료하면 `_chain_or_shutdown` 이 launch 전체를 내린다 — 시뮬레이터가 꺼져
@@ -619,12 +619,12 @@ ROS 클럭으로 잡았기 때문이다.
 
 > 이 실패는 진단을 거꾸로 이끈다 — "타임아웃"이라 시뮬레이터가 죽은 것처럼 보이지만,
 > **113 ms 만에 터졌다는 사실 자체가 `/clock` 이 오고 있었다는 증거**다. 로그의
-> 시각 차이를 보는 것이 먼저다.
+> timestamp 차이를 보는 것이 먼저다.
 
 ### Stop/Play 는 시간을 되돌린다 — TF_OLD_DATA
 
 Isaac 을 Stop 하면 sim time 이 0 으로 리셋된다. 스택은 계속 떠 있으므로 TF 버퍼에
-이미 **미래** 시각의 변환이 들어 있고, 다시 Play 하면 새 데이터가 과거로 보여 버려진다.
+이미 **미래** timestamp의 변환이 들어 있고, 다시 Play 하면 새 데이터가 과거로 보여 버려진다.
 
 ```
 [ee_pose_node] Warning: TF_OLD_DATA ignoring data from the past for frame panda_link6
@@ -661,7 +661,7 @@ Isaac 을 Stop 하면 sim time 이 0 으로 리셋된다. 스택은 계속 떠 �
 `config/panda_real_joint_limits.yaml` 에 position 한계를 넣고 `panda_isaac.launch.py`
 가 `build_moveit_config(joint_limits_file=...)` 로 넘긴다. 속도·가속도는 원본 그대로다.
 
-**적용 범위는 Isaac 뿐이다.** mock/Gazebo/펑션베이까지 넓히는 것은 별도 결정으로 남긴다
+**적용 범위는 Isaac 뿐이다.** mock/펑션베이까지 넓히는 것은 별도 결정으로 남긴다
 — 그 백엔드들은 한계를 강제하지 않아 당장 문제가 없고, 공용 헬퍼 기본값을 바꾸면
 검증되지 않은 영향이 다른 launch 로 번진다.
 
@@ -951,6 +951,37 @@ USD 에서 마찰은 prim 의 속성이 아니라 **별도 Material prim** 이�
 판별 — `is_check_phase6.py` 의 4번(들어올림)만 실패하고 3번(물림)은 통과한다.
 3번까지 실패하면서 폭이 0 에 가까우면 마찰이 아니라 **접근 높이**가 어긋난 것이다
 (`TCP_OFFSET` 0.1034 m, 또는 손이 아래를 보지 않는 경우 — 검사가 기울기를 함께 찍는다).
+
+### 오른손가락은 drive 없이 mimic 으로만 움직인다 — 파지가 손목을 비튼다 (2026-12-13 해결)
+
+Isaac 6.0 Franka 에셋은 `panda_finger_joint1` 에만 linear drive 가 있고 `panda_finger_joint2`
+는 drive 없이 `PhysxMimicJointAPI:rotX`(gearing −1, 강성 무한)로 joint1 을 따라간다. 왼손가락은
+drive 가 밀고 오른손가락은 구속에 끌려가는 비대칭이라, 블록을 쥐는 순간 **팔이 비틀린다** —
+증상은 파지 실패가 아니라 "쌓은 블록이 옆으로 4~5 mm 어긋난다"와 "파지 직후 상승 계획이
+`allowed_start_tolerance` 로 가끔 거부된다"였다. 충돌 형상은 원인이 아니다 — 두 손가락은 같은
+313점 메시를 y 로 뒤집은 것(차 0.14 µm)이고 볼록 껍질의 안쪽 면도 같다.
+
+`tune_grasp.py` 가 joint2 의 mimic 을 지우고 joint1 과 같은 drive 를 붙이며 손가락 최대 속도를
+작은 쪽(0.2 m/s; mimic 이던 joint2 는 10)으로 맞춘다. **ROS 쪽은 바꿀 것이 없다** —
+`topic_based_ros2_control` 이 xacro 의 mimic 관절 명령(= joint1 명령)을 `/isaac/gripper_command`
+에 이미 싣고 있었고, drive 가 없어 버려지던 값이다. 같은 이유로 `/joint_states` 의 joint2 는
+joint1 을 복사한 값이라 비대칭이 안 보인다 — 실제 값은 `/isaac_joint_states` 에 있다.
+
+같은 쌓기 5~10회, 수정 전 → 후:
+
+| | 수정 전 (mimic) | 수정 후 (drive 둘) |
+|---|---|---|
+| 파지 중 손 roll (손 x 축) | −3.7° | **−0.10°** |
+| 파지 중 joint5 변화 | −77 mrad | **−2 mrad** |
+| 파지 중 손 옆 이동 | +3.6 mm | +0.3 mm |
+| 손가락당 파지력 | 22 N | **40 N** (drive 가 둘이 되어 거의 두 배) |
+| 쌓은 블록 옆 어긋남 | 3.8~5.3 mm | **0.4~1.1 mm** |
+
+남은 것: 패드가 거의 평평한(요철 0.1 mm) 17 mm 면이라 블록 면과 맞닿을 때 접촉점이 패드 위 끝
+(손 z 110 mm)이나 아래 끝(95 mm)으로 튀는 일이 여전히 절반쯤 있다. 지금은 두 손가락이 각자
+drive 로 받쳐 팔까지 전해지지 않는다. 측정 도구: `scripts/isaac/is_grasp_symmetry.py`(bag 의
+`/isaac_joint_states`), `sim_side/probe_finger_contacts.py`(`ISAAC_EXTRA_SCRIPTS=probe_finger_contacts
+./scripts/run_isaac_sim.sh --headless` — 손가락별 접촉점 · 힘).
 
 ### 파지 한 번 뒤 그리퍼가 명령을 영영 무시한다 — **로거 severity** (해결됨)
 

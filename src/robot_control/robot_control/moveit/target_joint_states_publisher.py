@@ -1,4 +1,4 @@
-"""JointTrajectory 의 header.stamp 를 현재 시각으로 갱신하여 재발행하는 relay 노드."""
+"""JointTrajectory 의 header.stamp 를 현재 시간으로 갱신하여 재발행하는 relay 노드."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ _DEFAULT_QUEUE_SIZE = 10
 
 
 class TargetJointStatePublisher(Node):
-    """입력 토픽의 JointTrajectory 메시지를 받아 header.stamp 를 현재 시각으로 채워 재발행한다.
+    """입력 토픽의 JointTrajectory 메시지를 받아 header.stamp 를 현재 시간으로 채워 재발행한다.
 
     `JointTrajectory` 메시지의 point 들 중 마지막 point 만을 사용하여
     `TargetJointStates` 메시지를 구성한다.
-    또한 헤더 부분에는 현재 시각이 `stamp` 로, 입력 메시지의 `frame_id` 가 그대로 복사된다.
+    또한 헤더 부분에는 현재 시간이 `stamp` 로, 입력 메시지의 `frame_id` 가 그대로 복사된다.
     생성된 메시지는 로봇 학습 데이터에서 action 부분을 구성하는 데 사용된다.
 
      - 입력: JointTrajectory (예: MoveIt! 의 FollowJointTrajectoryAction 의 goal 토픽)
@@ -39,7 +39,7 @@ class TargetJointStatePublisher(Node):
         )
 
     def _on_msg(self, msg: JointTrajectory) -> None:
-        # 마지막 point 만 뽑아 현재 시각을 header.stamp 로 갖는 TargetJointStates 로 구성한다.
+        # 마지막 point 만 뽑아 현재 시간을 header.stamp 로 갖는 TargetJointStates 로 구성한다.
         if not msg.points:
             return
 

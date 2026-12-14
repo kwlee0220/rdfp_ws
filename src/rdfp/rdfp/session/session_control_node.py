@@ -25,6 +25,8 @@ from std_srvs.srv import Trigger
 from rdfp_msgs.msg import SessionCommand
 from rdfp_msgs.srv import GetSessionState, SetString, StopEpisode
 
+from ..episode_metadata import merge_metadata, missing_keys, parse_object
+
 
 class SessionState(Enum):
     """SessionControlNode 의 상태."""
@@ -65,12 +67,20 @@ class SessionControlNode(Node):
     단일 스레드 executor 사용을 전제로 하므로 상태 보호용 lock 은 두지 않는다.
     """
 
-    def __init__(self) -> None:
-        super().__init__('session_control')
+    def __init__(self, **node_kwargs) -> None:
+        # `node_kwargs` 는 `rclpy.node.Node` 로 그대로 간다 (시험의 `parameter_overrides`).
+        super().__init__('session_control', **node_kwargs)
 
         # 내부 상태 변수 초기화 (SRS 4.2).
         self._state: SessionState = SessionState.IDLE
         self._task_label: str = ''
+
+        # 에피소드 종료 메시지에 합칠 **시스템 기본 metadata** (열린_결정.md R4.7 1단계).
+        # `rdfp_collect` 가 백엔드 프로파일에서 만들어 넘긴다. 호출자가 같은 키를 주면
+        # 호출자가 이긴다. 형식이 틀리면 **기동을 멈춘다** — 종료 시점에 알면 늦다.
+        self.declare_parameter('default_metadata', '')
+        self._default_metadata: dict = parse_object(
+            str(self.get_parameter('default_metadata').value or ''), what='default_metadata')
 
         # Publisher QoS: 늦게 붙은 구독자도 직전 상태를 즉시 수신하도록
         # TRANSIENT_LOCAL / RELIABLE / depth=1 조합을 사용한다 (SRS 3.3.2).
@@ -108,6 +118,13 @@ class SessionControlNode(Node):
         self.get_logger().info(
             "SessionControlNode started (state=IDLE, task_label='')"
         )
+        if self._default_metadata:
+            self.get_logger().info(
+                f'default episode metadata: {json.dumps(self._default_metadata, ensure_ascii=False)}')
+        else:
+            self.get_logger().warning(
+                'no default episode metadata — episodes record only what the caller sends '
+                '(pass default_metadata, e.g. via rdfp_collect backend:=<name>)')
 
     # ------------------------------------------------------------------
     # 서비스 콜백
@@ -141,7 +158,10 @@ class SessionControlNode(Node):
         # 순서로 2 회 발행한 뒤 IDLE 로 전이한다. 에피소드 종료와 세션 종료를
         # 구독자가 순서대로 관찰할 수 있도록 하기 위함이다.
         if self._state is SessionState.IN_EPISODE:
-            self._publish(SessionState.IN_SESSION, self._task_label)
+            # 이것도 에피소드 종료다 — 호출자 값은 없지만 시스템 기본값은 싣는다.
+            # `Trigger` 라 호출자가 출처를 못 실으므로 빠진 키 경고가 여기서 더 필요하다.
+            self._publish(SessionState.IN_SESSION, self._task_label,
+                          metadata=self._episode_end_metadata('', 'stop_session'))
             self._publish(SessionState.IDLE, self._task_label)
             self._transition(SessionState.IDLE, 'stop_session')
             return self._ok(response)
@@ -171,6 +191,9 @@ class SessionControlNode(Node):
         ``outcome`` / ``metadata`` 는 여기서 검증한다. 잘못된 값을 그대로 흘리면
         rosbag 에 남은 뒤 적재 시점에야 드러나는데, 그때는 재수집 말고 고칠 방법이
         없다. 둘 다 비워 호출할 수 있으며 그 경우가 '판정 없음'이다.
+
+        ``metadata`` 에는 ``default_metadata`` 파라미터를 `setdefault` 로 합친다 —
+        호출자가 아무것도 안 넘겨도(teleop) 백엔드 · 호스트가 남는다.
         """
         # IN_EPISODE 에서만 허용 (SRS 4.3).
         if self._state is not SessionState.IN_EPISODE:
@@ -185,6 +208,9 @@ class SessionControlNode(Node):
         metadata = request.metadata or ''
         if metadata and not _is_json_object(metadata):
             return self._fail(response, 'metadata must be a JSON object string')
+        # 기본값은 **호출자가 안 준 키만** 채운다. 빠진 키가 있어도 거부하지 않는다 —
+        # 에피소드는 이미 녹화됐다(R4.5). 경고만 남겨 수집 중에 보이게 한다.
+        metadata = self._episode_end_metadata(metadata, 'stop_episode')
 
         self._publish(SessionState.IN_SESSION, self._task_label,
                       outcome=outcome, metadata=metadata)
@@ -253,6 +279,20 @@ class SessionControlNode(Node):
         response.success = True
         response.message = ''
         return response
+
+    def _episode_end_metadata(self, caller: str, command: str) -> str:
+        """에피소드 종료 metadata — 호출자 값에 기본값을 채우고, 빠진 키를 경고한다.
+
+        에피소드를 닫는 길은 둘(`stop_episode` · 에피소드 중의 `stop_session`)이고 둘 다
+        여기를 지난다. 빠진 키가 있어도 거부하지 않는다 — 에피소드는 이미 녹화됐다(R4.5).
+        """
+        metadata = merge_metadata(caller, self._default_metadata)
+        missing = missing_keys(metadata)
+        if missing:
+            self.get_logger().warning(
+                f'episode metadata has no {", ".join(missing)} (closed by {command})'
+                ' — it will read as unknown in export')
+        return metadata
 
     def _reject(self, command: str, response):
         self.get_logger().warning(

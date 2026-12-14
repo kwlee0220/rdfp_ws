@@ -137,6 +137,8 @@ TARGETS: tuple[Target, ...] = (
     Target('recordings', '레코더 영상', (
         Action('prune', ('ros2', 'run', 'rdfp', 'recordings-prune'), ENV_WS,
                'DB 와 bag 어디에도 대응하지 않는 레코더 mp4 를 삭제한다'),
+        Action('coverage', ('ros2', 'run', 'rdfp', 'coverage-check'), ENV_WS,
+               '물체(scene_objects)가 영상 화면 안에 담겼는지 에피소드마다 잰다'),
     )),
     Target('data', '수집 데이터 전체', (
         Action('reset', ('bash', _script('reset_dataset.sh')), ENV_WS, 'DB · bag · 레코더 mp4 · 학습 샘플을 전부 삭제한다'),

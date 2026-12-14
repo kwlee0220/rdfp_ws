@@ -136,7 +136,7 @@ class MoveGroupJtcClient(MoveGroupClient):
         **컨트롤러의 ``FollowJointTrajectory`` 액션에 취소를 보낸다.** ``MoveGroup``
         액션 goal 취소만으로는 로봇이 멈추지 않기 때문이다 — ``move_group`` 이 goal
         을 실행 중일 때 ``CancelGoal`` 요청에 응답하지 않는 것으로 관측되었다
-        (mock/Gazebo 무관, 실측).
+        (mock 실측).
 
         궤적을 실제로 실행하는 주체는 컨트롤러이므로 거기서 끊는 것이 확실하다.
         goal 핸들을 소유하지 않아도, ROS 2 action 규격상 ``goal_id`` 와 ``stamp`` 가
@@ -325,7 +325,7 @@ class MoveGroupJtcClient(MoveGroupClient):
         자동 재시도는 하지 않는다. 접촉을 다루는 호출자가 재시도를 갖는다.
 
         Args:
-            started_at: 호출자가 ``time.monotonic()`` 으로 기록한 시작 시각. 앞선
+            started_at: 호출자가 ``time.monotonic()`` 으로 기록한 시작 timestamp. 앞선
                 단계(SRDF 조회 등)에서 쓴 시간을 ``timeout`` 에 포함시키기 위해
                 호출자가 넘긴다.
         """
@@ -415,7 +415,7 @@ class MoveGroupJtcClient(MoveGroupClient):
             _start_move(joint_values)
             return result_future
 
-        srdf_future, srdf_client = self._fetch_srdf_async()
+        srdf_future = self._fetch_srdf_async()
 
         def _on_srdf_done(future: Future) -> None:
             """SRDF 조회 완료 콜백: 캐시 채우고 이동 단계로 진입."""
@@ -441,12 +441,6 @@ class MoveGroupJtcClient(MoveGroupClient):
                 _start_move(joint_values)
             except Exception as exc:
                 result_future.set_exception(exc)
-            finally:
-                # 임시 생성된 get_parameters 클라이언트 정리
-                try:
-                    self._node.destroy_client(srdf_client)
-                except Exception:
-                    pass
 
         srdf_future.add_done_callback(_on_srdf_done)
         return result_future
@@ -898,7 +892,7 @@ class MoveGroupJtcClient(MoveGroupClient):
         때문이다(R1 설계 §3.5).
 
         t₀ 를 **여기서 찍어 R1 에 넘긴다.** 발행자 안에서 찍게 두면 밖에서 그 값을 볼
-        수 없는데, R2 의 ``truncated_at`` 이 ``끝난 시각 − t₀`` 라 반드시 필요하다
+        수 없는데, R2 의 ``truncated_at`` 이 ``끝난 timestamp − t₀`` 라 반드시 필요하다
         (R2 설계 §3.3 의 (a) — `publish()` 의 반환 타입을 안 건드리는 쪽을 택했다).
 
         발행이 실패해도 예외를 내지 않는다. 그때는 ``operation_id`` 가 **빈 문자열**로
@@ -951,7 +945,7 @@ class MoveGroupJtcClient(MoveGroupClient):
             result=RESULT_FAILED, reason=reason)
 
     def _elapsed_since(self, stamp) -> float:
-        """t₀ 로부터 지난 시간(초). 중단 시각을 궤적 축으로 옮기는 데 쓴다."""
+        """t₀ 로부터 지난 시간(초). 중단 시점을 궤적 축으로 옮기는 데 쓴다."""
         now = self._node.get_clock().now().to_msg()
         return (now.sec - stamp.sec) + (now.nanosec - stamp.nanosec) / 1_000_000_000
 
@@ -1079,7 +1073,7 @@ class MoveGroupJtcClient(MoveGroupClient):
         if not goal_handle.accepted:
             self._node.get_logger().error('Goal rejected')
             # **`failed` 가 아니라 `aborted` 다** — 궤적은 이미 발행됐으므로 짝이 있다.
-            # 한 점도 실행되지 않았으므로 중단 시각은 0 이다 (R2 설계 §3.1).
+            # 한 점도 실행되지 않았으므로 중단 시점은 0 이다 (R2 설계 §3.1).
             self._finish_motion(ctx, result=RESULT_ABORTED, reason='goal rejected',
                                 truncated_at_sec=0.0)
             raise RuntimeError('Goal rejected')

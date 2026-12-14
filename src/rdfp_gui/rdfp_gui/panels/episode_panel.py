@@ -160,9 +160,9 @@ class EpisodePanel(QWidget):
         item.setData(0, _ROLE_ID, s.id)
         if s.source_id is None:
             item.setToolTip(13, '출처를 기록하기 전에 적재된 에피소드 — 다음 Import 가 시작 · 종료 '
-                                '시각이 맞으면 연결한다(adopt)')
+                                'timestamp가 맞으면 연결한다(adopt)')
         elif s.adopted:
-            item.setToolTip(13, '나중에 연결한 출처 — 시작 · 종료 시각 일치로만 연결했다')
+            item.setToolTip(13, '나중에 연결한 출처 — 시작 · 종료 timestamp 일치로만 연결했다')
         if warnings:
             item.setToolTip(12, '\n'.join(f'• {w.message}' for w in warnings))
             item.setForeground(12, brush(LEVEL_WARNING))
@@ -473,7 +473,7 @@ class ExportDialog(QDialog):
         self._skew.setRange(0.001, 10.0)
         self._skew.setSingleStep(0.05)
         self._skew.setValue(0.2)
-        self._skew.setToolTip('격자 시각과 가장 가까운 이전 프레임의 시차 — 넘는 에피소드는 공백을 메우지 '
+        self._skew.setToolTip('격자 timestamp와 가장 가까운 이전 프레임의 시차 — 넘는 에피소드는 공백을 메우지 '
                               '않고 제외한다(manifest 의 excluded, 나머지는 계속 내보낸다)')
         media_row.addWidget(self._skew)
         layout.addLayout(media_row)

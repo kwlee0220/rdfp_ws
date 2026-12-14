@@ -9,7 +9,7 @@
 ---------
 - ``functionbay 브리지``:
     - /joint_state_fusion  — /output/panda_joint → /joint_states (이름 부여 · stamp 를
-      벽시계 축으로 정렬하고 (정렬 시각, 원 stamp) 쌍을 /functionbay/stamp_reference 로 낸다)
+      벽시계 축으로 정렬하고 (정렬 timestamp, 원 stamp) 쌍을 /functionbay/stamp_reference 로 낸다)
     - /camera_restamp      — /camera_image/compressed → /camera_image_aligned/compressed
       (위 쌍으로 관절과 같은 오프셋을 더한다. 소비자는 이 출력을 받는다)
     - /readiness_gate      — 첫 관절 보고를 기동 완료 신호로 삼고 종료
@@ -126,6 +126,10 @@ ARM_COMMAND_TOPIC = _BACKEND.arm_command_topic
 # 모션 전체가 조용히 무동작이 된다.
 SERVO_COMMAND_TOPIC = _BACKEND.value('servo', 'command_out_topic')
 
+# servo 설정값 기록 토픽 — 적재 · export 가 이 이름으로 찾는다(`rdfp.dataset.export.servo_stream`).
+# `servo_setpoint_recorder.SERVO_SETPOINT_TOPIC` 과 같아야 한다(`test_servo_setpoint_wiring.py`).
+SERVO_SETPOINT_TOPIC = "/servo_setpoints"
+
 # 시뮬레이터의 그리퍼 채널 (2F-85, 6축). 실측 확정 — 설계서 §6.1.
 FB_GRIPPER_COMMAND_TOPIC = _BACKEND.value('simulator', 'gripper_command_topic')
 FB_GRIPPER_REPORT_TOPIC = _BACKEND.value('simulator', 'gripper_report_topic')
@@ -231,6 +235,28 @@ def create_servo_bridge_node() -> Node:
     )
 
 
+def create_servo_setpoint_recorder_node() -> Node:
+    """servo 출력을 `/servo_setpoints` 로 기록한다 (teleop 레이블 통일 P1a).
+
+    **탭 구독이다 — 제어 경로에 끼지 않는다.** 이 백엔드는 servo 전용 토픽
+    (`servo.command_out_topic`)이 이미 있고 발행자가 servo 뿐이라, 브리지와 같은 토픽에 구독자를
+    하나 더 붙이면 된다. 그래서 이 노드가 죽어도 teleop 은 돌고 **기록만 조용히 빠진다** —
+    수집 전에 `/servo_setpoints` 발행자가 있는지 본다.
+
+    `joint_names` 는 **브리지와 같은 값**(`ARM_JOINT_NAMES`)이다 — Float64MultiArray 는 배열
+    순서가 계약이라 둘이 다른 곳에서 읽으면 이름이 조용히 어긋난다. `use_sim_time` 은 넘기지
+    않는다 — 프로파일이 `false` 이고 `/joint_states` 도 벽시계 축이다. 기록값은 **보상 전**이다
+    (중력 보상은 브리지 · 스트리머 쪽에 들어간다).
+    """
+    return Node(
+        package="robot_control", executable="servo_setpoint_recorder",
+        name="servo_setpoint_recorder", output="screen", emulate_tty=True,
+        parameters=[{"input_type": "float64_multi_array", "joint_names": ARM_JOINT_NAMES}],
+        remappings=[("servo_commands", SERVO_COMMAND_TOPIC),
+                    ("servo_setpoints", SERVO_SETPOINT_TOPIC)],
+    )
+
+
 def create_joint_state_fusion_node() -> Node:
     """시뮬레이터 관절 보고를 `/joint_states` 로 변환하는 노드."""
     return Node(
@@ -243,7 +269,7 @@ def create_joint_state_fusion_node() -> Node:
             "input_topic": LaunchConfiguration("fb_joint_report_topic"),
             "output_topic": "/joint_states",
             # 시뮬레이터 stamp 를 벽시계 축으로 옮긴다 — 간격은 보존하고 오프셋만 더한다.
-            # 표본마다 (정렬 시각, 원 stamp) 쌍을 내 카메라 중계가 같은 오프셋을 쓴다.
+            # 표본마다 (정렬 timestamp, 원 stamp) 쌍을 내 카메라 중계가 같은 오프셋을 쓴다.
             # 옛 동작(stamp 그대로)은 "auto" 다.
             "stamp_source": "aligned",
             "joint_names": ARM_JOINT_NAMES,
@@ -260,7 +286,7 @@ def create_joint_state_fusion_node() -> Node:
 def create_camera_restamp_node() -> Node:
     """시뮬레이터 카메라의 stamp 를 관절과 같은 벽시계 축으로 옮겨 재발행한다.
 
-    **즉시 띄운다** — `joint_state_fusion` 이 내는 (정렬 시각, 원 stamp) 쌍을 기다렸다
+    **즉시 띄운다** — `joint_state_fusion` 이 내는 (정렬 timestamp, 원 stamp) 쌍을 기다렸다
     짝을 찾으므로 시뮬레이터 준비 여부와 무관하게 먼저 떠 있어도 된다. 소비자(세션
     레코더 · `camera_republish`)는 프로파일의 `camera.compressed_topic`, 즉 이 노드의
     출력을 받는다.
@@ -412,6 +438,7 @@ def generate_launch_description() -> LaunchDescription:
         create_move_group_node(moveit_config),
         create_servo_node(moveit_config, servo_params),
         create_servo_bridge_node(),
+        create_servo_setpoint_recorder_node(),
         create_rviz_node(moveit_config,
                          condition=IfCondition(LaunchConfiguration("enable_rviz"))),
         # raw 이미지 발행자. 이 백엔드는 `camera.source: compressed` 라
@@ -428,7 +455,7 @@ def generate_launch_description() -> LaunchDescription:
         create_functionbay_scene_node(_BACKEND.scene_file()),
     ]
 
-    # spawner 가 없으므로 게이트 노드의 종료를 기동 신호로 쓴다. mock/Gazebo 가
+    # spawner 가 없으므로 게이트 노드의 종료를 기동 신호로 쓴다. mock/Isaac 이
     # `panda_hand_controller` spawner 의 OnProcessExit 를 쓰는 것과 같은 구조다.
     #
     # **종료 코드를 반드시 본다.** `OnProcessExit` 는 실패 종료에도 발동하므로,

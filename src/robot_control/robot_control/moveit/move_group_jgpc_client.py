@@ -53,7 +53,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
     """forward command 컨트롤러 환경용 :class:`MoveGroupClient` 구현.
 
     계획은 MoveIt 에 맡기고 **실행만 직접** 한다. 계획된 궤적의 각 point 를
-    ``time_from_start`` 시각에 맞춰 ``std_msgs/Float64MultiArray`` 명령 토픽
+    ``time_from_start`` 시점에 맞춰 ``std_msgs/Float64MultiArray`` 명령 토픽
     (기본 ``/panda_arm_controller/commands``)으로 발행한다. 즉
     ``JointTrajectoryController`` 가 컨트롤러 내부에서 하던 시간 보간을
     클라이언트가 대신 수행하는 구조다.
@@ -93,7 +93,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
                 ``arm_command_joint_names`` 를 함께 준다.
             publish_rate: 명령 발행 주기(Hz)의 **기본값**. 각 이동 메서드의
                 ``publish_rate`` 인자가 이것보다 우선한다. ``None`` 이면 궤적의 원래
-                point 시각을 그대로 따르는데, MoveIt 의 데카르트 궤적은 **10 Hz 로
+                point 시점을 그대로 따르는데, MoveIt 의 데카르트 궤적은 **10 Hz 로
                 재샘플**되므로(TOTG `resample_dt=0.1`) 명령이 계단으로 나간다 —
                 컨트롤러가 보간해 주는 JTC 와 달리 이 경로에는 보간할 주체가 없다.
                 **접촉을 동반하는 정밀 작업에서는 그 계단이 실제로 문제가 된다**:
@@ -223,7 +223,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
             planning_time: MoveGroup 계획 허용 시간(초).
             tolerance: 각 관절 목표의 허용 오차(라디안).
             time_scaling: 재생 시간 배율. ``2.0`` 이면 두 배 느리게 재생한다.
-            publish_rate: 명령 발행 주기(Hz). ``None`` 이면 궤적의 원래 point 시각을
+            publish_rate: 명령 발행 주기(Hz). ``None`` 이면 궤적의 원래 point 시점을
                 따른다.
             timeout: 계획에 허용할 최대 시간(초). 스트리밍 시간은 궤적 길이가
                 정하므로 여기에 포함되지 않는다.
@@ -509,7 +509,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
         """계획된 궤적을 컨트롤러의 Float64MultiArray 명령 토픽으로 발행한다(블로킹).
 
         ``JointTrajectoryController`` 가 컨트롤러 내부에서 하던 궤적 시간 보간을
-        클라이언트가 대신 수행한다. 각 point 를 ``time_from_start`` 시각에 맞춰
+        클라이언트가 대신 수행한다. 각 point 를 ``time_from_start`` 시점에 맞춰
         발행하므로 호출은 궤적 길이만큼 블로킹된다.
 
         Args:

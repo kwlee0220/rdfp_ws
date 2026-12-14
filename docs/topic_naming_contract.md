@@ -1,6 +1,6 @@
 # 토픽 이름 규약
 
-**논리 채널마다 이름을 하나로 고정한다.** 백엔드(mock · Isaac · 펑션베이 · Gazebo)가
+**논리 채널마다 이름을 하나로 고정한다.** 백엔드(mock · Isaac · 펑션베이)가
 무엇이든 상위 계층이 보는 이름은 같아야 한다.
 
 기준은 **`panda_mock` 이 쓰는 이름**이다. 가장 오래 쓰였고 데이터셋 적재 경로가 그
@@ -52,8 +52,8 @@
 | 카메라 정보 | `camera/camera_info` | `sensor_msgs/CameraInfo` | `image_raw` 와 짝 |
 | 그리퍼 상태 | `gripper_states` | `rdfp_msgs/GripperState` | **연속 상태.** `/joint_states` 로 대신할 수 없다 — §2.2 |
 | scene 물체 | `scene/objects` | `rdfp_msgs/SceneObjects` | **복수** — 메시지가 실제로 배열이다 |
-| 실행 궤적 | `motion/trajectory` | `rdfp_msgs/MotionTrajectory` | **단수** — 연산 하나에 궤적 하나다. **계획 궤적(`/display_planned_path`)이 아니라 컨트롤러로 보낸 것**이고, `header.stamp` 는 발행 시각이 아니라 궤적의 0초가 시작된 시각(t₀)이다. `motion/` 으로 묶은 것은 같은 생산자(MoveGroup 클라이언트)가 내는 짝 채널(아래 `motion/event`)과의 관계를 이름에 드러내기 위해서다 — 설계: [collect/학습_샘플_사양.md](learning/학습_샘플_사양.md) |
-| 연산 이벤트 | `motion/event` | `rdfp_msgs/MotionEvent` | **단수** — 메시지 하나가 종료 사건 하나다. `motion/trajectory` 의 **짝**이고 `operation_id` 로 짝짓는다 — 그쪽이 "무엇을 보냈나", 이쪽이 "어떤 연산이었고 어떻게 끝났나"(결과 · 끝난 시각 · 궤적 기준 중단 시각)다. **`motion/operation` 이 아닌 이유**는 연산 그 자체가 아니라 **연산의 종료 사건**을 싣기 때문이다 — 명령 채널이 아니다(명령은 트윈 REST 로 들어온다). 설계: [collect/학습_샘플_사양.md](learning/학습_샘플_사양.md) |
+| 실행 궤적 | `motion/trajectory` | `rdfp_msgs/MotionTrajectory` | **단수** — 연산 하나에 궤적 하나다. **계획 궤적(`/display_planned_path`)이 아니라 컨트롤러로 보낸 것**이고, `header.stamp` 는 발행 timestamp가 아니라 궤적의 0초가 시작된 시점(t₀)이다. `motion/` 으로 묶은 것은 같은 생산자(MoveGroup 클라이언트)가 내는 짝 채널(아래 `motion/event`)과의 관계를 이름에 드러내기 위해서다 — 설계: [collect/학습_샘플_사양.md](learning/학습_샘플_사양.md) |
+| 연산 이벤트 | `motion/event` | `rdfp_msgs/MotionEvent` | **단수** — 메시지 하나가 종료 사건 하나다. `motion/trajectory` 의 **짝**이고 `operation_id` 로 짝짓는다 — 그쪽이 "무엇을 보냈나", 이쪽이 "어떤 연산이었고 어떻게 끝났나"(결과 · 끝난 timestamp · 궤적 기준 중단 시점)다. **`motion/operation` 이 아닌 이유**는 연산 그 자체가 아니라 **연산의 종료 사건**을 싣기 때문이다 — 명령 채널이 아니다(명령은 트윈 REST 로 들어온다). 설계: [collect/학습_샘플_사양.md](learning/학습_샘플_사양.md) |
 
 > **단수/복수는 메시지 모양을 따른다.** `ee_pose` 는 값 하나라 단수, `scene/objects` 는
 > `SceneObject[]` 를 담으므로 복수다. `camera_images` 처럼 채널이라는 이유로 복수를

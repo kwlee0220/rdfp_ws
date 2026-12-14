@@ -10,7 +10,7 @@ stamp 라(펑션베이 9.54~9.60 Hz) 그대로 넣을 수 없어, 사용자가 �
   메우지 않고 **그 에피소드를 제외한다**(`manifest.json` 의 `excluded`, 사유 `image_gap`) —
   다른 에피소드는 계속 내보낸다. 같은 프레임을 반복해 쓴 수와 최대 시차를 기록한다.
 * 관측 — `qpos(t_i)` (팔 관절 선형 보간 + 그리퍼 폭 최근접 — NPZ 와 같은 함수).
-* 행동 — `a(t_i)` = 레이블 함수를 격자 시각에서 평가한 값 + 그리퍼 one-hot. **NPZ 의 미리 계산한
+* 행동 — `a(t_i)` = 레이블 함수를 격자 timestamp에서 평가한 값 + 그리퍼 one-hot. **NPZ 의 미리 계산한
   chunk 를 펴서 쓰지 않는다** — chunk 는 로더가 `delta_timestamps` 로 이어 붙인다.
 
 그래서 NPZ 와 수치가 같지 않다. 무엇을 어떻게 바꿨는지는 `manifest.json` 에 남긴다.
@@ -39,15 +39,24 @@ from .dataset_meta import episode_backend
 from .frame_clock import FrameClock, load_frame_clock
 from .observation import (GRIPPER_SYMBOLS, load_gripper_commands, load_gripper_width,
                           load_joint_series, qpos)
-from .writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, LABEL_COMMAND, LABEL_PLAN,
-                     MEDIA_ROOT_DATASET, ExportError, _build_label, default_arm_joints,
-                     resolve_media, staged_output, write_manifest)
+from .perturbation_mask import UnsupportedPerturbation
+from .perturbation_mask import parse as parse_perturbation
+from .writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, EXCLUDE_ASSUMED_FULL_DURATION,
+                     EXCLUDE_MIXED_COMMAND_SOURCES, EXCLUDE_NO_USABLE_OPERATION,
+                     LABEL_COMMAND, LABEL_PLAN,
+                     MEDIA_ROOT_DATASET, ExportError, _build_label, _session_metadata,
+                     dataset_arm_joints,
+                     default_arm_joints, resolve_media, staged_output,
+                     trajectory_joint_names, write_manifest)
 
 NS = 1_000_000_000
 
+#: 바로잡기 시연 에피소드 — 이 형식은 chunk 원소 마스크가 없어 섭동 연산을 가릴 수 없다.
+EXCLUDE_PERTURBATION_FORMAT = 'perturbation_unsupported_by_format'
+
 
 class ImageGapError(ExportError):
-    """격자 시각과 고른 프레임의 시차가 `max_skew_sec` 를 넘었다 — 그 에피소드만 제외할 사유다.
+    """격자 timestamp와 고른 프레임의 시차가 `max_skew_sec` 를 넘었다 — 그 에피소드만 제외할 사유다.
 
     프레임 타임스탬프가 비었거나 증가하지 않는 것(데이터 손상)과 구분하려고 따로 둔다.
     """
@@ -64,7 +73,7 @@ CAMERA_KEY = 'observation.images.camera'
 
 
 def grid_frames(clock: FrameClock, fps: int, max_skew_sec: float) -> Iterator[tuple]:
-    """격자 시각마다 `(stamp_ns, frame_index, skew_sec)` — 인과적 최근 프레임.
+    """격자 timestamp마다 `(stamp_ns, frame_index, skew_sec)` — 인과적 최근 프레임.
 
     Raises:
         ExportError: 프레임 타임스탬프가 비었거나 증가하지 않을 때.
@@ -132,7 +141,8 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                       camera_topic: str = '', joint_topic: str = DEFAULT_JOINT_TOPIC,
                       command_topic: str = DEFAULT_COMMAND_TOPIC,
                       media_roots: Sequence[str] = (), repo_id: str = 'local/rdfp',
-                      skip_untrustworthy: bool = True, media_filter: Optional[Any] = None) -> dict:
+                      skip_untrustworthy: bool = True, media_filter: Optional[Any] = None,
+                      selection: Optional[dict] = None) -> dict:
     """에피소드들을 LeRobot v3 데이터셋으로 쓴다 (원자적 게시 · 재읽기 검증).
 
     `media_filter`(예: :class:`~.sim2real.FloorMedia`)를 주면 에피소드 mp4 를 변환한 사본을
@@ -154,7 +164,7 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
 
     first = load_frame_clock(conn, ids[0], topic=camera_topic or None)
     camera = camera_topic or first.stream.topic
-    arm = default_arm_joints(conn, ids[0], label=label, command_topic=command_topic)
+    arm = dataset_arm_joints(conn, ids, label=label, command_topic=command_topic)
     backend = episode_backend(conn, ids[0])
     # 폭을 **하나도** 모르는 데이터셋이면 상태에서 그리퍼 차원을 뺀다(결정 O-7, 펑션베이). 일부만
     # NaN 이면 그대로 두어 아래 유한값 검사가 멈춘다 — 차원이 에피소드마다 달라지면 안 된다.
@@ -172,17 +182,44 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
         dataset = None
         for ep_id in ids:
             clock = load_frame_clock(conn, ep_id, topic=camera)
-            if default_arm_joints(conn, ep_id, label=label, command_topic=command_topic) != arm:
-                raise ExportError(f'episode {ep_id}: arm joints differ from episode {ids[0]}')
+            # R1 이 없는 에피소드는 관절 순서를 대조할 것이 없다 — servo 설정값만 있으면 그 순서로
+            # 재배열되고(이름이 빠지면 적재 검사가 올린다), 둘 다 없으면 아래에서 연산 0건으로 걸러진다.
+            names = (trajectory_joint_names(conn, ep_id) if label == LABEL_PLAN
+                     else default_arm_joints(conn, ep_id, label=label,
+                                             command_topic=command_topic))
+            if names and names != arm:
+                raise ExportError(f'episode {ep_id}: arm joints {names} differ from {arm}')
             if label == LABEL_COMMAND and episode_backend(conn, ep_id) != backend:
                 raise ExportError('joint_command label: do not mix backends')
             joints = load_joint_series(conn, ep_id, joint_topic, joint_names=arm)
-            label_fn, assumed, _overlap, _skipped, _notes = _build_label(
-                conn, ep_id, clock, joints, label=label, arm_joints=arm,
-                command_topic=command_topic)
-            if assumed and skip_untrustworthy:
-                excluded.append({'episode_id': ep_id, 'reason': 'assumed_full_duration',
-                                 'count': assumed})
+            built = _build_label(conn, ep_id, clock, joints, label=label, arm_joints=arm,
+                                 command_topic=command_topic)
+            label_fn = built.fn
+            if built.usable_operations == 0 and skip_untrustworthy:
+                # 레이블이 내내 시작 자세다 — "아무것도 하지 말라"를 정상처럼 가르친다.
+                excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_NO_USABLE_OPERATION})
+                continue
+            if built.cross_source_overlap and skip_untrustworthy:
+                # 트윈 연산과 servo 가 같은 시간에 팔을 몰았다 — 레이블이 실제 반영을 보장 못 한다.
+                excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_MIXED_COMMAND_SOURCES,
+                                 'count': built.cross_source_overlap})
+                continue
+            # **바로잡기 시연은 이 형식으로 낼 수 없다** — LeRobot v3 는 프레임마다 행동 하나를
+            # 저장하고 chunk 원소 단위 마스크가 없어, 섭동 연산(P)의 목표를 가릴 방법이 없다.
+            # 그대로 넣으면 정책이 "빗나간 곳으로 가라"를 배운다. `skip_untrustworthy` 와 무관하게
+            # 뺀다(docs/learning/바로잡기_시연_수집_설계.md §4).
+            try:
+                perturbation = parse_perturbation(_session_metadata(conn, ep_id))
+            except UnsupportedPerturbation as exc:
+                raise ExportError(f'episode {ep_id}: {exc}') from exc
+            if perturbation is not None and (perturbation.masked_operations
+                                             or not perturbation.complete):
+                excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_PERTURBATION_FORMAT,
+                                 'count': len(perturbation.masked_operations)})
+                continue
+            if built.assumed_full_duration and skip_untrustworthy:
+                excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_ASSUMED_FULL_DURATION,
+                                 'count': built.assumed_full_duration})
                 continue
             # 격자를 **프레임을 쓰기 전에** 다 계산한다 — 시차 초과를 도중에 알면 이미 넣은
             # 행을 되돌릴 수 없다. 넘으면 이 에피소드만 빼고 다음으로 간다.
@@ -270,7 +307,8 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                                          'state: qpos(t) linear joints'
                                          + (' + nearest gripper width' if with_width else ''),
                            'episodes': mapping,
-                           **({'sim2real': media_filter.describe()} if media_filter is not None else {})})
+                           **({'sim2real': media_filter.describe()} if media_filter is not None else {}),
+                           **({'selection': selection} if selection else {})})
     return {'output': out_dir, 'kept': kept, 'excluded': excluded,
             'frames': sum(m['frames'] for m in mapping)}
 

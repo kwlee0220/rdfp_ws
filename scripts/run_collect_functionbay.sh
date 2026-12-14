@@ -45,7 +45,7 @@
 # **② `/joint_states` stamp 가 벽시계여야 한다** (체크리스트 C-4). 시뮬레이터 원 stamp 는
 # 회차마다 벽시계와 경과시간을 오가고 `joint_state_fusion` 이 벽시계로 정렬한다. 정렬이
 # 꺼져 경과시간이면 적재가 에피소드 창으로 걸러 **rosbag 에는 남고 DB 에만 안 들어간다** —
-# 다 모은 뒤에도 오류 없이. 그래서 표본 하나를 받아 지금 시각과 대조한다.
+# 다 모은 뒤에도 오류 없이. 그래서 표본 하나를 받아 지금 시간과 대조한다.
 #
 # **③ 레코더가 받을 카메라가 와야 한다.** 세션 레코더는 `camera_restamp` 의 출력(프로파일
 # `camera.compressed_topic`)을 구독한다. 안 오면 mp4 가 0 프레임이고 frame clock(E1)이 서지
@@ -63,6 +63,16 @@
 # `/camera_image` 를 구독하는데, 펑션베이는 압축만 발행해 제어 계층이 `enable_camera:=true`
 # 로 떠 있어야 그 raw 가 생긴다. `--with-stack` 은 `--viewer` 일 때 그렇게 띄우고, 이미 떠
 # 있는 스택에 raw 발행자가 없으면 경고만 한다 — 수집에는 영향이 없다(레코더는 압축을 받는다).
+#
+# **⑦ servo 설정값 기록 노드가 servo 출력에 붙어 있는지 본다** (teleop 레이블 통일 P1a).
+# teleop 에피소드의 관절-계획 레이블은 `/servo_setpoints` 에서만 나오는데, 펑션베이의 기록 노드
+# (`servo_setpoint_recorder`)는 servo 출력(`servo.command_out_topic`)을 **탭으로** 구독할 뿐 제어
+# 경로에 없다 — 죽거나 안 떠도 teleop 은 그대로 돌고 **기록만 조용히 빠진다.** 증상은 export 에서
+# 그 에피소드가 `no_usable_operation` 으로 제외되는 것뿐이다. teleop 을 안 하면 메시지가 안
+# 흐르므로 표본으로는 못 본다 — 그래프에서 그 토픽의 구독자로 있는지 본다. 2026-12-11 이전
+# 빌드로 띄운 스택에는 이 노드가 없다 — 재빌드 후 제어 스택을 다시 띄운다. **막지 않고 경고만
+# 한다** — 트윈 구동 에피소드는 R1 · R2 로 레이블이 서므로 이 노드가 없어도 잃는 것이 없고,
+# 이 스크립트는 이번 수집에 teleop 을 섞을지 모른다. teleop 을 쓸 거라면 경고를 보고 멈춘다.
 #
 #
 # ── 2. 관련 문서 ─────────────────────────────────────────────────────────────
@@ -88,7 +98,7 @@ SKIP_CHART=0
 STARTED_STACK=0    # 우리가 띄웠으면 1 — 그때만 우리가 거둔다
 SHUTDOWN=""          # "" | rdfp — 비면 자동 종료를 안 한다
 SHUTDOWN_ARMED=0     # 정상 종료 경로를 탔을 때만 1 (Ctrl-C 에서는 스택을 안 내린다)
-# 표본 stamp 와 지금 시각의 차이가 이보다 크면 벽시계 축이 아니다. 정렬된 stamp 는 수신보다
+# 표본 stamp 와 지금 시점의 차이가 이보다 크면 벽시계 축이 아니다. 정렬된 stamp 는 수신보다
 # 수십 ms 앞서고 `ros2 topic echo` 기동이 1~2 s 걸리므로 넉넉히 잡는다 — 경과시간이면 차이가
 # 수십 년이라 경계값에 민감하지 않다.
 STAMP_LAG_LIMIT_SEC=10
@@ -290,6 +300,10 @@ fi
 CAMERA_TOPIC="$(python3 -c "from robot_control.backends import get_backend
 print(get_backend('panda_functionbay').value('camera', 'compressed_topic'))" 2>/dev/null)" \
     || fail "백엔드 프로파일을 못 읽었다 — colcon build 후 install/setup.bash 를 소싱한다"
+# servo 출력 토픽 — 설정값 기록 노드가 탭으로 구독하는 곳이다(⑦). 이것도 프로파일이 정본이다.
+SERVO_COMMAND_TOPIC="$(python3 -c "from robot_control.backends import get_backend
+print(get_backend('panda_functionbay').value('servo', 'command_out_topic'))" 2>/dev/null)" \
+    || fail "백엔드 프로파일을 못 읽었다 — colcon build 후 install/setup.bash 를 소싱한다"
 
 TWIN_URL="http://$TWIN_HOST:$TWIN_PORT/api/v1/robot_twins/$TWIN_ID"
 
@@ -312,6 +326,12 @@ _stamp_lag() {
     [[ -n "$sec" && -n "$nsec" ]] || return 0
     python3 -c 'import sys, time; print(f"{time.time() - int(sys.argv[1]) - int(sys.argv[2]) * 1e-9:.3f}")' \
         "$sec" "$nsec"
+}
+
+# 토픽의 구독자 노드 이름을 한 줄에 하나씩 출력한다(네임스페이스 없이). 못 읽으면 빈 출력.
+_topic_subscribers() {
+    timeout 15 ros2 topic info -v "$1" 2>/dev/null \
+        | awk '/^Node name:/ {name = $3} /^Endpoint type: SUBSCRIPTION/ {print name}' || true
 }
 
 _lag_ok() { python3 -c 'import sys; sys.exit(0 if abs(float(sys.argv[1])) <= float(sys.argv[2]) else 1)' "$1" "$2"; }
@@ -366,8 +386,24 @@ _stack_up || fail "제어 스택이 없다 — ./scripts/run_panda_functionbay.s
 echo "[collect] 트윈 확인 …"
 HEALTH="$(_twin_health)"
 [[ -n "$HEALTH" ]] || fail "트윈이 없다 ($TWIN_URL) — ./scripts/run_robot_twin.sh --twin $TWIN_ID 를 띄우거나 --with-stack 을 준다"
-grep -q '"move_group":"READY"' <<<"$HEALTH" \
-    || fail "트윈의 move_group 이 준비되지 않았다: $HEALTH"
+# **HTTP 가 답해도 move_group 은 아직 초기화 중일 수 있다** (2026-12-13) — 트윈은 포트를 ROS 초기화
+# **전에** 잡고 MoveGroup 클라이언트는 그 뒤 별도 스레드에서 만든다(SRDF 조회 등, 수 초 ~ 30 초).
+# 그래서 `--with-stack` 으로 방금 띄운 트윈은 위 "트윈 대기" 를 0.2 초 만에 지나 여기서 `NOT_READY` 로
+# 걸렸다. READY 가 될 때까지 기다리되, 초기화가 실패했으면(`move_group_error` — 트윈은 다시 시도하지
+# 않는다) 바로 멈춘다.
+if ! grep -q '"move_group":"READY"' <<<"$HEALTH"; then
+    echo -n "[collect] 트윈 move_group 대기 "
+    for _ in $(seq 1 45); do
+        [[ -n "$HEALTH" ]] || fail "트윈이 응답하지 않는다 ($TWIN_URL) — $LOG_DIR/robot_twin.log"
+        grep -q '"move_group_error":null' <<<"$HEALTH" \
+            || fail "트윈의 MoveGroup 초기화가 실패했다 — 트윈을 다시 띄운다 ($LOG_DIR/robot_twin.log): $HEALTH"
+        echo -n '.'; sleep 2
+        HEALTH="$(_twin_health)"
+        grep -q '"move_group":"READY"' <<<"$HEALTH" && { echo "— 준비됨"; break; }
+    done
+    grep -q '"move_group":"READY"' <<<"$HEALTH" \
+        || fail "트윈의 move_group 이 90초 안에 준비되지 않았다: $HEALTH"
+fi
 # 트윈이 이 환경의 것인가. 트윈은 환경마다 id 가 달라(`rdfp01` · `panda01`) 다른
 # 환경의 트윈이 떠 있으면 대개 위 health 가 404 로 비어 걸리지만, **`RDFP_TWIN_ID` 를 바꿔 주면
 # 통과한다** — 그대로 가면 이 스택 위에서 엉뚱한 설정(명령 채널 ·
@@ -392,6 +428,19 @@ lag="$(_stamp_lag "$CAMERA_TOPIC")"
 _lag_ok "$lag" "$STAMP_LAG_LIMIT_SEC" \
     || fail "$CAMERA_TOPIC stamp 가 벽시계가 아니다 (지금 − stamp = ${lag} s) — camera_restamp 를 본다"
 echo "[collect]   수신 중 (지금 − stamp = ${lag} s)"
+
+# ⑦ servo 설정값 기록 노드가 servo 출력을 구독하는가 (teleop 레이블 — 머리말 ⑦).
+echo "[collect] servo 설정값 기록 노드 확인 ($SERVO_COMMAND_TOPIC → /servo_setpoints) …"
+if grep -qx 'servo_setpoint_recorder' <<<"$(_topic_subscribers "$SERVO_COMMAND_TOPIC")"; then
+    echo "[collect]   구독 중"
+else
+    # 트윈 구동 수집은 R1 · R2 로 레이블이 서므로 막지 않는다 (머리말 ⑦).
+    echo "[collect] ⚠️ servo_setpoint_recorder 가 $SERVO_COMMAND_TOPIC 를 구독하지 않는다"
+    echo "[collect]    트윈 구동만 모으면 상관없다. **teleop 을 섞으면** 그 에피소드의 레이블(/servo_setpoints)이"
+    echo "[collect]    조용히 빠져 export 에서 no_usable_operation 으로 제외된다 — 그럴 거면 여기서 멈추고"
+    echo "[collect]    2026-12-11 이전 빌드로 띄운 스택이면 colcon build 후 제어 스택을 다시 띄우고, 아니면 제어 스택"
+    echo "[collect]    로그(--with-stack 이면 $LOG_DIR/panda_functionbay.log)에서 그 노드의 기동 오류를 본다"
+fi
 
 # ⑥ `--viewer` 인데 raw 발행자가 없으면 창이 비어 있게 된다 — 경고만 한다.
 if [[ "$VIEWER" == "1" ]]; then

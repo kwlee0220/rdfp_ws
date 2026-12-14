@@ -7,8 +7,6 @@
 
 그래서 네 launch 를 **실제로 만들어** 셀 하나하나를 대조하고, 값이 갈리는데 표에 없는
 인자까지 잡는다. launch 를 고치면 표를 안 고친 쪽이 여기서 깨진다.
-
-`panda_gazebo` 는 뺐다 — 이 환경에 `ros_gz_sim` 이 없어 launch 로드 자체가 실패한다.
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@
 
 1. **메시지 계약** — `time_scaling` 이 `time_from_start` 에 반영돼 나간다. 스트리머는
    원래 궤적을 안 고치고 발행 일정에만 곱하므로, 발행자가 맞춰 주지 않으면 소비자가
-   `t₀ + time_from_start` 로 계산한 시각이 틀린다.
+   `t₀ + time_from_start` 로 계산한 timestamp가 틀린다.
 2. **호출자의 궤적을 건드리지 않는다** — ROS 2 파이썬 메시지는 참조 대입이라,
    실어 보낼 궤적의 header 를 지우다가 **컨트롤러로 보내는 바로 그 궤적**까지 지울 수
    있다. 그러면 팔이 이상하게 움직이는데 원인이 발행부에 있다.
@@ -140,7 +140,7 @@ def test_publish_does_not_clear_the_callers_header():
 
 
 def test_published_inner_header_is_empty():
-    """시각은 바깥 header 하나에만 둔다 — 두 곳이면 어느 쪽이 t₀ 인지 모호해진다."""
+    """timestamp는 바깥 header 하나에만 둔다 — 두 곳이면 어느 쪽이 t₀ 인지 모호해진다."""
     rec = _Recorder()
     pub = m.MotionTrajectoryPublisher(_FakeNode(rec))
     pub.publish(_traj())

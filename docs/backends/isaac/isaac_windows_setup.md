@@ -83,8 +83,7 @@ sudo apt install \
   ffmpeg python3-opencv python3-yaml
 ```
 
-Isaac 만 쓸 거면 **빼도 되는 것** — Gazebo 계열(`ros-humble-ros-gz-*`,
-`ros-humble-ign-ros2-control`)과 풋페달용 `python3-evdev`.
+Isaac 만 쓸 거면 **빼도 되는 것** — 풋페달용 `python3-evdev`.
 
 ## 4. 워크스페이스
 

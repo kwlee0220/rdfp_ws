@@ -198,10 +198,15 @@ def check_db(cfg: DatasetConfig, *,
 def check_export(conn: Any, episode_ids: Sequence[int], *, camera_topic: str = '',
                  label: Optional[str] = None,
                  command_topic: Optional[str] = None) -> list[Finding]:
-    """export 가 예외로 멈추는 조건을 미리 본다 — frame clock · 카메라 선택 · 팔 관절."""
+    """export 가 예외로 멈추는 조건을 미리 본다 — frame clock · 카메라 선택 · 팔 관절.
+
+    관절-계획 레이블에서 실행 궤적(R1)도 servo 설정값 스트림(`/servo_setpoints`)도 없는
+    에피소드는 export 가 **그 에피소드만** 제외하므로(`no_usable_operation`) 경고로 알린다.
+    모든 에피소드에 없을 때만 오류다. 관절 순서는 export 와 같은 함수(`plan_joint_names`)로 본다.
+    """
     from rdfp.dataset.export.frame_clock import available_clock_topics
     from rdfp.dataset.export.writer import (DEFAULT_COMMAND_TOPIC, LABEL_PLAN, ExportError,
-                                            default_arm_joints)
+                                            default_arm_joints, plan_joint_names)
 
     label = label or LABEL_PLAN
     command_topic = command_topic or DEFAULT_COMMAND_TOPIC
@@ -209,6 +214,7 @@ def check_export(conn: Any, episode_ids: Sequence[int], *, camera_topic: str = '
     if not episode_ids:
         return [Finding(LEVEL_ERROR, 'no_episodes', 'export 할 에피소드가 없다.')]
     cameras: set = set()
+    without_plan: list = []
     for eid in episode_ids:
         topics = available_clock_topics(conn, eid)
         cameras.update(topics)
@@ -224,12 +230,24 @@ def check_export(conn: Any, episode_ids: Sequence[int], *, camera_topic: str = '
             findings.append(Finding(LEVEL_ERROR, 'camera_missing',
                                     f'에피소드 {eid}: {camera_topic!r} 영상이 없다 (있는 것: {topics}).'))
         try:
-            default_arm_joints(conn, eid, label=label, command_topic=command_topic)
+            if label == LABEL_PLAN and not plan_joint_names(conn, eid):
+                without_plan.append(eid)
+            else:
+                default_arm_joints(conn, eid, label=label, command_topic=command_topic)
         except ExportError as exc:
             findings.append(Finding(LEVEL_ERROR, 'arm_joints', f'에피소드 {eid}: {exc}'))
         except Exception as exc:  # noqa: BLE001 — 점검이 GUI 를 죽이면 안 된다
             findings.append(Finding(LEVEL_ERROR, 'arm_joints',
                                     f'에피소드 {eid}: 팔 관절 순서를 정할 수 없다 ({type(exc).__name__}: {exc})'))
+    if without_plan and len(without_plan) == len(episode_ids):
+        findings.append(Finding(LEVEL_ERROR, 'arm_joints',
+                                f'에피소드 {without_plan} 모두 실행 궤적(R1)도 servo 설정값(/servo_setpoints)도 '
+                                f'없다 — 관절-계획 레이블을 만들 수 없다 (servo · teleop 에피소드는 R1 을 남기지 '
+                                f'않으므로 설정값 기록 노드의 녹화가 필요하다).'))
+    elif without_plan:
+        findings.append(Finding(LEVEL_WARNING, 'no_usable_operation',
+                                f'에피소드 {without_plan}: 실행 궤적(R1)도 servo 설정값도 없어 레이블이 내내 '
+                                f'시작 자세가 된다 — export 가 제외한다 (no_usable_operation).'))
     if len(cameras) > 1 and not camera_topic:
         findings.append(Finding(LEVEL_WARNING, 'cameras_vary',
                                 f'에피소드마다 카메라 토픽이 다르다 {sorted(cameras)} — 한 데이터셋에 '

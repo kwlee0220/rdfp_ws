@@ -82,7 +82,7 @@ class ServoAutoStartNode(Node):
         수행하므로 외부 executor 없이 단독 호출해도 동작한다.
 
         Returns:
-            시작 요청이 전송되었거나 이미 정상 동작 중이면 True.
+            시작 요청이 전송되면 True (servo 가 이미 돌고 있어도 요청을 보낸다).
         """
         if self._startup_delay > 0.0:
             self._sleep_spinning(self._startup_delay)

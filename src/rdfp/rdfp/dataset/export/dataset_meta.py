@@ -304,8 +304,9 @@ def build_metadata(spec: ExportSpec, qpos_stats: RunningStats,
 def episode_backend(conn: Any, episode_id: int) -> Optional[str]:
     """`sessions.metadata` 에서 `backend` 를 읽는다. 없으면 ``None``.
 
-    **기록돼 있지 않은 것이 지금은 정상이다** — 에피소드 metadata 규약(R4)이 아직
-    없다. 채워지면 이 함수가 그대로 값을 준다.
+    2026-12-11 부터 `rdfp_collect` 가 프로파일 이름을 에피소드 metadata 기본값으로
+    넣는다(R4). 그 전에 모은 에피소드와 `rdfp_collect` 없이 모은 에피소드에는 키가
+    없으므로 ``None`` 도 정상이다.
     """
     with conn.cursor() as cur:
         cur.execute('SELECT metadata FROM sessions WHERE id = %s', (episode_id,))

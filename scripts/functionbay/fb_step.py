@@ -9,12 +9,12 @@
 섞이면 "늦게 도달한 것" 과 "덜 도달한 것" 이 구별되지 않는다.
 
 **1차 지연 모델의 두 점으로 푼다.** 응답이 ``final * (1 - exp(-(t-dead)/tau))`` 라면
-10% 와 63.2% 도달 시각이 각각 ``dead + 0.105*tau`` 와 ``dead + tau`` 이므로
+10% 와 63.2% 도달 시점이 각각 ``dead + 0.105*tau`` 와 ``dead + tau`` 이므로
 
     tau  = (t63 - t10) / 0.895
     dead = t10 - 0.105 * tau
 
-교차 시각은 표본 사이를 선형 보간해 구한다. **보고 주기가 30 Hz(33 ms)라 표본 하나가
+교차 시점은 표본 사이를 선형 보간해 구한다. **보고 주기가 30 Hz(33 ms)라 표본 하나가
 dead time 기준선(43~58 ms)과 비슷한 크기다.** 그래서 계단을 여러 번 주고 중앙값을
 쓴다 — 계단마다 표본 격자와의 위상이 달라 평균적으로 분해능이 올라간다. 그래도
 dead time 은 τ 만큼 신뢰하지 못하며, 정밀히 재려면 시뮬레이터 보고 주기를 올려야 한다.
@@ -52,7 +52,7 @@ LOW_FRAC, TAU_FRAC = 0.10, 0.632
 
 def _cross_time(samples: list[tuple[float, float]], start: float, final: float,
                 frac: float) -> Optional[float]:
-    """응답이 목표 변화량의 `frac` 을 처음 넘는 시각을 선형 보간으로 구한다."""
+    """응답이 목표 변화량의 `frac` 을 처음 넘는 시점을 선형 보간으로 구한다."""
     threshold = start + (final - start) * frac
     rising = final > start
     for i in range(1, len(samples)):

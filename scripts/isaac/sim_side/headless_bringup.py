@@ -70,6 +70,10 @@ HEADLESS = _os.environ.get("ISAAC_HEADLESS", "1") != "0"
 # 다른 쪽을 빠뜨리는 일이 없다.
 SIM_SIDE_SCRIPTS = ("load_robot", "setup_scene", "setup_graph", "place_robot",
                     "set_home_pose", "tune_drive", "tune_grasp")
+# 진단용 스크립트를 더 돌린다 — 쉼표로 이름을 잇는다(예: `ISAAC_EXTRA_SCRIPTS=probe_finger_contacts`).
+# 위 목록 **뒤, Stop → Play 앞**에 돈다. 접촉 보고처럼 재생 전에 붙여야 하는 것이 있어서다.
+EXTRA_SCRIPTS = tuple(name.strip() for name in _os.environ.get("ISAAC_EXTRA_SCRIPTS", "").split(",")
+                      if name.strip())
 
 
 _LOG_LINES: list = []
@@ -126,7 +130,7 @@ def main() -> int:
         app.update()
 
     failures = 0
-    for name in SIM_SIDE_SCRIPTS:
+    for name in SIM_SIDE_SCRIPTS + EXTRA_SCRIPTS:
         path = _os.path.join(workspace, "scripts/isaac/sim_side", name + ".py")
         try:
             exec(open(path, encoding="utf-8").read(), {"__name__": "__main__"})

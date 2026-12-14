@@ -188,17 +188,25 @@ def open_image_replay_source(conn: psycopg.Connection, episode_id: int,
 
 
 def is_image_topic_in_db(conn: psycopg.Connection, topic_name: str) -> bool:
-    """`topics` 테이블에서 ``topic_name`` 의 타입을 조회해 Image 여부를 반환한다.
+    """그 토픽을 mp4 로 재생해야 하는지 반환한다.
+
+    ``topics`` 의 타입이 ``sensor_msgs/msg/Image`` 이거나, **타입과 무관하게
+    ``image_streams`` 행이 있으면** 참이다. 레코더 mp4 등록(I4)은 받은 토픽 타입을 그대로
+    적으므로 펑션베이 카메라는 ``sensor_msgs/msg/CompressedImage`` 로 남는데, 영상은 mp4
+    에만 있다 — 타입만 보면 메시지 replayer 로 가서 "binding 이 없다" 로 빠진다.
 
     토픽이 존재하지 않으면 False 를 반환한다 (본 함수는 falsy 분기에 사용되며,
     실제 read 호출이 ValueError 로 별도 보고한다).
     """
     with conn.cursor() as cur:
-        cur.execute('SELECT topic_type FROM topics WHERE topic_name = %s', (topic_name,))
+        cur.execute('SELECT id, topic_type FROM topics WHERE topic_name = %s', (topic_name,))
         row = cur.fetchone()
-    if row is None:
-        return False
-    return str(row[0]) == 'sensor_msgs/msg/Image'
+        if row is None:
+            return False
+        if str(row[1]) == 'sensor_msgs/msg/Image':
+            return True
+        cur.execute('SELECT 1 FROM image_streams WHERE topic_id = %s LIMIT 1', (row[0],))
+        return cur.fetchone() is not None
 
 
 __all__ = ['open_image_replay_source', 'is_image_topic_in_db']

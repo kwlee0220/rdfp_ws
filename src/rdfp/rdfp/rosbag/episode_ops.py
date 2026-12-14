@@ -7,11 +7,11 @@ ROS 를 요구하지 않고, DB 는 **선택적**으로만 쓴다.
 
 | 기준 | 값 | 쓰는 곳 |
 |---|---|---|
-| **log time** | rosbag 이 메시지를 **기록한** 시각. 언제나 녹화기의 벽시계 | 목록 정렬 · `--since`/`--until` |
+| **log time** | rosbag 이 메시지를 **기록한** timestamp. 언제나 녹화기의 벽시계 | 목록 정렬 · `--since`/`--until` |
 | **stamp** | 발행자가 찍은 `header.stamp` | DB 자연키 (`episodes.start_sec/start_nanosec`) |
 
 사용자가 지정하는 시간 범위는 log time 이다 — `header.stamp` 는 경과시간이 섞이는 회차가
-있어 사람이 아는 시각과 어긋날 수 있다. 반면 DB 조회는 stamp 로만 가능하다. 그래서 선택은
+있어 사람이 아는 실제 시간과 어긋날 수 있다. 반면 DB 조회는 stamp 로만 가능하다. 그래서 선택은
 log time 으로 하고, 그 결과를 stamp 키로 바꿔 DB·적재 경로에 넘긴다.
 
 ## 삭제는 split 을 다시 쓴다
@@ -292,7 +292,7 @@ def rewrite_split(split_path: str | Path, windows: Sequence[tuple[int, int]],
 
 
 def update_session_metadata(session_path: str | Path) -> None:
-    """재작성된 split 에 맞춰 `metadata.yaml` 의 개수·시각을 다시 계산한다.
+    """재작성된 split 에 맞춰 `metadata.yaml` 의 개수·timestamp를 다시 계산한다.
 
     `discover_splits` 가 이 파일을 읽으므로 고치지 않으면 카탈로그가 낡은 값을 보고한다.
     아는 키만 갱신하고 나머지는 그대로 둔다 — rosbag2 가 쓰는 다른 필드를 지우지 않기

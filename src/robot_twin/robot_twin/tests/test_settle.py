@@ -106,7 +106,7 @@ class _Clock:
 
 
 class _PoseEntry:
-    """`ee_pose` 캐시 슬롯 대역 — 시각에 따라 위치를 내는 함수로 스냅샷을 만든다."""
+    """`ee_pose` 캐시 슬롯 대역 — timestamp에 따라 위치를 내는 함수로 스냅샷을 만든다."""
 
     def __init__(self, clock: _Clock, x_at, *, period: float = 0.05,
                  quality: Quality = Quality.OK, frozen_stamp: bool = False) -> None:
@@ -224,7 +224,7 @@ class _StillPose:
     @property
     def snapshot(self) -> SimpleNamespace:
         self._gen += 1
-        # 실제 시각보다 앞선 수신 시각이라 대기 시작 이후 표본으로 읽힌다.
+        # 실제 시간보다 앞선 수신 timestamp라 대기 시작 이후 표본으로 읽힌다.
         return SimpleNamespace(gen=self._gen, received_at=time.time() + self._gen * 0.4)
 
     def status(self, snap: Any = None) -> SimpleNamespace:

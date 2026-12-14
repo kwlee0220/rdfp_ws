@@ -18,11 +18,11 @@ URDF/SRDF 와 기구학이 다르다). 그때까지는 `extra_joint_positions` �
 TF 만 성립시킨다. **따라서 이 노드가 싣는 손가락 관절값은 실제 개폐와 무관한
 더미다** — 그리퍼 상태는 `/gripper_states` 를 본다.
 
-시각(stamp) 도 여기서 정리한다 — **이 노드가 시뮬레이터 stamp 를 우리 시간축으로 옮기는
+timestamp 도 여기서 정리한다 — **이 노드가 시뮬레이터 stamp 를 우리 시간축으로 옮기는
 경계다.** 시뮬레이터 stamp 는 회차마다 벽시계와 기동 후 경과시간 사이를 오가고, 주기적
 정지 때문에 벽시계 회차에도 초 단위로 흔들린다. 기본값 ``aligned`` 는 stamp 간격은 그대로
 두고 벽시계로 옮기는 오프셋만 더한다(`robot_control.functionbay.stamp_alignment`). 그리고
-표본마다 ``sensor_msgs/TimeReference`` (``header.stamp`` = 정렬 시각, ``time_ref`` =
+표본마다 ``sensor_msgs/TimeReference`` (``header.stamp`` = 정렬 timestamp, ``time_ref`` =
 시뮬레이터 stamp)를 내 **같은 오프셋을 카메라 중계가 공유**하게 한다 — 토픽마다 따로
 추정하면 관절과 카메라의 관계가 어긋난다.
 
@@ -56,7 +56,7 @@ time_reference_topic     /functionbay/stamp_reference ``aligned`` 일 때 쌍을
 - ``auto`` — 입력 stamp 가 0 이면 노드 시계를, 아니면 입력값을 그대로 쓴다 (2026-09-17 이전
   기본값). 경과시간 회차에는 우리 노드와 다른 축이 된다.
 - ``incoming`` — 입력값 그대로.
-- ``now`` — 수신 시각. 관절 보고가 묶여 도착하므로 stamp 가 몰린다 — 진단용으로만 쓴다.
+- ``now`` — 수신 timestamp. 관절 보고가 묶여 도착하므로 stamp 가 몰린다 — 진단용으로만 쓴다.
 """
 
 from __future__ import annotations
@@ -134,7 +134,7 @@ class JointStateFusionNode(Node):
         self._subscription = self.create_subscription(
             JointState, input_topic, self._on_joint_state, _DEFAULT_QUEUE_SIZE)
 
-        # `aligned` 일 때만 오프셋을 추적하고 (정렬 시각, 시뮬레이터 stamp) 쌍을 낸다.
+        # `aligned` 일 때만 오프셋을 추적하고 (정렬 timestamp, 시뮬레이터 stamp) 쌍을 낸다.
         self._aligner: Optional[StampAligner] = None
         self._reference_publisher = None
         self._logged_offset = False
@@ -152,7 +152,7 @@ class JointStateFusionNode(Node):
 
         # 입력이 이름을 채워 주는지는 첫 메시지에서만 로깅한다.
         self._logged_name_source = False
-        # log_periodic 은 마지막 기록 시각을 호출자가 들고 있는 방식이다.
+        # log_periodic 은 마지막 기록 timestamp를 호출자가 들고 있는 방식이다.
         self._last_name_warn = 0.0
         self._last_pos_warn = 0.0
 
@@ -223,7 +223,7 @@ class JointStateFusionNode(Node):
         self._publisher.publish(out)
 
     def _stamp(self, msg: JointState):
-        """`stamp_source` 정책에 따라 헤더 시각을 정한다."""
+        """`stamp_source` 정책에 따라 헤더 timestamp를 정한다."""
         if self._stamp_source == _STAMP_NOW:
             return self.get_clock().now().to_msg()
         incoming = msg.header.stamp
@@ -237,10 +237,10 @@ class JointStateFusionNode(Node):
         return self._align(incoming)
 
     def _align(self, incoming):
-        """오프셋을 갱신하고 정렬 시각을 돌려준다. 쌍을 카메라 중계용으로 함께 낸다."""
+        """오프셋을 갱신하고 정렬 timestamp를 돌려준다. 쌍을 카메라 중계용으로 함께 낸다."""
         sim_ns = stamp_to_ns(incoming)
         offset_ns = self._aligner.observe(self.get_clock().now().nanoseconds, sim_ns)
-        # 짝에는 누른 값을 싣는다 — 카메라가 같은 시각을 기준으로 삼아야 순서가 맞는다.
+        # 짝에는 누른 값을 싣는다 — 카메라가 같은 시점을 기준으로 삼아야 순서가 맞는다.
         aligned_ns = self._monotonic(sim_ns + offset_ns)
         offset_ns = aligned_ns - sim_ns
         aligned = ns_to_stamp(aligned_ns, Time)

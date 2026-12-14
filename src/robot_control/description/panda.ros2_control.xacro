@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <!--
   moveit_resources_panda_moveit_config 의 panda.ros2_control.xacro 를 포크하여
-  `gazebo` (ign_ros2_control) 하드웨어 분기를 추가한 버전이다. mock_components /
-  isaac 분기는 원본과 동일하게 유지한다 (팔에는 effort 를 두지 않는다 —
+  `isaac` (topic_based_ros2_control) 하드웨어 분기의 토픽을 주입할 수 있게 한
+  버전이다. mock_components 분기는 원본과 동일하게 유지한다 (팔에는 effort 를 두지 않는다 —
   파지 판정에 필요한 것은 손가락뿐이다. panda_hand.ros2_control.xacro 를 본다).
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -26,9 +26,6 @@
                          MoveIt 원본과 같다. -->
                     <param name="joint_commands_topic">${isaac_joint_commands_topic}</param>
                     <param name="joint_states_topic">${isaac_joint_states_topic}</param>
-                </xacro:if>
-                <xacro:if value="${ros2_control_hardware_type == 'gazebo'}">
-                    <plugin>ign_ros2_control/IgnitionSystem</plugin>
                 </xacro:if>
             </hardware>
             <joint name="panda_joint1">

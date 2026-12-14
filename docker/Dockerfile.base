@@ -12,7 +12,6 @@ SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
 # replay_panda_mock 스택 실행에 필요한 런타임/빌드 의존성(apt-only).
-# gazebo(ros_gz/ign_ros2_control)는 mock replay 에 불필요하므로 넣지 않는다.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-humble-moveit \
       ros-humble-moveit-servo \

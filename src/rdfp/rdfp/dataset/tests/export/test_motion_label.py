@@ -6,11 +6,11 @@
 끝난 뒤 "정책이 안 움직인다"로만 드러난다. 그래서 규칙마다 따로 건다.
 
 1. **구간 셋** — 첫 연산 이전은 초기 관측, 실행 중은 궤적 보간, 끝난 뒤는 끝점.
-2. **중단은 중단 시각에서 자른다** — 그 뒤 값이 "팔이 가지 않은 자리"면 안 된다.
+2. **중단은 중단 시점에서 자른다** — 그 뒤 값이 "팔이 가지 않은 자리"면 안 된다.
 3. **연산 사이는 직전 끝점 유지** (컨트롤러가 실제로 붙들고 있다). 다만 **움직이는
    동안 경유점을 반복하는 것**은 금지다 — 그러면 정책이 "현재 위치"를 배운다.
 4. **관절 순서를 정본에 맞춘다** — 어긋나면 값 범위가 비슷해 데이터로도 안 드러난다.
-5. **chunk 는 경유점 번호가 아니라 시각으로 뽑고**, 연산 경계를 넘어도 자르지 않는다.
+5. **chunk 는 경유점 번호가 아니라 시간으로 뽑고**, 연산 경계를 넘어도 자르지 않는다.
 
 ROS 도 DB 도 없이 돈다.
 """
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from rdfp.dataset.export.motion_label import Operation, PlanLabel, Waypoint
+from rdfp.dataset.export.motion_label import Operation, PlanLabel, Waypoint, executed_waypoints
 
 JOINTS = ('j1', 'j2')
 
@@ -71,6 +71,18 @@ def test_no_operations_at_all_is_the_initial_observation() -> None:
     lab = _label([], initial=(0.1, 0.2))
 
     assert lab.at(0.0) == (0.1, 0.2) and lab.at(1e6) == (0.1, 0.2)
+
+
+def test_usable_operations_counts_only_what_reaches_the_time_axis() -> None:
+    """**0 이면 레이블이 내내 시작 자세다** — export 가 그 에피소드를 거르는 근거다.
+
+    R1 행 수로 세면 `failed` · 경유점 없는 궤적뿐인 에피소드를 놓친다.
+    """
+    empty = Operation(t0=5.0, joint_names=JOINTS, waypoints=(), end=5.0,
+                      result='succeeded', operation_id='empty')
+    assert _label([]).usable_operations == 0
+    assert _label([_op(10.0, LINEAR, result='failed'), empty]).usable_operations == 0
+    assert _label([_op(10.0, LINEAR), empty]).usable_operations == 1
 
 
 # ── 2. 중단 ─────────────────────────────────────────────────────────────────
@@ -219,3 +231,26 @@ def test_overlapping_operations_are_counted() -> None:
 
     assert lab.stats.overlapping == 1
     assert lab.at(1.5) == pytest.approx((0.25, -0.25)), '나중 연산이 이긴다'
+
+
+def test_executed_waypoints_of_a_normal_end_are_the_trajectory() -> None:
+    op = _op(10.0, [(0.0, (0, 0), ()), (1.0, (1, 2), ())])
+    assert executed_waypoints(op) == op.waypoints
+
+
+def test_executed_waypoints_of_an_aborted_operation_stop_where_the_arm_stopped() -> None:
+    """자른 시점 이후는 버리고, 그 자세를 속도 0 인 끝점으로 붙인다 — 레이블과 같은 값이다."""
+    op = _op(10.0, [(0.0, (0, 0), (0, 0)), (0.5, (0.5, 1), (1, 2)), (1.0, (1, 2), (0, 0))],
+             end=0.75, result='aborted')
+    wps = executed_waypoints(op)
+    assert [w.t for w in wps] == [0.0, 0.5, 0.75]
+    label = PlanLabel([op], joint_names=JOINTS, initial_positions=(0.0, 0.0))
+    assert wps[-1].positions == pytest.approx(label.at(10.75))
+    assert wps[-1].velocities == (0.0, 0.0)
+
+
+def test_executed_waypoints_without_velocities_stay_position_only() -> None:
+    op = _op(10.0, [(0.0, (0, 0), ()), (1.0, (1, 2), ())], end=0.5, result='aborted')
+    wps = executed_waypoints(op)
+    assert [w.t for w in wps] == [0.0, 0.5] and wps[-1].velocities == ()
+    assert executed_waypoints(Operation(t0=1.0, joint_names=JOINTS, waypoints=(), end=1.0)) == ()

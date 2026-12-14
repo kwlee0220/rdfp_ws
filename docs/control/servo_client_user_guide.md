@@ -34,8 +34,8 @@ MoveIt2의 **Servo 노드**(`/servo_node`)를 Python 쪽에서 쉽게 시작/정
 
 - **Stateless utility** — 내부 타이머/콜백 체인을 두지 않고, 메서드 호출 시마다 호출자의 `Node`에 대해 `rclpy.spin_once(...)`로 동기 폴링
 - **서비스 타입은 전부 `std_srvs/Trigger`** — 요청 본문 없음
-- **상태 토픽 QoS는 BEST_EFFORT** ([servo_client.py:316-322](../../src/robot_control/robot_control/moveit/servo_client.py#L316-L322)) — MoveIt Servo의 status publisher와 호환성을 맞추기 위한 선택
-- **`auto_start()`는 fire-and-forget** — `start_servo` 응답을 기다리지 않고 즉시 반환 ([servo_client.py:293-296](../../src/robot_control/robot_control/moveit/servo_client.py#L293-L296))
+- **상태 토픽 QoS는 BEST_EFFORT** ([servo_client.py:305-310](../../src/robot_control/robot_control/moveit/servo_client.py#L305-L310)) — MoveIt Servo의 status publisher와 호환성을 맞추기 위한 선택
+- **`auto_start()`는 fire-and-forget** — `start_servo` 응답을 기다리지 않고 즉시 반환 ([servo_client.py:280-283](../../src/robot_control/robot_control/moveit/servo_client.py#L280-L283))
 - **ROS2 노드 자체는 생성하지 않음** — 생명주기는 호출자가 관리
 
 ## 빠른 시작
@@ -178,18 +178,15 @@ servo.get_status_string(ServoStatus.HALT_FOR_SINGULARITY)   # "HALT_FOR_SINGULAR
 고수준 편의 로직. 다음 단계를 순차 실행한다.
 
 1. `wait_for_services_ready(timeout_sec=3.0)` — 3초 안에 준비 안 되면 실패 반환
-2. `check_status(timeout_sec=2.0)` — 현재 상태 조회
-3. 이미 `is_healthy()`면 조기 성공 반환
-4. `start_servo`를 **fire-and-forget**으로 호출하고 즉시 `True` 반환
+2. `start_servo`를 **fire-and-forget**으로 호출하고 즉시 `True` 반환
+
+**status 를 보고 건너뛰지 않는다 (2026-12-11).** `stop_servo` 로 멈춘 servo 도 status `NO_WARNING`(0)을 계속 내므로, 예전처럼 `is_healthy()` 면 조기 반환하면 멈춘 servo 가 깨어나지 않는다 — 누가 `stop_servo` 를 부른 뒤 teleop 을 띄우면 키가 조용히 안 먹었다. 이미 도는 servo 에 다시 `start_servo` 를 보내는 것은 무해하다(Isaac 실측: 블록을 쥔 부하 정지에서 두 번 다시 불러 servo 출력 0 건 · 관절 변화 0.00 mrad).
 
 ```python
 # 내부 구조 (요약)
 def auto_start(self) -> bool:
     if not self.wait_for_services_ready(3.0):
         return False
-    status, _ = self.check_status(wait_for_status=True, timeout_sec=2.0)
-    if self.is_healthy():
-        return True
     if not self.start_client.service_is_ready():
         return False
     self.start_client.call_async(Trigger.Request())  # 응답 검증 생략
@@ -334,7 +331,7 @@ def destroy_node(self) -> None:
 
 ### 2. `auto_start()`는 성공 여부를 보장하지 않음
 
-fire-and-forget이므로 실제로 Servo가 움직일 수 있게 됐는지는 직접 확인해야 한다.
+fire-and-forget이므로 실제로 Servo가 움직일 수 있게 됐는지는 직접 확인해야 한다. ⚠️ 아래 `is_healthy()` 확인은 `UNKNOWN` 을 걸러낼 뿐이다 — **멈춘 servo 도 status OK 를 내므로** '돌고 있다'의 근거가 못 된다. 확실히 하려면 twist 를 넣고 servo 출력 토픽이 나오는지 본다.
 
 ```python
 servo.auto_start()

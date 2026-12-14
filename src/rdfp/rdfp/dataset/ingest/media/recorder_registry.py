@@ -10,7 +10,7 @@
 붙이는 열쇠는 **`episode_key`** 다. 레코더가 metadata 에 적은 `/session` IN_EPISODE
 의 `header.stamp` 이고, 적재가 에피소드를 식별하는 값과 같은 것이다.
 
-⚠️ **파일 이름으로 맞추면 안 된다.** 파일 이름의 시각은 벽시계(`datetime.now()`)이고
+⚠️ **파일 이름으로 맞추면 안 된다.** 파일 이름의 timestamp는 벽시계(`datetime.now()`)이고
 `episode_key` 는 스택 시계다 — `use_sim_time` 스택에서는 둘이 아예 무관하다.
 
 **같은 트랜잭션 안에서 부른다.** 에피소드 행을 만든 커넥션을 그대로 받아 쓰므로,

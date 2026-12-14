@@ -11,7 +11,7 @@
 **빈손에서만 잰다.** 물체를 쥔 채 계단을 주면 접촉축이 막혀 응답이 아니라 접촉을 잰다.
 시작 시 `|effort|` 가 접촉 임계를 넘으면 거부한다.
 
-⚠️ 측정은 **수신 시각** 기준이다. 시뮬레이터가 보고를 묶어 보내면(2026-09-17 r2: 2~3건씩
+⚠️ 측정은 **수신 timestamp** 기준이다. 시뮬레이터가 보고를 묶어 보내면(2026-09-17 r2: 2~3건씩
 약 48 ms 마다) dead time 은 그 간격만큼 뭉개진다 — τ 와 99% 는 덜 민감하다.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ SETTLE_FRAC = 0.01
 
 
 def _settle_time(samples: list[tuple[float, float]], cmd_time: float, start: float) -> Optional[float]:
-    """최종값의 1% 대역에 들어와 **다시 나가지 않는** 첫 시각."""
+    """최종값의 1% 대역에 들어와 **다시 나가지 않는** 첫 시점."""
     final = samples[-1][1]
     band = abs(final - start) * SETTLE_FRAC
     for i, (t, _) in enumerate(samples):

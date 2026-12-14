@@ -221,7 +221,7 @@ def create_app(runtime: TwinRuntime) -> FastAPI:
         """변수 목록 또는 배치 조회.
 
         ``names`` 가 있으면 배치 조회다. 보장 수준은 "동일 시점에 읽은 각 변수의
-        최신값"이며, 각 값이 같은 시각에 생성되었다는 뜻이 아니다 (설계서 5.4).
+        최신값"이며, 각 값이 같은 시점에 생성되었다는 뜻이 아니다 (설계서 5.4).
         """
         if names is None:
             return {'variables': variable_catalog(cfg)}

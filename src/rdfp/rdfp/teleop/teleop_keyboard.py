@@ -4,25 +4,31 @@
 Extends the base keyboard teleop (panda_servo_teleop) with:
 - Gripper open/close (g/h)
 - Episode start/end ([/])
-- Task selection (1-5) and outcome marking (=/-).
+- Task selection (1-5)
+- Episode end with outcome: ] (no verdict), S (success), F (failure)
 """
+import json
 import sys
 from dataclasses import dataclass
 
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from geometry_msgs.msg import TwistStamped
 from control_msgs.msg import JointJog
 from std_msgs.msg import Int8
-from rdfp_msgs.msg import GripperCommand
+from rdfp_msgs.msg import GripperCommand, SessionCommand
 
 from robot_control.backend_profiles import canonical_backend
+from robot_control.backends import get_backend
 from robot_control.moveit import backends, create_move_group_client
 from std_srvs.srv import Trigger
 
 from robot_control.moveit.servo_client import ServoClient
-from robot_control.ros2_utils import get_parameter, parse_float, parse_str, parse_str_list
+from robot_control.ros2_utils import (SYSTEM_QOS, get_parameter, parse_float, parse_str,
+                                      parse_str_list)
+from ..episode_metadata import DEMONSTRATION_SOURCE_KEY, SOURCE_TELEOP_KEYBOARD
 from ..session import SessionControlClient
 from .key_hold import HoldKeyTracker, TerminalRawMode
 
@@ -74,6 +80,10 @@ class KeyMapping:
     # Episode (calls start_episode / stop_episode services)
     episode_start: str = "["
     episode_end: str = "]"
+    # 성패를 함께 남기는 종료. **Shift 를 요구하는 대문자**로 둔다 — 소문자 'f' 는 roll
+    # 이고 's' 도 모션 키 옆이라, 손이 미끄러져 에피소드가 끝나면 안 된다.
+    episode_success: str = "S"
+    episode_failure: str = "F"
 
     # Task clear (calls set_task_label with empty task_label)
     task_clear: str = "0"
@@ -90,7 +100,8 @@ Keyboard Twist Teleop (forgeflow)
     =: open   -: close   \\: grasp (물체를 집을 때)
   Session (split services on session_control):
     < or ,: start_session   > or .: stop_session
-    [: start_episode   ]: stop_episode
+    [: start_episode   ]: stop_episode (no verdict)
+    S: stop_episode as success   F: stop_episode as failure
   Task (set_task_label service):
     1-N: select task from 'tasks' parameter (see log below)
     0: clear task
@@ -124,6 +135,8 @@ _DELTA_JOINT_TOPIC = "/servo_node/delta_joint_cmds"  # JointJog topic for joint-
 # 명령을 넣는 동안에만 갱신되므로 `ros2 topic echo --once` 로 확인하면 직전 값이
 # latch 된 것을 보게 된다. 그래서 노드가 상시 구독해 전이 시점에 알린다.
 _SERVO_STATUS_TOPIC = "/servo_node/status"
+# 세션 상태의 정본 — 절대 이름이고 TRANSIENT_LOCAL 이다(`session_control_node`).
+_SESSION_TOPIC = "/session"
 
 # 코드별 (이름, 조치). 조치가 비어 있으면 이름만 알린다.
 _SERVO_STATUS_TEXT: dict = {
@@ -217,6 +230,11 @@ class TeleopKeyboard(Node):
         # 무너뜨린다. 새 스택은 프로파일에 한 항목을 더한다.
         self.backend = self._require_backend()
         self.get_logger().info(f"arm command channel: backend={self.backend}")
+        self._follow_backend_clock()
+        # 키보드 루프 · servo 자동 시작은 **벽시계(steady)** 로 돈다 — 노드 시계를 따르면
+        # sim 시계 스택에서 루프가 sim 배속(Isaac 약 0.94배)으로 느려지고, 시뮬레이터를
+        # 멈추면 키 입력까지 멈춘다. stamp 만 노드 시계(위)를 따른다.
+        self._loop_clock = Clock(clock_type=ClockType.STEADY_TIME)
 
         # --- Publishers ---
         self.twist_pub = self.create_publisher(TwistStamped, _DELTA_TWIST_TOPIC, 10)
@@ -245,6 +263,9 @@ class TeleopKeyboard(Node):
             self.declare_parameter("session_wait_sec", 2.0).value)
         self._session_client = SessionControlClient.create(self, wait_timeout_sec=0.0)
         self._session_available = self._session_client.wait_until_ready(session_wait_sec)
+        # 세션 상태 — `>` 가 에피소드 중인지 알아야 출처를 실어 먼저 닫을 수 있다.
+        self._session_state = ""
+        self.create_subscription(SessionCommand, _SESSION_TOPIC, self._on_session, SYSTEM_QOS)
         if not self._session_available:
             self.get_logger().warning(
                 "session_control services not found — session/episode/task keys are "
@@ -279,7 +300,7 @@ class TeleopKeyboard(Node):
         self._session_keys = {
             km.session_start, km.session_start_alt,
             km.session_stop, km.session_stop_alt,
-            km.episode_start, km.episode_end,
+            km.episode_start, km.episode_end, km.episode_success, km.episode_failure,
             km.task_clear,
             *self.task_keys.keys(),
         }
@@ -305,7 +326,7 @@ class TeleopKeyboard(Node):
 
         # --- Timer ---
         period = 1.0 / self.rate_hz if self.rate_hz > 0 else 0.01
-        self.timer = self.create_timer(period, self._on_timer)
+        self.timer = self.create_timer(period, self._on_timer, clock=self._loop_clock)
 
         # --- 홀드(누른 동안만 움직임) ---
         # 터미널은 '키를 뗐다'를 안 알려 준다. 그 추정과 만료 시 0 을 한 번 보내는
@@ -439,6 +460,29 @@ class TeleopKeyboard(Node):
             raise ValueError(f"backend must be one of {list(backends())}, got {value!r}")
         return value
 
+    def _follow_backend_clock(self) -> None:
+        """백엔드 프로파일이 sim 시계면 노드 시계도 sim 시계로 바꾼다 (2026-12-11).
+
+        **twist · 그리퍼 명령의 `header.stamp` 가 받는 쪽과 같은 시계여야 한다.**
+
+        1. servo 는 `now − header.stamp` 로 명령이 낡았는지 본다. Isaac servo 는 sim 시계라
+           벽시계 stamp 는 영영 낡지 않고, 키를 뗀 뒤에도 servo 가 마지막 명령을 29 Hz 로
+           계속 낸다 — 실측 유휴 8 초에 235건, 전부 `/servo_setpoints` 에 기록됐다. 명령
+           시간 초과 안전 정지(`incoming_command_timeout`)도 듣지 않는다.
+        2. 적재는 `header.stamp` 로 에피소드 창을 거른다. 벽시계로 찍은 `gripper_cmds` 는
+           sim 시계 창 밖으로 조용히 빠진다.
+
+        `use_sim_time` 을 명시해 켠 경우는 그대로 둔다. 프로파일이 벽시계(펑션베이 · mock)면
+        아무것도 바꾸지 않는다. 첫 `/clock` 이 오기 전의 stamp 는 0 이다.
+        """
+        if not get_backend(self.backend).use_sim_time:
+            return
+        if self.get_parameter("use_sim_time").value:
+            return
+        self.set_parameters([Parameter("use_sim_time", Parameter.Type.BOOL, True)])
+        self.get_logger().info(
+            f"use_sim_time enabled from the {self.backend} profile — command stamps follow /clock")
+
     def _create_move_group(self):
         """`backend` 프로파일로 MoveGroup 클라이언트를 만든다.
 
@@ -562,6 +606,8 @@ class TeleopKeyboard(Node):
             "stop_session": "Session stopped",
             "start_episode": "Episode started",
             "stop_episode": "Episode stopped",
+            "stop_episode (success)": "Episode stopped as success",
+            "stop_episode (failure)": "Episode stopped as failure",
         }
         return messages.get(label, f"Command '{label}' succeeded")
 
@@ -601,9 +647,7 @@ class TeleopKeyboard(Node):
             )
             return True
         if key in (km.session_stop, km.session_stop_alt):
-            self._session_client.stop_session_async(
-                done_callback=lambda ok, msg: self._on_trigger_done("stop_session", ok, msg),
-            )
+            self._stop_session()
             return True
 
         # Episode lifecycle
@@ -612,12 +656,11 @@ class TeleopKeyboard(Node):
                 done_callback=lambda ok, msg: self._on_trigger_done("start_episode", ok, msg),
             )
             return True
-        if key == km.episode_end:
-            # outcome/metadata 를 비워 호출한다 — 키 하나로 끝내는 UI 라 성패를 줄
-            # 수단이 없고, 그 결과가 곧 '판정 없음'(DB 의 success=NULL)이다.
-            self._session_client.stop_episode_async(
-                done_callback=lambda ok, msg: self._on_trigger_done("stop_episode", ok, msg),
-            )
+        # ']' 는 '판정 없음'(DB 의 success=NULL), 'S'/'F' 는 성패를 함께 남긴다.
+        episode_ends = {km.episode_end: '', km.episode_success: 'success',
+                        km.episode_failure: 'failure'}
+        if key in episode_ends:
+            self._stop_episode(episode_ends[key])
             return True
 
         # Task clear
@@ -643,6 +686,49 @@ class TeleopKeyboard(Node):
             return True
 
         return False
+
+    def _stop_episode(self, outcome: str, done_callback=None) -> None:
+        """에피소드를 닫는다. 시연 출처는 **이 노드가 스스로** 싣는다.
+
+        출처는 이 노드만 확실히 안다 — launch 기본값(`rdfp_collect demonstration_source:=`)
+        은 같은 수집 스택에 트윈이 붙어도 하나뿐이다. 세션 노드가 `setdefault` 로 합치므로
+        여기 값이 이기고, 백엔드 · 호스트는 세션 노드의 기본값이 채운다.
+        """
+        metadata = json.dumps({DEMONSTRATION_SOURCE_KEY: SOURCE_TELEOP_KEYBOARD})
+        label = f"stop_episode ({outcome})" if outcome else "stop_episode"
+        if done_callback is None:
+            def done_callback(ok: bool, msg: str) -> None:
+                self._on_trigger_done(label, ok, msg)
+        self._session_client.stop_episode_async(
+            outcome=outcome, metadata=metadata, done_callback=done_callback)
+
+    def _on_session(self, msg: SessionCommand) -> None:
+        """세션 상태를 기억한다 (`/session` 은 TRANSIENT_LOCAL 이라 늦게 붙어도 현재 값을 받는다)."""
+        self._session_state = msg.state
+
+    def _stop_session(self) -> None:
+        """세션을 닫는다. **에피소드 중이면 그 에피소드를 먼저 이 노드의 출처로 닫는다.**
+
+        `stop_session` 은 `Trigger` 라 metadata 를 못 싣는다. 에피소드 중에 그대로 부르면
+        세션 노드가 그 에피소드를 시스템 기본값만으로 닫아 `demonstration_source` 가 빠지고,
+        export 에서 `unknown` 이 된다(2026-12-11 Isaac 실측). 그래서 `stop_episode`(판정 없음)를
+        먼저 보내고, 그 응답을 받은 뒤 세션을 닫는다 — 실패해도 세션은 닫는다(세션 노드가
+        기본값으로 에피소드를 닫고 빠진 키를 경고한다).
+        """
+        def close_session() -> None:
+            self._session_client.stop_session_async(
+                done_callback=lambda ok, msg: self._on_trigger_done("stop_session", ok, msg),
+            )
+
+        if self._session_state != "IN_EPISODE":
+            close_session()
+            return
+
+        def after_episode(ok: bool, msg: str) -> None:
+            self._on_trigger_done("stop_episode", ok, msg)
+            close_session()
+
+        self._stop_episode("", done_callback=after_episode)
 
     # ── Main timer callback ─────────────────────────────────────
 
@@ -797,7 +883,7 @@ class TeleopKeyboard(Node):
             km.session_start, km.session_stop,
             km.session_start_alt, km.session_stop_alt,
             # Episode keys
-            km.episode_start, km.episode_end,
+            km.episode_start, km.episode_end, km.episode_success, km.episode_failure,
             # Task clear key
             km.task_clear,
         }
@@ -820,7 +906,7 @@ class TeleopKeyboard(Node):
         elif key in [km.session_start, km.session_stop,
                      km.session_start_alt, km.session_stop_alt]:
             return "session"
-        elif key in [km.episode_start, km.episode_end]:
+        elif key in [km.episode_start, km.episode_end, km.episode_success, km.episode_failure]:
             return "episode"
         elif key == km.task_clear:
             return "task_clear"
@@ -841,7 +927,7 @@ Valid Keys:
   Control: SPACE (deadman), x (stop), / (move to 'ready')
   Gripper: = (open), - (close), \\ (grasp)
   Session: < or , (start_session), > or . (stop_session)
-  Episode: [ (start_episode), ] (stop_episode)
+  Episode: [ (start_episode), ] (stop_episode), S (stop as success), F (stop as failure)
   Tasks: {task_hint}   0 (clear)
   Note: Servo auto-starts on initialization
   Press Ctrl+C to quit
@@ -869,7 +955,7 @@ Valid Keys:
         elif key_lower in ['[', ']', '{', '}', '<', '>', ',', '.']:
             suggestions.append(
                 "Session: '<'/',' start_session, '>'/'.' stop_session; "
-                "Episode: '[' start_episode, ']' stop_episode"
+                "Episode: '[' start_episode, ']' stop_episode, 'S'/'F' stop as success/failure"
             )
         elif key_lower.isalpha() and key_lower not in ['j', 'l', 'i', 'k', 'q', 'a',
                                                        'r', 'f', 't', 'g', 'y', 'h',
@@ -959,7 +1045,8 @@ Valid Keys:
     def _setup_servo_auto_start(self):
         """Setup automatic servo startup using servo_utils."""
         # Create a one-shot timer to start servo after initialization
-        self._servo_auto_start_timer = self.create_timer(2.0, self._auto_start_servo_callback)
+        self._servo_auto_start_timer = self.create_timer(2.0, self._auto_start_servo_callback,
+                                                         clock=self._loop_clock)
 
     def _auto_start_servo_callback(self):
         """Timer callback to automatically start servo using servo_utils."""

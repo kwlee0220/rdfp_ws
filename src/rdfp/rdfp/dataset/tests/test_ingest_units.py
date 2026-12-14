@@ -274,7 +274,7 @@ def test_only_topics_replace_requires_topics(db, tmp_path) -> None:
 
 
 def test_legacy_episodes_are_adopted_not_refused(db, tmp_path, capsys) -> None:
-    """이 구조 이전에 CLI 로 적재된 에피소드(출처 · 이력 없음)를 시각이 맞으면 연결한다.
+    """이 구조 이전에 CLI 로 적재된 에피소드(출처 · 이력 없음)를 timestamp가 맞으면 연결한다.
 
     Codex Manager 는 이것을 '출처 미확인 충돌'로 거부해 기존 65 에피소드에 아무것도 못 넣었다.
     """

@@ -9,7 +9,7 @@ aligned`), 카메라도 **같은 오프셋**을 받아야 둘의 관계가 보�
 짝 찾기
 -------
 `joint_state_fusion` 이 표본마다 내는 ``sensor_msgs/TimeReference``
-(``header.stamp`` = 정렬 시각, ``time_ref`` = 시뮬레이터 stamp) 를 모아 두고, 프레임의
+(``header.stamp`` = 정렬 timestamp, ``time_ref`` = 시뮬레이터 stamp) 를 모아 두고, 프레임의
 시뮬레이터 stamp 와 **sim stamp 가 가장 가까운 관절 표본의 오프셋**을 쓴다.
 
 **수신 순서로 고르지 않는다.** 주기적 정지 직후에는 카메라와 관절이 몰려 들어와, 받은
@@ -118,7 +118,7 @@ class CameraRestampNode(Node):
             received_ns, msg = self._pending[0]
             sim_ns = stamp_to_ns(msg.header.stamp)
             if sim_ns == 0:
-                # 시뮬레이터가 stamp 를 안 채웠다 — 정렬할 원본이 없으니 수신 시각을 쓴다.
+                # 시뮬레이터가 stamp 를 안 채웠다 — 정렬할 원본이 없으니 수신 timestamp를 쓴다.
                 self._pending.popleft()
                 self._publish(msg, received_ns)
                 continue

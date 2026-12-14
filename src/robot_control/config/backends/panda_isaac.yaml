@@ -33,6 +33,11 @@ servo:
   linear_scale: 0.4
   # 명령 위치를 되읽어 부하 처짐이 적분되는 것을 막는다 (servo_vs_planned_motion §4).
   joint_source: commanded
+  # servo 전용 출력 토픽. JTC 입력(`/panda_arm_controller/joint_trajectory`)은 재생 GUI ·
+  # 추론기도 쓰므로, servo 를 여기로 돌리고 `servo_setpoint_recorder` 가 JTC 로 **relay** 하며
+  # `/servo_setpoints` 에 기록한다(teleop 레이블 통일 P1a). ⚠️ relay 가 없으면 teleop 이 멈춘다 —
+  # `panda_isaac.launch.py` 가 servo 와 함께 띄운다.
+  command_out_topic: /servo_node/joint_trajectory
 
 camera:
   # Isaac 이 **raw 를 직접** 낸다 — 우리가 만드는 발행자가 없다.

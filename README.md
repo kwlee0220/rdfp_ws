@@ -101,7 +101,6 @@ source install/setup.bash        # 또는 rdfp_env
 # 제어 스택 — 백엔드마다 하나 (robot_control)
 ros2 launch robot_control panda_isaac.launch.py        # Isaac Sim (topic_based_ros2_control)
 ros2 launch robot_control panda_functionbay.launch.py  # 펑션베이
-ros2 launch robot_control panda_gazebo.launch.py       # Gazebo (미검증 · 보류)
 
 # 수집 계층 — 제어 스택 **위에** 다른 터미널에서 얹는다 (rdfp)
 ros2 launch rdfp rdfp_collect.launch.py backend:=panda_isaac        # 또는 functionbay
@@ -268,7 +267,7 @@ rdfp_ws/
 │   ├── rdfp_프레임워크_전체_구조와_설계.md  # 최상위 아키텍처 + 설계서
 │   └── control/  collect/  learning/  twin/  teleop/  backends/
 ├── checklist_results/           # 펑션베이 인수 체크리스트 회차별 결과
-├── docker/                      # Gazebo · 재생 전용 스택 · 재생 GUI 컨테이너
+├── docker/                      # 재생 전용 스택 · 재생 GUI 컨테이너
 ├── data/                        # 검증 · 재생용 데이터 (설치되지 않는다)
 ├── build/  install/  log/       # colcon 산출물 (gitignored)
 ├── .mcp.json  .mcp_{isaac,functionbay}.json   # 트윈 MCP 서버 설정 (인자 없음 — 환경별 사본은 주석만 다르다)
@@ -308,7 +307,7 @@ rdfp_ws/
   `학습_데이터_파이프라인_개요.md`.
 - [docs/learning/](docs/learning/) — 학습 데이터: `결정_기록.md`(왜) · `학습_샘플_사양.md`(무엇) · `저장_형식.md` ·
   `미구현_목록.md` · `열린_결정.md`.
-- [docs/backends/](docs/backends/) — Isaac(`isaac_bringup_runbook.md` 에 전 과정 명령) · 펑션베이 · Gazebo · 실기.
+- [docs/backends/](docs/backends/) — Isaac(`isaac_bringup_runbook.md` 에 전 과정 명령) · 펑션베이 · 실기.
 - [docs/twin/](docs/twin/) — `로봇_트윈_사용자_가이드.md` · `로봇_트윈_설계서.md` · MCP 서버.
 - [docs/teleop/](docs/teleop/) — 텔레오퍼레이션 (진입점 `README.md`).
 - [docs/topic_naming_contract.md](docs/topic_naming_contract.md) — 토픽 이름 규약.

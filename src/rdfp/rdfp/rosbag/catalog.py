@@ -32,8 +32,8 @@ class Split:
     session_name: str          # 예: session_2026-04-11_09-00-03
     date_dir: str              # YYYY-MM-DD (세션 디렉터리 상위)
     split_index: int           # 0, 1, 2, ...
-    start_ns: int              # split 시작 시각 (epoch ns)
-    end_ns: int                # split 종료 시각 (epoch ns, exclusive)
+    start_ns: int              # split 시작 timestamp (epoch ns)
+    end_ns: int                # split 종료 timestamp (epoch ns, exclusive)
     message_count: int         # 토픽 전체 메시지 수
     topics: frozenset[str]     # split 에 포함된 토픽 이름 집합
 

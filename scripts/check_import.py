@@ -2,7 +2,7 @@
 """적재(`import`) 한 번의 결과를 점검한다 — 운영 가이드 §3.1 의 ①~⑤.
 
 `import` 가 성공했다는 것과 학습에 쓸 데이터가 생겼다는 것은 다르다. 이 스크립트는
-`import` 직전 · 직후 시각과 종료 코드 · 요약 JSON 을 받아 다음을 차례로 본다.
+`import` 직전 · 직후 timestamp와 종료 코드 · 요약 JSON 을 받아 다음을 차례로 본다.
 
     ① 종료 코드와 요약(새로 적재 · 건너뜀 · 실패)
     ② 실행 로그에서 [시작, 끝] 구간의 episode_done / episode_skipped / episode_failed
@@ -117,8 +117,8 @@ def check(cfg_path: str, since: datetime, until: datetime, rc: int, summary_path
 def main(argv: Optional[list] = None) -> int:
     p = argparse.ArgumentParser(description='Check the result of one dataset import run.')
     p.add_argument('--config', required=True, help='import 에 쓴 데이터셋 설정 YAML')
-    p.add_argument('--since', required=True, help='import 직전 시각 (ISO 8601, 마이크로초까지)')
-    p.add_argument('--until', required=True, help='import 직후 시각 (ISO 8601, 마이크로초까지)')
+    p.add_argument('--since', required=True, help='import 직전 timestamp (ISO 8601, 마이크로초까지)')
+    p.add_argument('--until', required=True, help='import 직후 timestamp (ISO 8601, 마이크로초까지)')
     p.add_argument('--rc', required=True, type=int, help='import 의 종료 코드')
     p.add_argument('--summary', required=True, help='import 의 표준 출력을 담은 파일')
     args = p.parse_args(argv)

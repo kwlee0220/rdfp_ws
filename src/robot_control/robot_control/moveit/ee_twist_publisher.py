@@ -45,7 +45,7 @@ class EeTwistPublisher(Node):
 
     linear/angular velocity 는 모두 ``base_frame`` 좌표계로 표현한다.
 
-    출력 ``header.stamp`` 는 입력 표본의 stamp 가 아니라 **발행 시각** 이다.
+    출력 ``header.stamp`` 는 입력 표본의 stamp 가 아니라 **발행 timestamp** 이다.
     ``moveit_servo`` 가 ``now - header.stamp >= incoming_command_timeout``
     (기본 0.1초) 인 명령을 stale 로 보고 경고 없이 폐기하기 때문이다. 과거에
     녹화된 pose 를 rosbag 등으로 재생할 때 표본 stamp 를 그대로 실으면 servo 가
@@ -165,7 +165,7 @@ class EeTwistPublisher(Node):
 
         msg = TwistStamped()
         msg.header.frame_id = self._base_frame
-        # 입력 표본의 stamp 가 아니라 **발행 시각** 을 싣는다. twist 는 "지금 이
+        # 입력 표본의 stamp 가 아니라 **발행 timestamp** 을 싣는다. twist 는 "지금 이
         # 속도로 움직여라" 는 명령이지 과거 관측이 아니며, moveit_servo 는
         # `now - header.stamp >= incoming_command_timeout` (기본 0.1s) 인 명령을
         # stale 로 보고 **경고 없이 폐기** 한다. 표본 stamp 를 그대로 실으면

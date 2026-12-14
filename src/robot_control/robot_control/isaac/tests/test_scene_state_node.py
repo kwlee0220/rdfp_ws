@@ -186,7 +186,7 @@ def test_missing_warning_is_throttled_but_first_always_logged():
     node._on_timer()
     assert len(_lookup_warnings(node)) == 1
 
-    node._on_timer()          # 같은 시각 — 억제된다
+    node._on_timer()          # 같은 시점 — 억제된다
     assert len(_lookup_warnings(node)) == 1
 
     node._clock.nanoseconds = int(6 * 1e9)

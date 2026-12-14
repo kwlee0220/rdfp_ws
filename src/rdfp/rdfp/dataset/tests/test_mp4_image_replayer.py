@@ -99,7 +99,7 @@ class _FakeTime:
 class _FakeClock:
     """ROS clock stub — ``now_ns`` 가 반환할 ns 값을 외부에서 조정할 수 있다.
 
-    기본값은 ``2**62`` 으로, 모든 target 시각이 과거가 되어 ``_wait_until_ros_time``
+    기본값은 ``2**62`` 으로, 모든 target 시점이 과거가 되어 ``_wait_until_ros_time``
     이 즉시 반환되도록 한다 (timing 의존 없는 push 검증용).
     """
 
@@ -672,3 +672,32 @@ def test_init_missing_mp4_lists_every_root(tmp_path: Path) -> None:
                            mp4_root=[tmp_path / 'a', tmp_path / 'b'])
     assert str(tmp_path / 'a' / 'missing.mp4') in str(exc.value)
     assert str(tmp_path / 'b' / 'missing.mp4') in str(exc.value)
+
+
+def test_output_topic_and_frame_callback(
+    tmp_path: Path, stub_cv2: MagicMock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``output_topic`` 으로 발행하고, 프레임마다 ``(픽셀, pixel_format)`` 으로 콜백을 부른다.
+
+    시뮬레이터 재생에서 녹화 카메라를 라이브 카메라와 다른 이름으로 내고, 같은 프로세스의
+    화면이 토픽을 거치지 않고 프레임을 받는 경로다.
+    """
+    from rdfp.dataset.db import mp4_image_replayer as m
+
+    mp4 = _make_mp4(tmp_path)
+    conn = _make_conn(mp4, [(i, 100, i * 1_000_000) for i in range(3)])
+    _stub_videocapture(stub_cv2)
+    _patch_decode_sequential(monkeypatch)
+    node = _FakeNode()
+    seen: list[tuple] = []
+
+    r = m.Mp4ImageReplayer(node, conn, episode_id=1, topic_name='/cam/compressed',
+                           mp4_root=tmp_path, output_topic='/replay/cam',
+                           frame_callback=lambda px, fmt: seen.append((px, fmt)))
+    assert r.topic_name == '/cam/compressed' and r.output_topic == '/replay/cam'
+    r.start(_zero_time(), _zero_time())
+    r.join(timeout=2.0)
+
+    assert [topic for topic, _ in node.published] == ['/replay/cam'] * 3
+    assert len(seen) == 3 and all(fmt == r.pixel_format for _, fmt in seen)
+    r.close()

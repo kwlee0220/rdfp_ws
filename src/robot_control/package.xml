@@ -38,12 +38,6 @@
   <exec_depend>image_transport</exec_depend>
   <exec_depend>compressed_image_transport</exec_depend>
 
-  <!-- Gazebo (Fortress / gz-sim6) 백엔드 런타임 의존성 -->
-  <exec_depend>ros_gz_sim</exec_depend>
-  <exec_depend>ros_gz_bridge</exec_depend>
-  <exec_depend>ros_gz_image</exec_depend>
-  <exec_depend>ign_ros2_control</exec_depend>
-
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
 

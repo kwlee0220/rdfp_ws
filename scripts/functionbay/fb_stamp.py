@@ -49,7 +49,7 @@ TOPICS = {'/output/panda_joint': JointState, '/output/gripper_joint': JointState
 # 정합의 기준이 되는 쌍. 데이터셋에서 이미지와 관절을 맞추는 것이 목적이므로
 # 카메라 - 관절 차이가 실질적인 판정값이다.
 # ``/clock`` 은 이 표에 넣지 않는다 — ``header`` 가 없어 ``header.stamp`` 분해 대상이
-# 아니다. 다만 sim 시각을 직접 주므로 **정지의 독립 근거**가 되며(수신 공백 동안 값이
+# 아니다. 다만 sim time를 직접 주므로 **정지의 독립 근거**가 되며(수신 공백 동안 값이
 # 멈춘다) 그 관측은 ``fb_checkup.py`` 가 낸다.
 REFERENCE_TOPIC = '/output/panda_joint'
 
@@ -64,7 +64,7 @@ def _qos() -> QoSProfile:
 
 
 class StampProbe(Node):
-    """관측 토픽의 (수신시각, 스탬프) 쌍만 모은다. 팔은 건드리지 않는다."""
+    """관측 토픽의 (수신 timestamp, 스탬프) 쌍만 모은다. 팔은 건드리지 않는다."""
 
     def __init__(self):
         super().__init__('fb_stamp')

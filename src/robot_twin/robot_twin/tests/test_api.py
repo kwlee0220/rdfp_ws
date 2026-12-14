@@ -482,7 +482,7 @@ UA = {'User-Agent': 'robot-twin-client/1.0 (test)'}
 
 
 def test_audit_line_binds_source_and_inputs(client: TestClient, runtime: FakeRuntime) -> None:
-    """출처 · 입력 · 결과가 한 줄에 있어야 시각 대조 없이 "누가 시켰나"를 안다."""
+    """출처 · 입력 · 결과가 한 줄에 있어야 timestamp 대조 없이 "누가 시켰나"를 안다."""
     sid = client.post(f'{BASE}/operations/move_to_pose', json={'inputs': {'x': 1}},
                       headers=UA).json()['session_endpoint'].rsplit('/', 1)[-1]
 

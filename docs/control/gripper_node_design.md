@@ -72,7 +72,7 @@ bool    at_goal     # 시킨 일을 이뤘는가 (위치 도달이 아니다. �
 
 #### `goal` — 상태가 자기 목표를 들고 있다
 
-이 필드가 없으면 관측만 봐서는 **어떤 명령에 대한 상태인지 알 수 없어** 명령 토픽과 시각으로 짝지어야 한다. 데이터셋에서 그 짝짓기는 에피소드 경계와 지터에 취약하다. 목표를 함께 실으면 상태가 **자기 완결적**이 된다.
+이 필드가 없으면 관측만 봐서는 **어떤 명령에 대한 상태인지 알 수 없어** 명령 토픽과 timestamp 로 짝지어야 한다. 데이터셋에서 그 짝짓기는 에피소드 경계와 지터에 취약하다. 목표를 함께 실으면 상태가 **자기 완결적**이 된다.
 
 명령 수신 시점에 갱신한다. 따라서 전이 중에는 `goal` 이 새 목표를 가리키면서 `width`는 아직 옛 자세인 구간이 있다 — 그것이 "가는 중"의 정직한 표현이다.
 
@@ -212,7 +212,7 @@ bool    at_goal     # 시킨 일을 이뤘는가 (위치 도달이 아니다. �
 
 | 구현 | 실행 경로 | 쓰는 백엔드 | 상태 |
 |---|---|---|:-:|
-| [`GripperActionNode`](gripper_action_node_guide.md) | `control_msgs/GripperCommand` **액션** (`/panda_hand_controller/gripper_cmd`) | mock · Gazebo · Isaac(브리지 경유) | ✅ |
+| [`GripperActionNode`](gripper_action_node_guide.md) | `control_msgs/GripperCommand` **액션** (`/panda_hand_controller/gripper_cmd`) | mock · Isaac(브리지 경유) | ✅ |
 | [`Robotiq2FGripperNode`](robotiq_2f_gripper_node_guide.md) | **관절 목표각 토픽** (`Float64MultiArray` ← `JointState`; 축 수·단위·packing 은 씬 규약, §6.1a) | 펑션베이 | ✅ |
 
 **`stalled` 판정은 구현을 가르는 축이 아니다.** 임계 effort 하나가 다를 뿐이라 서브클래스로 나누면 액션 경로가 같은 코드가 두 벌이 된다 — **파라미터로 다룬다.**
@@ -346,7 +346,7 @@ node.create_subscription(GripperState, '/gripper_states', on_state, 10)
 
 ## 8. 관련 문서
 
-- [gripper_action_node_guide.md](gripper_action_node_guide.md) — 액션 기반 구현 (mock · Gazebo · Isaac). §9 가 그 아래 액션 서버 쪽 사정
+- [gripper_action_node_guide.md](gripper_action_node_guide.md) — 액션 기반 구현 (mock · Isaac). §9 가 그 아래 액션 서버 쪽 사정
 - [robotiq_2f_gripper_node_guide.md](robotiq_2f_gripper_node_guide.md) — Robotiq 2F 직접 구동 (펑션베이)
 - [펑션베이_백엔드_설계.md](../backends/functionbay/펑션베이_백엔드_설계.md) §6 — 펑션베이 그리퍼 채널 실측 사양(입출력 형식 · 부호 · mimic 미강제 · 파지 판정)
 - [scene_objects_guide.md](scene_objects_guide.md) — `width` 를 물리량으로 둔 덕에 직접 비교되는 대상(`scene/objects` 치수)

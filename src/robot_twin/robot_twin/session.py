@@ -83,12 +83,18 @@ class Session:
     error_details: Optional[dict[str, Any]] = None
     ended_at: Optional[float] = None
     created_by: Optional[str] = None
-    # 계획된 궤적의 실행 시간(ms)과 실행을 시작한 벽시계 시각(초). 이동 연산이 계획을 끝내고 실행을
+    # 계획된 궤적의 실행 시간(ms)과 실행을 시작한 벽시계 timestamp(초). 이동 연산이 계획을 끝내고 실행을
     # 시작하는 순간 MoveGroup 클라이언트의 알림(`on_execution_start`)으로 채운다 (설계서 6.3 · 6.6 · 6.7).
     # 그 전(계획 중)과 이동이 아닌 연산은 None 이다. 진행률 · 409 의 예상 잔여 시간 · 결과의 실제
     # 소요 시간이 이 둘에서 나온다.
     planned_duration_ms: Optional[int] = None
     execution_started_at: Optional[float] = None
+    # 실행한 궤적의 식별자 — 실행 궤적 채널(R1) · 연산 이벤트(R2)의 `operation_id` 와 같은 값이다.
+    # 실행 시작 알림으로 채우고, 이동 연산 결과의 `operation_id` 로 나간다. 수집 클라이언트가 이
+    # 값으로 "어느 연산을 학습 레이블에서 가릴지"를 에피소드 metadata 에 남긴다
+    # (docs/learning/바로잡기_시연_수집_설계.md §4.2). R1 발행이 실패했거나 실행을 시작하지
+    # 않았으면 None 이다.
+    operation_id: Optional[str] = None
     # 사용자 취소 요청이 백엔드에 전달되었는지. 워치독·E-stop 실패와 구분한다.
     cancel_requested: bool = False
 
@@ -157,7 +163,7 @@ class SessionStore:
             endpoint_prefix: ``session_endpoint`` 생성에 쓰는 URL 접두사.
             known_resources: ``/resources`` 응답에 실을 자원 이름 전체. 설정에서
                 수집해 넘긴다 — 여기에 하드코딩하면 자원을 늘릴 때 조용히 빠진다.
-            clock: 시각 공급자. 보관소 전체가 **하나의 시간 원천**을 쓰도록 주입한다
+            clock: 시계 공급자. 보관소 전체가 **하나의 시간 원천**을 쓰도록 주입한다
                 — 생성·종료·축출이 서로 다른 시계를 보면 축출 판정이 어긋난다.
         """
         self._clock = clock
@@ -399,7 +405,7 @@ class SessionStore:
         terminal = [s for s in self._sessions.values() if s.is_terminal]
         overflow = len(terminal) - self._max_sessions
         if overflow > 0:
-            # 가장 먼저 끝난 것부터 축출한다 — 접근 시각 기준 LRU 가 아니다.
+            # 가장 먼저 끝난 것부터 축출한다 — 접근 시점 기준 LRU 가 아니다.
             for s in sorted(terminal, key=lambda x: x.ended_at or 0.0)[:overflow]:
                 self._sessions.pop(s.id, None)
 

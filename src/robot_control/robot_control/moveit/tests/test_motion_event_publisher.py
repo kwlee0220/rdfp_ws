@@ -101,7 +101,7 @@ def _secs(d: Duration) -> float:
 # ── 1. truncated_at 규칙 ────────────────────────────────────────────────────
 
 def test_succeeded_without_explicit_value_uses_trajectory_duration(pub, rec):
-    """끝까지 갔으면 중단 시각은 궤적 길이다 — 소비자가 끝점을 얻는다."""
+    """끝까지 갔으면 중단 시점은 궤적 길이다 — 소비자가 끝점을 얻는다."""
     pub.publish_context(_ctx(duration_sec=2.5), result=m.RESULT_SUCCEEDED)
 
     assert _secs(rec.sent[0].truncated_at) == pytest.approx(2.5)
@@ -134,7 +134,7 @@ def test_value_beyond_the_trajectory_is_clamped(pub, rec):
 
 
 def test_negative_value_is_floored_at_zero(pub, rec):
-    """중단 시각이 궤적의 0초보다 앞설 수는 없다."""
+    """중단 시점이 궤적의 0초보다 앞설 수는 없다."""
     pub.publish_context(_ctx(), result=m.RESULT_ABORTED, truncated_at_sec=-0.3)
 
     assert _secs(rec.sent[0].truncated_at) == 0.0

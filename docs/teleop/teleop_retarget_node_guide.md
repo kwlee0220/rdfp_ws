@@ -119,7 +119,7 @@ ros2 topic echo /teleop_retarget/clutch_state            # 변화 감시
 ```
 
 ```yaml
-header: {stamp: {...}, frame_id: ''}     # 상태가 바뀐 시각
+header: {stamp: {...}, frame_id: ''}     # 상태가 바뀐 timestamp
 engaged: false
 reason: leader pose stream stale for 0.60s
 ```
@@ -174,8 +174,8 @@ ros2 service call /teleop_retarget/get_clutch_state std_srvs/srv/Trigger
 사유를 반환한다.
 
 ```
-now - 리더 pose 수신시각   <= pose_staleness   (기본 1.0s)
-now - 팔로워 pose 수신시각 <= pose_staleness
+now - 리더 pose 수신 timestamp   <= pose_staleness   (기본 1.0s)
+now - 팔로워 pose 수신 timestamp <= pose_staleness
 ```
 
 ```
@@ -183,7 +183,7 @@ cannot engage: leader pose is missing or stale
 cannot engage: follower pose is missing or stale
 ```
 
-> 판정은 **수신 시각** 기준이지 `header.stamp` 기준이 아니다. 따라서 오래된
+> 판정은 **수신 timestamp** 기준이지 `header.stamp` 기준이 아니다. 따라서 오래된
 > stamp 를 가진 bag 재생으로도 engage 자체는 성공한다.
 
 **engage 기준이 watchdog 보다 느슨하다.**

@@ -3,7 +3,7 @@
 이전에는 ``dataset list`` 서브커맨드였으나, 별도 entry_point 로 분리되어
 독립 console script (``list``) 로 동작한다.
 
-`start_ts` 오름차순으로 정렬하며, 각 에피소드의 DB id / 시작 시각 /
+`start_ts` 오름차순으로 정렬하며, 각 에피소드의 DB id / 시작 timestamp /
 지속 시간 / task_label 을 표시한다. text 포맷은 IDX/ID/START_TS/DUR_SEC/
 TASK_LABEL 구성.
 

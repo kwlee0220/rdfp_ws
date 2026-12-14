@@ -112,7 +112,7 @@ now - command.header.stamp >= incoming_command_timeout (기본 0.1s)  →  stale
 **경고도 에러도 없이 버린다.** 증상은 "토픽은 흐르는데 로봇이 안 움직인다" 라
 원인을 짚기 매우 어렵다.
 
-요구사항은 "발행 시각을 실어라"가 아니라 **"소비자의 `now` 기준 0.1초 이내여야
+요구사항은 "발행 timestamp를 실어라"가 아니라 **"소비자의 `now` 기준 0.1초 이내여야
 한다"** 이다. 달성 방법은 상황에 따라 다르다.
 
 | 상황 | 원본 stamp 로 충분한가 | 권장 |
@@ -135,7 +135,7 @@ restamp 를 켜면 stale 문제는 사라지지만, 하류에서 **stamp 차분�
 
 [`ee_twist_publisher`](../../src/robot_control/robot_control/moveit/ee_twist_publisher.py) 와
 [`target_joint_cmds_publisher`](../../src/robot_control/robot_control/moveit/target_joint_cmds_publisher.py)
-는 **출력 stamp 에 발행 시각을 싣는다.** 다만 `ee_twist_publisher` 의 차분 간격
+는 **출력 stamp 에 발행 timestamp를 싣는다.** 다만 `ee_twist_publisher` 의 차분 간격
 `dt` 는 **입력 stamp** 로 계산하므로, 입력이 원본 stamp 를 유지하는 한 속도 값은
 원본 시간축을 그대로 반영한다. 즉 어댑터가 restamp 하지 않을수록 속도가 정확하고,
 할수록 stale 에 강하다.
@@ -225,7 +225,7 @@ OMY-L100 은 ROS 2 Jazzy + `rmw_zenoh` 를 써야 하는데 rdfp 는 `rmw_fastrt
 | 실효 주기 | 50 Hz (`RATE` 환경변수) | §3-3 |
 
 `restamp` 는 브릿지의 토픽별 옵션이며 **기본값은 `false`**(원본 보존)다. 본
-구성에서 `true` 로 켠 이유는 원본 stamp 가 관측 시각(TF stamp)이라 드라이버 지연
+구성에서 `true` 로 켠 이유는 원본 stamp 가 관측 timestamp(TF stamp)이라 드라이버 지연
 + relay 지연이 servo 의 0.1초 임계에 닿을 여지가 있고, 실패가 조용하기 때문이다.
 
 속도 출력이 거칠면 §3-2 의 "restamp 의 대가"를 참고해 `false` + 시계 동기

@@ -38,7 +38,10 @@
 #
 # 뜬 뒤에 **에피소드를 구동하는 것은 따로**다 (이 스크립트는 담기만 한다):
 #
-#   robot-twin-collect --repeat 20
+#   robot-twin-collect --repeat 20 --summary-json /data/rdfp/collect_summaries/collect_<timestamp>.json
+#
+# `--summary-json` 은 회차마다 쓴 seed 를 남긴다 — 학습한 정책의 평가(`robot-twin-eval
+# --exclude-seeds`)가 그것으로 학습 seed 를 뺀다. 디렉터리는 먼저 만든다(수집이 끝날 때 쓴다).
 #
 # Ctrl-C 로 이 스크립트를 끝내면 rosbag 과 수집 계층이 함께 정리된다.
 #
@@ -385,8 +388,24 @@ _stack_up || fail "제어 스택이 없다 — ./scripts/run_panda_isaac.sh 를 
 echo "[collect] 트윈 확인 …"
 HEALTH="$(_twin_health)"
 [[ -n "$HEALTH" ]] || fail "트윈이 없다 ($TWIN_URL) — ./scripts/run_robot_twin.sh --twin $TWIN_ID 를 띄우거나 --with-stack 을 준다"
-grep -q '"move_group":"READY"' <<<"$HEALTH" \
-    || fail "트윈의 move_group 이 준비되지 않았다: $HEALTH"
+# **HTTP 가 답해도 move_group 은 아직 초기화 중일 수 있다** (2026-12-13) — 트윈은 포트를 ROS 초기화
+# **전에** 잡고 MoveGroup 클라이언트는 그 뒤 별도 스레드에서 만든다(SRDF 조회 등, 수 초 ~ 30 초).
+# 그래서 `--with-stack` 으로 방금 띄운 트윈은 위 "트윈 대기" 를 0.2 초 만에 지나 여기서 `NOT_READY` 로
+# 걸렸다. READY 가 될 때까지 기다리되, 초기화가 실패했으면(`move_group_error` — 트윈은 다시 시도하지
+# 않는다) 바로 멈춘다.
+if ! grep -q '"move_group":"READY"' <<<"$HEALTH"; then
+    echo -n "[collect] 트윈 move_group 대기 "
+    for _ in $(seq 1 45); do
+        [[ -n "$HEALTH" ]] || fail "트윈이 응답하지 않는다 ($TWIN_URL) — $LOG_DIR/robot_twin.log"
+        grep -q '"move_group_error":null' <<<"$HEALTH" \
+            || fail "트윈의 MoveGroup 초기화가 실패했다 — 트윈을 다시 띄운다 ($LOG_DIR/robot_twin.log): $HEALTH"
+        echo -n '.'; sleep 2
+        HEALTH="$(_twin_health)"
+        grep -q '"move_group":"READY"' <<<"$HEALTH" && { echo "— 준비됨"; break; }
+    done
+    grep -q '"move_group":"READY"' <<<"$HEALTH" \
+        || fail "트윈의 move_group 이 90초 안에 준비되지 않았다: $HEALTH"
+fi
 # 트윈이 이 환경의 것인가. 트윈은 환경마다 id 가 달라(`panda01` · `rdfp01`) 다른
 # 환경의 트윈이 떠 있으면 대개 위 health 가 404 로 비어 걸리지만, **`RDFP_TWIN_ID` 를 바꿔 주면
 # 통과한다**
@@ -516,7 +535,11 @@ cat <<EOF
 
 [collect] 준비됐다. 다른 터미널에서 에피소드를 돌린다:
 
-    robot-twin-collect --repeat 20
+    mkdir -p /data/rdfp/collect_summaries
+    robot-twin-collect --repeat 20 \\
+        --summary-json /data/rdfp/collect_summaries/collect_\$(date +%Y%m%d-%H%M%S).json
+
+  (seed 를 남겨야 학습한 정책을 학습에 안 쓴 seed 로 평가할 수 있다)
 
   데이터:   $DATA_ROOT
   녹화:     $RECORDINGS_DIR

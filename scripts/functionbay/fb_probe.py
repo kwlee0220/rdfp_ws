@@ -48,7 +48,7 @@ def rate_of(samples):
 
 
 def sample_at(series, t):
-    """`series` 에서 시각 `t` 에 가장 가까운 샘플의 위치 배열을 돌려준다."""
+    """`series` 에서 시점 `t` 에 가장 가까운 샘플의 위치 배열을 돌려준다."""
     lo, hi = 0, len(series) - 1
     while lo < hi:
         mid = (lo + hi) // 2

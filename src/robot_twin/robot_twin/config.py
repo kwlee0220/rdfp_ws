@@ -386,8 +386,8 @@ class VariableConfig(_Base):
     enums: dict[str, dict[int, str]] = Field(default_factory=dict)
     schema_version: int = 1
     # 응답 `stamp`(원본 `header.stamp`)가 **어느 시계 기준인지** (설계서 4.2). 카탈로그로 나간다.
-    #   sim   시뮬레이션 시각 (`/clock`)
-    #   wall  벽시계 (시스템 시각)
+    #   sim   시뮬레이션 시간 (`/clock`)
+    #   wall  벽시계 (시스템 시계)
     #   none  `stamp` 가 없다 — 정적 소스, 헤더 없는 메시지 타입
     # **선언값이지 실측이 아니다** — 시계는 트윈이 아니라 발행 노드가 정하므로 트윈이 메시지를
     # 보고 판정하지 않는다. 생략하면 `TwinConfig` 가 채운다(정적 소스는 `none`, 나머지는

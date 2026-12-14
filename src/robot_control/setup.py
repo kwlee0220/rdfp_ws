@@ -50,10 +50,14 @@ setup(
             # 백엔드 중립 이름. 노드가 Isaac 전용이 아니라 토픽 remap 으로
             # 어느 스택에나 붙는다 — 펑션베이도 같은 노드를 쓴다.
             'servo_command_bridge = robot_control.isaac.servo_command_bridge_node:main',
+            # servo 출력 → /servo_setpoints 기록 (teleop 레이블 통일 P1a). Isaac 에서는 JTC relay 겸임
+            'servo_setpoint_recorder = robot_control.moveit.servo_setpoint_recorder:main',
             'target_joint_cmds_publisher = robot_control.moveit.target_joint_cmds_publisher:main',
             'target_joint_cmds_executor = robot_control.moveit.target_joint_cmds_executor:main',
             'target_joint_states_publisher = robot_control.moveit.target_joint_states_publisher:main',
             'target_joint_states_executor = robot_control.moveit.target_joint_states_executor:main',
+            # 추론기 P2 — 목표 timestamp 가 붙은 관절 목표 열 → JTC 다점 궤적 (안전 가드 · 비활성 시 정지)
+            'joint_target_adapter_node = robot_control.target_adapter.node:main',
             # gripper — GripperNode 계약 구현 (docs/control/gripper_node_design.md)
             'gripper_action_node = robot_control.gripper.gripper_action_node:main',
             'robotiq_2f_gripper_node = robot_control.gripper.robotiq_2f_gripper_node:main',

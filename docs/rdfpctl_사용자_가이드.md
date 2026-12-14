@@ -283,6 +283,8 @@ OUT="$RDFP_DATA_ROOT/datasets"
 | 영상이 있는 에피소드 전부 | `rdfpctl export --config "$CFG" --out "$OUT/v1"` |
 | 성공한 에피소드만 | `rdfpctl export --config "$CFG" --out "$OUT/v1_ok" --result success` |
 | 지정한 에피소드만 | `rdfpctl export --config "$CFG" --out "$OUT/v1_sub" --episodes 1-30,42` |
+| 시연 출처로 | `rdfpctl export --config "$CFG" --out "$OUT/v1_teleop" --demonstration-source teleop_keyboard` |
+| 출처 비율을 맞춰서 | `rdfpctl export --config "$CFG" --out "$OUT/v1_mix" --source-ratio twin=1,teleop_keyboard=1` |
 | 다른 기계로 옮길 데이터셋 | `rdfpctl export --config "$CFG" --out "$OUT/v1_portable" --copy-media` |
 | 행동 chunk 길이 바꾸기 | `rdfpctl export --config "$CFG" --out "$OUT/v1_k50" --chunk-len 50` |
 | 비교용 관절-명령 레이블 | `rdfpctl export --config "$CFG" --out "$OUT/v1_cmd" --label joint_command` |
@@ -291,13 +293,19 @@ OUT="$RDFP_DATA_ROOT/datasets"
 
 - **기본 결과물** — `metadata.json` · `episodes.jsonl` · 에피소드별 `.npz` · `manifest.json`(파일별 sha256)이다. 행동 레이블은 관절-계획(`joint_plan`), chunk 길이 20, 첫 스텝 오프셋 Δ 와 스텝 T_a 는 0.1 s 다(`--delta-sec` · `--step-sec`).
 - **`--result success|failure|none`** — 작업 판정(`sessions.success`)으로 선택한다. 기본 선택과 `--episodes` 둘 다에 걸리며, 몇 건이 남았는지 출력한다. 기본은 거르지 않는다 — 실패 에피소드도 유효한 학습 데이터다. `none` 은 판정이 없다는 뜻이며 실패가 아니다(텔레오퍼레이션 수집 등).
+- **`--demonstration-source twin|teleop_keyboard|leader_follower|unknown[,…]`** — 시연 출처(`sessions.metadata` 의 `demonstration_source`)로 선택한다. 쉼표로 여럿을 준다. **키가 없는 에피소드는 `unknown`** 이며(출처 규약 이전에 모은 것 · 출처를 남기지 않은 생산자), `unknown` 을 함께 적어야만 들어간다 — `twin` 으로 짐작하지 않는다. 출처별 건수를 출력하고, 고른 조건과 거르기 전 건수가 `manifest.json` 의 `selection` 에 남는다. 기본은 거르지 않는다.
+- **`--source-ratio SRC=W[,SRC=W…]`** — 출처를 고르면서 비율을 맞춘다(예: `twin=2,teleop_keyboard=1`). 적지 않은 출처는 빠지므로 `--demonstration-source` 와 함께 주지 않는다. 동작은 다음과 같다.
+  1. **많은 쪽을 덜어 내고 복제하지 않는다.** 가장 모자란 출처가 배율을 정하고, 비율을 지키는 범위에서 가장 많이 남긴다. 예: twin 10 · teleop 3 에 1:1 이면 3 · 3, 2:1 이면 6 · 3 이다.
+  2. **덜어 낼 에피소드는 `--source-ratio-seed`(기본 0)로 무작위 추출한다.** 같은 시드면 같은 선택이다. 출처마다 따로 섞으므로, 한 출처에 에피소드가 늘어도 다른 출처의 선택은 바뀌지 않는다.
+  3. **적은 출처에 에피소드가 하나도 없으면 멈춘다** — 그 비율은 맞출 수 없다.
+  4. **고른 뒤 export 가 에피소드를 빼면 비율이 틀어진다.** 신뢰할 수 없는 에피소드(`assumed_full_duration` 등)나 영상 시차가 큰 에피소드가 그렇다. 끝난 뒤 실제 출처별 건수를 다시 세어 어긋나면 경고한다. 비율, 시드, 출처별 선택 건수는 `manifest.json` 의 `selection` 에 남는다.
 - **`--episodes` 는 DB 의 에피소드 ID 다** — `rdfpctl db episodes` 의 ID 열이고, `bag episodes` 의 순번과 다르다.
 - **`--copy-media`** — mp4 를 트리 안 `videos/` 로 복사한다(`manifest.media_root = "dataset"`). 학습 기계로 옮길 때 `recordings/` 디렉터리를 별도로 복사하지 않아도 된다.
-- **`--chunk-len` 은 고려 중인 최댓값으로 둔다** — chunk 를 저장할 때 미리 계산하는데, 스텝 시각이 k 와 무관해 k=50 으로 저장한 것의 앞 20개는 k=20 으로 뽑은 것과 같다. 짧은 k 는 잘라 쓰면 되고 다시 내보낼 필요가 없다.
+- **`--chunk-len` 은 고려 중인 최댓값으로 둔다** — chunk 를 저장할 때 미리 계산하는데, 스텝 timestamp가 k 와 무관해 k=50 으로 저장한 것의 앞 20개는 k=20 으로 뽑은 것과 같다. 짧은 k 는 잘라 쓰면 되고 다시 내보낼 필요가 없다.
 - **`--label joint_command`** — `/target_joint_cmds` 를 보간한 레이블이다. 백엔드마다 보간 방식이 달라 한 백엔드의 데이터에만 쓴다.
 - **`--format lerobot_v3`** — 외부 프레임워크와 교환하기 위한 파생 형식이다. ROS 파이썬에는 lerobot 이 없으므로 `export` 가 `RDFP_LEROBOT_PYTHON` 의 파이썬으로 자신을 다시 실행한다. `.rdfprc` 가 이 변수를 학습 venv(`rdfp-train`)로 설정하며, 그 venv 의 준비, `--fps` · `--max-skew-sec` 의 의미와 품질 검사는 [LeRobot_형식_데이터셋_만들기.md](learning/LeRobot_형식_데이터셋_만들기.md) 에 있다 — 품질 검사는 §4.6, 환경 준비와 옵션 사용법은 §6 이다.
-- **`--camera-topic`** — 프레임 시각을 가져올 카메라다. 카메라가 여럿인데 지정하지 않으면 거부한다(임의로 선택하면 영상과 레이블의 위상이 오류 없이 어긋난다).
-- **판정을 가정한 에피소드는 기본으로 제외한다** — 연산 이벤트가 없어 정상 종료로 가정한 에피소드는 통계에서 제외되고 `.npz` 는 남는다. 포함하려면 `--keep-untrustworthy` 를 지정한다.
+- **`--camera-topic`** — 프레임 timestamp를 가져올 카메라다. 카메라가 여럿인데 지정하지 않으면 거부한다(임의로 선택하면 영상과 레이블의 위상이 오류 없이 어긋난다).
+- **레이블을 믿을 수 없는 에피소드는 기본으로 제외한다** — 연산 이벤트가 없어 정상 종료로 가정한 에피소드(`assumed_full_duration`)와, 관절-계획 레이블이 쓸 연산이 하나도 없어 레이블이 내내 시작 자세가 되는 에피소드(`no_usable_operation` — 실행 궤적을 남기지 않는 servo · teleop 에피소드는 servo 설정값 스트림이 녹화되지 않았으면 그렇다), 트윈 연산과 servo 가 같은 시간에 팔을 몬 에피소드(`mixed_command_sources`)는 통계에서 제외되고 `.npz` 는 남는다. 포함하려면 `--keep-untrustworthy` 를 지정한다.
 
 ### 4.6 정리와 종료
 
@@ -392,7 +400,7 @@ kill -INT "$REC_PID"
 |---|---|:-:|---|
 | `rdfpctl import […]` | `scripts/rosbag.sh import …` → `ros2 run rdfp import` | ws | 적재 설정 범위의 bag 을 **전부** 적재한다. `--start-ns` · `--topics` · `--on-existing` 등은 그대로 전달한다 |
 | `rdfpctl import --check […]` | `scripts/rosbag.sh import --check …` → `ros2 run rdfp import` + `scripts/check_import.py` | ws | 적재한 뒤 이어서 그 실행을 점검한다. 점검기는 적재와 같은 설정을 쓴다(`--config` 가 없으면 6.9.1절의 규칙). 이 경로만 `exec` 하지 않는다(점검이 이어져야 한다). 종료 코드는 `import` 의 종료 코드를 따른다. 단, 점검 자체가 실패하면(설정 · 실행 로그를 읽지 못함) `import` 가 성공했어도 0 이 아닌 값으로 끝난다 |
-| `rdfpctl import check […]` | `python3 scripts/check_import.py …` | ws | 적재 한 번의 결과를 점검한다 — 적재 직전 · 직후 시각 · 종료 코드 · 요약 JSON 을 직접 전달한다(`import --check` 가 대신 한다) |
+| `rdfpctl import check […]` | `python3 scripts/check_import.py …` | ws | 적재 한 번의 결과를 점검한다 — 적재 직전 · 직후 timestamp · 종료 코드 · 요약 JSON 을 직접 전달한다(`import --check` 가 대신 한다) |
 | `rdfpctl db init […]` | `ros2 run rdfp init-db …` | ws | 스키마를 만든다. 기존 행은 보존한다 |
 | `rdfpctl db stats […]` | `ros2 run rdfp stats …` | ws | 테이블별 행 수 |
 | `rdfpctl db episodes […]` | `ros2 run rdfp list …` | ws | 적재된 에피소드 목록 |
@@ -400,6 +408,7 @@ kill -INT "$REC_PID"
 | `rdfpctl db mapping <list\|register\|unregister\|drop> […]` | `ros2 run rdfp mapping …` | ws | 동적 매핑 관리 |
 | `rdfpctl db clear […]` | `scripts/clear_dataset.sh …` | ws | DB 스키마를 비운다 |
 | `rdfpctl recordings prune […]` | `ros2 run rdfp recordings-prune …` | ws | DB 와 bag 어디에도 대응하지 않는(고아) 레코더 mp4(+ sidecar · metadata)를 삭제한다(`--dry-run` · `--yes`). 녹화 중이면 거부한다 |
+| `rdfpctl recordings coverage […]` | `ros2 run rdfp coverage-check …` | ws | `scene_objects` 의 GT 위치(조작 대상 · 펑션베이 고정물)를 레코더 영상 프레임에 투영해 물체가 화면 안에 담긴 비율을 에피소드마다 잰다(`--backend` 또는 `--camera` 필수 · `--overlay-dir`). 팔 · 그리퍼 가림은 판정하지 않는다 — 결정 19 의 전제 확인용 |
 | `rdfpctl data reset […]` | `bash scripts/reset_dataset.sh …` | ws | **DB · bag · 레코더 mp4 · 학습 샘플을 전부** 삭제한다 |
 
 #### 5.4.1 import 와 bag import
@@ -526,8 +535,8 @@ flowchart TD
 위치 인자는 동작마다 정해져 있다. 허용 값이 정해진 인자에 그 밖의 값을 지정하면 허용 목록을 출력하고 거부한다.
 
 ```text
-$ rdfpctl stack up panda_gazebo
-rdfpctl: unknown backend 'panda_gazebo' (choices: panda_isaac, panda_functionbay)
+$ rdfpctl stack up panda_mock
+rdfpctl: unknown backend 'panda_mock' (choices: panda_isaac, panda_functionbay)
 ```
 
 | 위치 인자 | 받는 동작 | 허용 값 |
@@ -611,7 +620,7 @@ rdfpctl: unknown backend 'panda_gazebo' (choices: panda_isaac, panda_functionbay
 
 | 분류 | 명령 | `--config` 를 생략하면 |
 |---|---|---|
-| 기본 설정 사용(6.9.1절) | `import`(`--check` 포함) · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `gui dataset` · `gui replay` | `RDFP_DATASET_CONFIG` → 워크스페이스 `config/dataset_config.yaml` 순으로 선택한다 |
+| 기본 설정 사용(6.9.1절) | `import`(`--check` 포함) · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `recordings coverage` · `gui dataset` · `gui replay` | `RDFP_DATASET_CONFIG` → 워크스페이스 `config/dataset_config.yaml` 순으로 선택한다 |
 | 선택 사항(6.9.2절) | `bag episodes` · `bag topics` · `bag delete` · `bag clear` · `bag record` | 설정 없이 실행된다. bag 루트는 `RDFP_ROSBAG_DIR`, 적재 여부는 `?` 로 표시한다(`bag record` 는 6.9.1절 규칙의 설정과 대조한다) |
 | 필수(6.9.3절) | `bag import` · `import check` · `data reset` | 거부한다 |
 
@@ -619,7 +628,7 @@ rdfpctl: unknown backend 'panda_gazebo' (choices: panda_isaac, panda_functionbay
 
 #### 6.9.1 기본 설정 파일을 쓰는 명령
 
-`import` · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `gui dataset` · `gui replay` 는 `--config` 가 없으면 다음 순서로 설정 파일을 선택한다.
+`import` · `export` · `replay` · `db init` · `db stats` · `db episodes` · `db delete` · `db mapping` · `recordings prune` · `recordings coverage` · `gui dataset` · `gui replay` 는 `--config` 가 없으면 다음 순서로 설정 파일을 선택한다.
 
 ```text
 1. $RDFP_DATASET_CONFIG                        (설정되어 있을 때)
@@ -709,7 +718,7 @@ db: { dsn_env: RDFP_DB_DSN, schema: public }
 
 - **워크스페이스의 `config/dataset_config.yaml` 은 수정하지 않는다.** 수집 스크립트가 쓰는 것은 데이터 루트 아래의 파일뿐이다.
 - **같은 데이터 루트로 다시 수집하면 덮어쓴다.** 수집을 시작할 때 쓰므로, 앞 회차의 파일은 다음 회차가 시작될 때 바뀐다. 옵션이 같으면 내용도 같지만, `--recordings-dir` 를 바꿨다면 앞 회차의 경로가 사라진다. 경로를 바꿔 가며 수집한 회차는 적재를 먼저 끝내거나 파일을 따로 보관한다.
-- **수집 스크립트를 거치지 않고 수집한 데이터에는 이 파일이 갱신되지 않는다.** 파일 머리의 생성 시각을 보고, 적재하려는 회차의 파일인지 확인한다.
+- **수집 스크립트를 거치지 않고 수집한 데이터에는 이 파일이 갱신되지 않는다.** 파일 머리의 생성 timestamp를 보고, 적재하려는 회차의 파일인지 확인한다.
 
 ---
 
@@ -848,7 +857,7 @@ DB DSN 에는 평문 비밀번호가 들어 있다. `rdfpctl` 은 셸의 환경 
 
 ### 9.5 다른 문서의 명령 표기
 
-수집 · 적재 관련 사용자 문서(파이프라인 개요, 수집 절차서, 적재 운영 가이드, rosbag 명령 가이드, Isaac 런북, 펑션베이 사용법, `src/rdfp/README.md`)는 명령을 `rdfpctl` 로 적는다. 각 문서의 앞부분에 **명령 표기** 안내와 "이 문서의 명령 → 하위 명령" 표를 두어 옛 이름을 한 번 적어 두었다. 스크립트의 동작을 설명하는 본문 · 주석의 파일 이름과, `rdfpctl` 대상이 아닌 재생 전용 스택 · Gazebo 명령은 원래 이름 그대로 둔다. 패키지의 console script 레퍼런스(`src/rdfp/README.md` §9)도 `ros2 run rdfp …` 이름으로 적는다.
+수집 · 적재 관련 사용자 문서(파이프라인 개요, 수집 절차서, 적재 운영 가이드, rosbag 명령 가이드, Isaac 런북, 펑션베이 사용법, `src/rdfp/README.md`)는 명령을 `rdfpctl` 로 적는다. 각 문서의 앞부분에 **명령 표기** 안내와 "이 문서의 명령 → 하위 명령" 표를 두어 옛 이름을 한 번 적어 두었다. 스크립트의 동작을 설명하는 본문 · 주석의 파일 이름과, `rdfpctl` 대상이 아닌 재생 전용 스택 명령은 원래 이름 그대로 둔다. 패키지의 console script 레퍼런스(`src/rdfp/README.md` §9)도 `ros2 run rdfp …` 이름으로 적는다.
 
 ---
 
