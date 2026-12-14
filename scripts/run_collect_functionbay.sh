@@ -317,6 +317,33 @@ _stack_up() {
 }
 _twin_health() { curl -sf --max-time 5 "$TWIN_URL/health" 2>/dev/null || true; }
 
+# **우리가 띄운 스택이 죽었는지는 launch 로그로 본다** (2026-12-14). 스택이 선 것으로 보인 뒤에
+# launch 가 예외로 죽으면(설치본에 없는 실행 파일 등) 다음 확인이 "제어 스택이 없다 — --with-stack 을
+# 준다" 로 엉뚱하게 실패했다(Isaac 에서 실제로 그랬다). launch 는 예외 뒤에도 자식을 거두느라 몇 초 살아
+# 있어 `kill -0` 으로는 못 잡는다 — 그래서 로그의 `[ERROR] [launch]` 줄을 먼저 보고, 없으면 프로세스가
+# 끝났는지 본다. 죽었으면 원인 줄을 내고 0 을 돌려준다. 우리가 띄우지 않은 스택은 판단하지 않는다.
+STACK_LOG="$LOG_DIR/panda_functionbay.log"
+_stack_launch_error() {
+    [[ -n "${STACK_PID:-}" ]] || return 1
+    local errs
+    errs="$(grep -aE '^\[ERROR\] \[launch\]' "$STACK_LOG" 2>/dev/null | head -3 || true)"
+    if [[ -n "$errs" ]]; then
+        printf '%s\n' "$errs"
+        return 0
+    fi
+    kill -0 "$STACK_PID" 2>/dev/null && return 1
+    echo "launch 가 끝났다 — 로그 끝:"
+    tail -n 5 "$STACK_LOG" 2>/dev/null || true
+    return 0
+}
+_fail_if_stack_died() {
+    local why
+    why="$(_stack_launch_error)" || return 0
+    echo >&2
+    fail "제어 스택 launch 가 죽었다 — $STACK_LOG (설치본에 없는 실행 파일이면 colcon build 를 다시 한다)
+$why"
+}
+
 # 토픽 표본 하나의 `header.stamp` 가 지금보다 몇 초 뒤처졌는지 출력한다. 못 받으면 빈 출력.
 _stamp_lag() {
     local topic="$1" out sec nsec
@@ -350,20 +377,24 @@ if [[ "$WITH_STACK" == "1" ]]; then
         stack_args=()
         # 수집 계층 뷰어가 볼 raw 를 제어 계층이 되살린다 (위 ⑥).
         [[ "$VIEWER" == "1" ]] && stack_args+=("enable_camera:=true")
-        echo "[collect] 제어 스택 기동 (로그: $LOG_DIR/panda_functionbay.log)"
+        echo "[collect] 제어 스택 기동 (로그: $STACK_LOG)"
         "$WS_ROOT/scripts/run_panda_functionbay.sh" "${stack_args[@]+"${stack_args[@]}"}" \
-            > "$LOG_DIR/panda_functionbay.log" 2>&1 &
+            > "$STACK_LOG" 2>&1 &
         STACK_PID=$!
         STARTED_STACK=1
         # `readiness_gate` 가 첫 관절 보고를 기다린다(기본 60 s) — 못 받으면 launch 가 통째로 죽는다.
         echo -n "[collect] 시뮬레이터 연결 · move_group 대기 "
         for _ in $(seq 1 90); do
             _stack_up && { echo "— 준비됨"; break; }
-            kill -0 "$STACK_PID" 2>/dev/null \
-                || fail "제어 스택이 죽었다 — $LOG_DIR/panda_functionbay.log (readiness_gate 타임아웃이면 endpoint · /scene/start · ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-<unset>} 을 본다)"
+            if why="$(_stack_launch_error)"; then
+                echo
+                fail "제어 스택이 죽었다 — $STACK_LOG (readiness_gate 타임아웃이면 endpoint · /scene/start · ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-<unset>} 을 본다)
+$why"
+            fi
             echo -n '.'; sleep 2
         done
-        _stack_up || fail "move_group 이 180초 안에 안 섰다 — $LOG_DIR/panda_functionbay.log"
+        _fail_if_stack_died
+        _stack_up || fail "move_group 이 180초 안에 안 섰다 — $STACK_LOG"
     fi
 
     if [[ -z "$(_twin_health)" ]]; then
@@ -375,12 +406,14 @@ if [[ "$WITH_STACK" == "1" ]]; then
         for _ in $(seq 1 45); do
             [[ -n "$(_twin_health)" ]] && { echo "— 준비됨"; break; }
             kill -0 "$TWIN_PID" 2>/dev/null || fail "트윈이 죽었다 — $LOG_DIR/robot_twin.log"
+            _fail_if_stack_died
             echo -n '.'; sleep 2
         done
     fi
 fi
 
 echo "[collect] 제어 스택 확인 …"
+_fail_if_stack_died
 _stack_up || fail "제어 스택이 없다 — ./scripts/run_panda_functionbay.sh 를 먼저 띄우거나 --with-stack 을 준다 (ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-<unset>})"
 
 echo "[collect] 트윈 확인 …"
@@ -397,6 +430,7 @@ if ! grep -q '"move_group":"READY"' <<<"$HEALTH"; then
         [[ -n "$HEALTH" ]] || fail "트윈이 응답하지 않는다 ($TWIN_URL) — $LOG_DIR/robot_twin.log"
         grep -q '"move_group_error":null' <<<"$HEALTH" \
             || fail "트윈의 MoveGroup 초기화가 실패했다 — 트윈을 다시 띄운다 ($LOG_DIR/robot_twin.log): $HEALTH"
+        _fail_if_stack_died
         echo -n '.'; sleep 2
         HEALTH="$(_twin_health)"
         grep -q '"move_group":"READY"' <<<"$HEALTH" && { echo "— 준비됨"; break; }

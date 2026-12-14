@@ -2,6 +2,9 @@
 
 > **임시 문서** (2026-12-13). 한 번 직접 돌려 보기 위한 명령 순서다. 정본은 아래 「단계별 정본 문서」이고,
 > 돌려 본 결과가 정리되면 이 문서는 지우거나 정본에 합친다.
+>
+> **2026-12-14 현행화** — 바로잡기 시연 수집(§2, 선택) · 그 export 가림(§3) · 평가 녹화 `--record`(§5-3, 선택)를
+> 더했다. 수집 클라이언트가 파지 뒤 팔 관절이 멈출 때까지 기다리게 되어(상승 거부 69건 중 6건의 원인) 따로 할 일은 없다.
 
 명령은 통합 명령 `rdfpctl` 을 기준으로 적었다. `rdfpctl` 이 다루지 않는 단계는 원래 명령을 쓰고
 **(rdfpctl 없음)** 으로 표시했다: 수집 · 평가(robot-twin-client), 학습(rdfp-train), 추론 노드(P1), 어댑터(P2).
@@ -59,6 +62,62 @@ mkdir -p /data/rdfp/collect_summaries
 - 원하는 수만큼 이 명령을 되풀이한다. 매번 요약 파일이 새로 생기고, 나중에 평가가 이 파일들로 학습에 쓴 seed 를 뺀다.
 - 다 모았으면 **터미널 2 에서 Ctrl-C** — rosbag 이 안전하게 닫히고(`metadata.yaml` 이 남는다) 스택도 함께 내려간다.
 
+### 2-1. 바로잡기 시연을 섞을 때 (선택)
+
+깨끗한 시연만으로는 정책이 "조금 빗나갔을 때 고치는 법"을 못 배운다. `--perturb-prob` 를 주면 집기 · 놓기의 하강 경로에
+**D(하강) → P(옆으로 빗나감) → C(바로잡기)** 를 끼우고, 학습에서 가릴 P 의 연산 id 를 에피소드 metadata `perturbation`
+에 남긴다.
+
+**확률은 에피소드가 아니라 단계(집기 · 놓기)에 걸린다.** 에피소드마다 두 단계에서 따로 난수를 뽑아
+`--perturb-prob` 보다 작으면 그 단계에 D → P → C 를 넣는다. 그래서 단계 확률이 `p` 일 때 깨끗한 시연(두 단계 모두
+섭동 없음)의 비율은 `(1 − p)²` 이다 — `0.5` 를 주면 깨끗한 시연은 절반이 아니라 25 % 다. 옵션을 안 주면 섭동하지 않는다.
+
+**예 — 깨끗한 시연을 대략 절반으로** (같은 터미널 3 에서). `(1 − p)² = 0.5` 에서 `p = 1 − √0.5 ≈ 0.29`:
+
+```bash
+.venv/bin/robot-twin-collect --repeat 300 --perturb-prob 0.29 \
+    --summary-json /data/rdfp/collect_summaries/collect_perturb_$(date +%Y%m%d-%H%M%S).json
+```
+
+| 구분 | 확률 | 300회 중 (기대값) |
+|---|---|---|
+| **깨끗한 시연** | 0.71² ≈ 0.50 | **약 150** |
+| 한 단계만 섭동 | 2 × 0.29 × 0.71 ≈ 0.41 | 약 124 |
+| 집기 · 놓기 둘 다 섭동 | 0.29² ≈ 0.08 | 약 25 |
+
+- 다른 비율도 같은 식으로 푼다 — 예: `0.4` 면 깨끗한 시연 0.36(300회 중 약 108), 섭동 에피소드를 40 % 로 하려면
+  `1 − (1 − p)² = 0.4` 에서 `p ≈ 0.225`.
+- 실제 개수는 기대값에서 흔들린다 — 난수(깨끗한 시연 수의 표준편차 약 ±9), 아래의 건너뛰는 경우(그만큼 깨끗한
+  시연이 조금 많아진다), 실패한 회차도 에피소드로 남는 것(`outcome=failure` — 성공한 시연만 세면 그만큼 준다).
+
+**정확히 반반으로 하려면** 확률에 맡기지 말고 두 번 나눠 모은다:
+
+```bash
+# 깨끗한 시연 150
+.venv/bin/robot-twin-collect --repeat 150 \
+    --summary-json /data/rdfp/collect_summaries/collect_clean_$(date +%Y%m%d-%H%M%S).json
+# 바로잡기 시연 150 — 모든 에피소드의 집기 · 놓기 둘 다 섭동
+.venv/bin/robot-twin-collect --repeat 150 --perturb-prob 1.0 \
+    --summary-json /data/rdfp/collect_summaries/collect_perturb_$(date +%Y%m%d-%H%M%S).json
+```
+
+- 두 번 다 같은 수집 세션(터미널 2) 안에서 이어 돌리면 된다.
+- `--seed` 를 주지 않으면 회차마다 무작위 배치라 둘이 겹칠 일이 드물다. `--seed` 를 줄 때는 두 실행의 범위가 겹치지
+  않게 한다(같은 seed 는 같은 배치다).
+- 이 방식의 섭동 에피소드는 전부 두 단계를 섭동한다 — 확률 방식(대부분 한 단계만)과 섞이는 모양이 다르다.
+- 아래의 건너뛰는 경우가 있어 `1.0` 이어도 섭동 없는 단계가 드물게 생긴다.
+
+**공통 사항**
+
+- **1.0 이어도 그 단계만 건너뛰는 경우**가 있다 — 접근 높이와 바닥 하한 사이에 내려갈 여유가 없을 때, 정해진
+  변위로 10 방향을 시도했는데 모두 이웃 물체에 30 mm 보다 가까울 때. 이유는 metadata 의 `perturbation.note` 에 남는다.
+- 섭동을 넣지 않은 에피소드에도 `perturbation` 기록(넣지 않았다는 사실)이 남는다 — export 가 옛 에피소드와 "확률로
+  깨끗하게 모은" 에피소드를 가를 수 있게.
+- 크기는 기본값(변위 5~35 mm · yaw ±6°)을 그대로 쓴다 (`--perturb-min-mm` · `--perturb-max-mm` · `--perturb-yaw-deg`).
+- 섭동 난수는 배치 seed 와 따로라(`seed + 1`), 같은 `--seed` 로 섭동 유무만 바꿔 다시 모을 수 있다.
+- 파일럿(5회 × 2)에서 에피소드당 가린 원소는 8~11 % 였고 블록을 건드리거나 미끄러뜨린 일은 없었다.
+- 요약 파일은 깨끗한 수집과 같은 디렉터리에 둔다 — 평가가 이 seed 도 빼야 한다.
+
 ## 3. 적재 → 학습 샘플
 
 ```bash
@@ -70,6 +129,10 @@ rdfpctl export --config "$RDFP_DATA_ROOT/dataset.yaml" --out "$RDFP_DATA_ROOT/da
 ```
 
 - export 출력 끝의 **에피소드 수 · 샘플 수 · `camera_hz`(약 10 이어야 한다)** 를 적어 둔다.
+- 섭동 에피소드(§2-1)가 있으면 export 가 metadata 를 보고 **P 시작부터 다음 연산 직전까지를 `is_pad` 로 자동으로
+  가린다**(옵션 없음). 가린 건수와 규칙은 `manifest.json` 의 `perturbation_mask` 에 남는다. 기록이 불완전한 섭동
+  에피소드(`perturbation_incomplete` · `perturbation_unmatched`)는 빠진다. ⚠️ `--format lerobot_v3` 는 원소 단위
+  가림을 못 실어 **섭동 에피소드를 통째로 뺀다** — 이 절차의 기본 형식(npz)에서는 해당 없다.
 - 적재 뒤에 더 수집할 계획이면 그 전에 적재한 bag 을 `rosbag_dir` 밖으로 옮긴다 — 안 옮기면 다음 회차의 관절
   데이터가 0 건이 된다. 명령은 runbook §2 「전 과정 한눈에」 아래에 있다.
 
@@ -150,6 +213,30 @@ cd ~/development/mdtpy/robot-twin-client
 ros2 run robot_control joint_target_adapter_node --ros-args -p backend:=panda_isaac -p velocity_scale:=0.8
 ```
 
+(기본값은 0.5 — 허용 속도 = `velocity_scale` × 관절 최대 속도)
+
+### 5-3. 평가 롤아웃 녹화 (선택)
+
+실패한 회차를 영상과 관절 기록으로 되짚어 보려면 `--record` 를 준다. 수집 계층을 **학습 데이터와 다른 자리**에 띄운
+뒤에 평가한다(`--data-root` · `--recordings-dir` 둘 다 줘야 학습용 bag · mp4 에 안 섞인다):
+
+```bash
+# 터미널 6 — 평가용 수집 계층 + rosbag (Isaac 스택 · 트윈은 이미 떠 있다)
+rdfpctl collect start panda_isaac --data-root /data/rdfp_eval/$(date +%Y%m%d) \
+    --recordings-dir /data/rdfp_eval/$(date +%Y%m%d)/recordings
+
+# robot-twin-client 터미널
+.venv/bin/robot-twin-eval --record --repeat 20 --seed 900000 \
+    --exclude-seeds /data/rdfp/collect_summaries/*.json --checkpoint stack_v1 \
+    --summary-json /data/rdfp_eval/$(date +%Y%m%d)/eval.json
+```
+
+- 끝나면 터미널 6 에서 Ctrl-C. "기본 설정과 다르다" 경고는 데이터 루트를 바꿨기 때문이라 정상이다.
+- 에피소드에는 `demonstration_source: policy` 가 실린다. 같은 DB 에 적재해도 **학습 export 는 `policy` 를 기본으로
+  뺀다** — 섞일 걱정은 없다.
+- Isaac 을 재기동한 뒤의 평가 녹화는 sim 시계가 되감겨 학습 수집과 에피소드 키가 겹칠 수 있고, 그 회차는 적재가
+  거부된다. 볼 일만 있으면 bag · mp4 를 그대로 본다.
+
 ---
 
 ## 돌려 보며 적어 둘 것
@@ -159,6 +246,7 @@ ros2 run robot_control joint_target_adapter_node --ros-args -p backend:=panda_is
 | 단계 | 항목 | 정본에 옮길 곳 |
 |---|---|---|
 | 3 | 에피소드 수 · 샘플 수 · `camera_hz` | `docs/learning/미구현_목록.md` §0 C 행 |
+| 2-1 · 3 | 섭동 에피소드 수 · 가린 원소 비율(`manifest.perturbation_mask`) | 바로잡기 시연 수집 설계 §8 |
 | 4 | 무손실 녹화에서 `samples_per_s` · 학습 시간 · 최종 손실 | rdfp-train README D4 |
 | 5-1 | P1 추론 지연(프레임 stamp → 발행) | 추론기 배치 스택 문서 §9 Q2 |
 | 5-2 | 어댑터 거부 여부 · `velocity_scale` 값 | 같은 문서 §4.4 · §9 Q4 |
@@ -168,6 +256,7 @@ ros2 run robot_control joint_target_adapter_node --ros-args -p backend:=panda_is
 ## 단계별 정본 문서
 
 - 수집 ~ export: `docs/backends/isaac/isaac_bringup_runbook.md` §2
+- 바로잡기 시연 수집 · 가림: `docs/learning/바로잡기_시연_수집_설계.md` §8, `docs/learning/저장_형식.md` §4.6
 - 학습: `~/development/rdfp/rdfp-train/docs/학습_실행_절차.md`
 - 추론 · 평가: `docs/learning/추론기_배치_스택_구성.md` §4.4 · §8.1 (평가 롤아웃 녹화는 §8.1 「평가 녹화」)
 - `rdfpctl` 명령: `docs/rdfpctl_사용자_가이드.md`

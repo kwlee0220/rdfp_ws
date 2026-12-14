@@ -341,6 +341,34 @@ TWIN_URL="http://$TWIN_HOST:$TWIN_PORT/api/v1/robot_twins/$TWIN_ID"
 _stack_up()  { timeout 20 ros2 node list 2>/dev/null | grep -q '^/controller_manager$'; }
 _twin_health() { curl -sf --max-time 5 "$TWIN_URL/health" 2>/dev/null || true; }
 
+# **우리가 띄운 스택이 죽었는지는 launch 로그로 본다** (2026-12-14). `/controller_manager` 는
+# 기동 사슬의 앞쪽에서 서므로, 그 뒤에 launch 가 예외로 죽으면(설치본에 없는 실행 파일 등) 위 대기는
+# "준비됨" 으로 지나고 다음 확인이 "제어 스택이 없다 — --with-stack 을 준다" 로 엉뚱하게 실패했다.
+# launch 는 예외 뒤에도 자식을 거두느라 몇 초 살아 있어 `kill -0` 으로는 못 잡는다 — 그래서 로그의
+# `[ERROR] [launch]` 줄을 먼저 보고, 없으면 프로세스가 끝났는지 본다. 죽었으면 원인 줄을 내고 0 을
+# 돌려준다. 우리가 띄우지 않은 스택(STACK_PID 없음)은 판단하지 않는다.
+STACK_LOG="$LOG_DIR/panda_isaac.log"
+_stack_launch_error() {
+    [[ -n "${STACK_PID:-}" ]] || return 1
+    local errs
+    errs="$(grep -aE '^\[ERROR\] \[launch\]' "$STACK_LOG" 2>/dev/null | head -3 || true)"
+    if [[ -n "$errs" ]]; then
+        printf '%s\n' "$errs"
+        return 0
+    fi
+    kill -0 "$STACK_PID" 2>/dev/null && return 1
+    echo "launch 가 끝났다 — 로그 끝:"
+    tail -n 5 "$STACK_LOG" 2>/dev/null || true
+    return 0
+}
+_fail_if_stack_died() {
+    local why
+    why="$(_stack_launch_error)" || return 0
+    echo >&2
+    fail "제어 스택 launch 가 죽었다 — $STACK_LOG (설치본에 없는 실행 파일이면 colcon build 를 다시 한다)
+$why"
+}
+
 # ── `--with-stack`: 제어 스택과 트윈을 직접 띄운다 ──────────────────────────
 #
 # **시뮬레이터는 여기 없다.** Isaac 은 기동에 2분이 걸리고, 재기동하면 sim 시계가
@@ -354,18 +382,22 @@ if [[ "$WITH_STACK" == "1" ]]; then
     if _stack_up; then
         echo "[collect] 제어 스택이 이미 떠 있다 — 그대로 쓴다"
     else
-        echo "[collect] 제어 스택 기동 (로그: $LOG_DIR/panda_isaac.log)"
-        "$WS_ROOT/scripts/run_panda_isaac.sh" > "$LOG_DIR/panda_isaac.log" 2>&1 &
+        echo "[collect] 제어 스택 기동 (로그: $STACK_LOG)"
+        "$WS_ROOT/scripts/run_panda_isaac.sh" > "$STACK_LOG" 2>&1 &
         STACK_PID=$!
         STARTED_STACK=1
         echo -n "[collect] 컨트롤러 대기 "
         for _ in $(seq 1 90); do
             _stack_up && { echo "— 준비됨"; break; }
-            kill -0 "$STACK_PID" 2>/dev/null \
-                || fail "제어 스택이 죽었다 — $LOG_DIR/panda_isaac.log (Isaac 의 /clock 을 먼저 본다)"
+            if why="$(_stack_launch_error)"; then
+                echo
+                fail "제어 스택이 죽었다 — $STACK_LOG (Isaac 의 /clock 을 먼저 본다)
+$why"
+            fi
             echo -n '.'; sleep 2
         done
-        _stack_up || fail "컨트롤러가 180초 안에 안 섰다 — $LOG_DIR/panda_isaac.log"
+        _fail_if_stack_died
+        _stack_up || fail "컨트롤러가 180초 안에 안 섰다 — $STACK_LOG"
     fi
 
     if [[ -z "$(_twin_health)" ]]; then
@@ -377,12 +409,14 @@ if [[ "$WITH_STACK" == "1" ]]; then
         for _ in $(seq 1 45); do
             [[ -n "$(_twin_health)" ]] && { echo "— 준비됨"; break; }
             kill -0 "$TWIN_PID" 2>/dev/null || fail "트윈이 죽었다 — $LOG_DIR/robot_twin.log"
+            _fail_if_stack_died
             echo -n '.'; sleep 2
         done
     fi
 fi
 
 echo "[collect] 제어 스택 확인 …"
+_fail_if_stack_died
 _stack_up || fail "제어 스택이 없다 — ./scripts/run_panda_isaac.sh 를 먼저 띄우거나 --with-stack 을 준다"
 
 echo "[collect] 트윈 확인 …"
@@ -399,6 +433,7 @@ if ! grep -q '"move_group":"READY"' <<<"$HEALTH"; then
         [[ -n "$HEALTH" ]] || fail "트윈이 응답하지 않는다 ($TWIN_URL) — $LOG_DIR/robot_twin.log"
         grep -q '"move_group_error":null' <<<"$HEALTH" \
             || fail "트윈의 MoveGroup 초기화가 실패했다 — 트윈을 다시 띄운다 ($LOG_DIR/robot_twin.log): $HEALTH"
+        _fail_if_stack_died
         echo -n '.'; sleep 2
         HEALTH="$(_twin_health)"
         grep -q '"move_group":"READY"' <<<"$HEALTH" && { echo "— 준비됨"; break; }
