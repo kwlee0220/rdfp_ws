@@ -165,6 +165,9 @@ class ExportSpec:
         backend: 어느 스택에서 모은 데이터인가. ``None`` 이면 기록되지 않았다는 뜻이다
             (에피소드 metadata 규약 R4 가 붙으면 채워진다).
         kinematic_model_hash: 기구학 모델 지문. I2 가 붙으면 채워진다.
+        extra_camera_topics: 기준 카메라 말고 함께 실은 카메라(예: 손목 카메라)의 토픽.
+            **순서가 계약이다** — `.npz` 의 ``extra_frame_index`` 열 순서이고, 배치도 영상을
+            이 순서로 넣는다. 카메라가 하나면 빈 튜플이며 `to_dict` 에 키를 안 남긴다.
     """
 
     label: str
@@ -177,6 +180,7 @@ class ExportSpec:
     camera_hz: float
     backend: Optional[str] = None
     kinematic_model_hash: Optional[str] = None
+    extra_camera_topics: tuple = ()
 
     #: 배치와 반드시 같아야 하는 키들. 여기 없는 것(예: `camera_hz`)은 재현이
     #: 불가능하거나 근사로 충분한 값이다 — 아래 주석 참조.
@@ -208,6 +212,11 @@ class ExportSpec:
             if rel > camera_hz_tol:
                 bad.append(f'camera_hz: train={self.camera_hz:.3f} '
                            f'deploy={other.camera_hz:.3f} (rel {rel:.1%})')
+        # 추가 카메라는 **수**를 본다 — 토픽 이름은 remap 될 수 있어 `camera_topic` 처럼
+        # 경고로 충분하지만, 수가 다르면 정책 입력의 모양이 달라진다.
+        if len(self.extra_camera_topics) != len(other.extra_camera_topics):
+            bad.append(f'extra_camera_topics: train={list(self.extra_camera_topics)} '
+                       f'deploy={list(other.extra_camera_topics)}')
         if self.backend and other.backend and self.backend != other.backend:
             bad.append(f'backend: train={self.backend!r} deploy={other.backend!r}')
         if bad:
@@ -221,7 +230,9 @@ class ExportSpec:
                 'gripper_symbols': list(self.gripper_symbols),
                 'camera_topic': self.camera_topic, 'camera_hz': self.camera_hz,
                 'backend': self.backend,
-                'kinematic_model_hash': self.kinematic_model_hash}
+                'kinematic_model_hash': self.kinematic_model_hash,
+                **({'extra_camera_topics': list(self.extra_camera_topics)}
+                   if self.extra_camera_topics else {})}
 
     @classmethod
     def from_dict(cls, d: dict) -> 'ExportSpec':
@@ -231,7 +242,8 @@ class ExportSpec:
                    gripper_symbols=tuple(d['gripper_symbols']),
                    camera_topic=d['camera_topic'], camera_hz=float(d['camera_hz']),
                    backend=d.get('backend'),
-                   kinematic_model_hash=d.get('kinematic_model_hash'))
+                   kinematic_model_hash=d.get('kinematic_model_hash'),
+                   extra_camera_topics=tuple(d.get('extra_camera_topics') or ()))
 
 
 @dataclass(frozen=True)

@@ -40,7 +40,8 @@ import numpy as np
 
 from .command_label import CommandLabel
 from .dataset_meta import ExportSpec, RunningStats, build_metadata, episode_backend
-from .frame_clock import FrameClock, load_frame_clock
+from .frame_clock import (FrameClock, FrameClockError, available_clock_topics, load_frame_clock,
+                          pair_frames)
 from .motion_label import SOURCE_SERVO, SOURCE_TWIN, PlanLabel, load_operations
 from .observation import (GRIPPER_SYMBOLS, JointSeries, load_gripper_commands,
                           load_gripper_width, load_joint_series, qpos)
@@ -60,6 +61,13 @@ EXCLUDE_ASSUMED_FULL_DURATION = 'assumed_full_duration'
 #: 빠짐없이 남겼다고 장담하지 못했다(`perturbation_incomplete`). 그대로 쓰면 섭동 동작이 학습된다.
 EXCLUDE_PERTURBATION_UNMATCHED = 'perturbation_unmatched'
 EXCLUDE_PERTURBATION_INCOMPLETE = 'perturbation_incomplete'
+#: 추가 카메라(손목 등)에서 기준 프레임과 짝지을 프레임을 못 찾은 행이 있다 — 직전 프레임이 없거나
+#: 시차가 허용치를 넘었다. 그 행의 손목 영상은 다른 순간이라 관측이 어긋난다.
+EXCLUDE_EXTRA_CAMERA_UNPAIRED = 'extra_camera_unpaired'
+
+#: 추가 카메라 짝짓기의 기본 허용 시차(초) — 10 Hz 에서 1.5 프레임. 같은 렌더 틱에서 나오는
+#: Isaac 카메라는 0 이고, 한 프레임이 빠지면 직전 프레임(0.1 s)을 쓴다.
+DEFAULT_MAX_EXTRA_LAG_SEC = 0.15
 
 #: 관절-계획(경우 B)의 원천 토픽과, 관절-명령(경우 A)의 원천 토픽.
 DEFAULT_JOINT_TOPIC = '/joint_states'
@@ -183,6 +191,10 @@ class EpisodeExport:
     perturbation_mask: Optional[dict] = None
     #: 수집 기록이 미완이다(`perturbation.complete` 가 False).
     perturbation_incomplete: bool = False
+    #: 추가 카메라 영상 — `spec.extra_camera_topics` 순서. 경로 규칙은 `mp4` 와 같다.
+    extra_mp4: tuple = ()
+    #: 추가 카메라에서 짝을 못 지은 행 수(카메라 합). 0 보다 크면 기본 제외다.
+    extra_camera_unpaired: int = 0
 
     @property
     def exclusion_reason(self) -> Optional[str]:
@@ -209,6 +221,8 @@ class EpisodeExport:
             return EXCLUDE_PERTURBATION_INCOMPLETE
         if self.perturbation_mask and self.perturbation_mask.get('unmatched'):
             return EXCLUDE_PERTURBATION_UNMATCHED
+        if self.extra_camera_unpaired:
+            return EXCLUDE_EXTRA_CAMERA_UNPAIRED
         return None
 
     @property
@@ -228,7 +242,11 @@ class EpisodeExport:
                 'cross_source_overlap': self.cross_source_overlap,
                 'metadata': self.metadata, 'notes': list(self.notes),
                 **({'perturbation_mask': self.perturbation_mask}
-                   if self.perturbation_mask is not None else {})}
+                   if self.perturbation_mask is not None else {}),
+                # 카메라가 하나인 데이터셋의 줄 모양은 그대로 둔다.
+                **({'extra_mp4': list(self.extra_mp4)} if self.extra_mp4 else {}),
+                **({'extra_camera_unpaired': self.extra_camera_unpaired}
+                   if self.extra_camera_unpaired else {})}
 
 
 @dataclass(frozen=True)
@@ -241,11 +259,16 @@ class EpisodeArrays:
     action_arm: Any      # [N, k, n] float32
     action_gripper: Any  # [N, k, 3] float32 one-hot
     is_pad: Any          # [N, k] bool
+    #: [N, E] int32 — 추가 카메라 E 대의 mp4 프레임 번호(`spec.extra_camera_topics` 순서).
+    #: 카메라가 하나면 ``None`` 이고 파일에 키가 없다.
+    extra_frame_index: Any = None
 
     def save(self, path: str) -> None:
+        extra = ({} if self.extra_frame_index is None
+                 else {'extra_frame_index': self.extra_frame_index})
         np.savez(path, frame_index=self.frame_index, t=self.t, qpos=self.qpos,
                  action_arm=self.action_arm, action_gripper=self.action_gripper,
-                 is_pad=self.is_pad)
+                 is_pad=self.is_pad, **extra)
 
 
 # ----- 레이블 만들기 -------------------------------------------------------
@@ -410,7 +433,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                    action_stats: Optional[RunningStats] = None,
                    joint_topic: str = DEFAULT_JOINT_TOPIC,
                    command_topic: str = DEFAULT_COMMAND_TOPIC,
-                   recordings_dir: Optional[str] = None) -> EpisodeExport:
+                   recordings_dir: Optional[str] = None,
+                   max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC) -> EpisodeExport:
     """에피소드 하나를 `<out_dir>/episodes/<id>.npz` 로 내보낸다.
 
     Args:
@@ -427,6 +451,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
     clock = load_frame_clock(conn, episode_id, topic=spec.camera_topic or None)
     if not len(clock):
         raise ExportError(f'episode {episode_id} has no camera frames')
+    extra_clocks, pairings = _pair_extra_cameras(conn, episode_id, clock, spec,
+                                                 max_lag_sec=max_extra_lag_sec)
 
     arm = tuple(spec.arm_joints) or default_arm_joints(
         conn, episode_id, label=spec.label, command_topic=command_topic)
@@ -493,9 +519,14 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
 
     episodes_dir = os.path.join(out_dir, 'episodes')
     os.makedirs(episodes_dir, exist_ok=True)
+    extra_index = (np.array([p.indices for p in pairings], dtype=np.int32).T.reshape(rows, -1)
+                   if pairings else None)
     EpisodeArrays(frame_index=frame_index, t=taus, qpos=obs, action_arm=act_arm,
-                  action_gripper=act_grip, is_pad=pad).save(
+                  action_gripper=act_grip, is_pad=pad, extra_frame_index=extra_index).save(
         os.path.join(episodes_dir, f'{episode_id}.npz'))
+    for topic, pairing in zip(spec.extra_camera_topics, pairings):
+        notes = notes + (f'extra camera {topic}: max lag {pairing.max_lag_sec * 1e3:.1f} ms, '
+                         f'{pairing.unpaired} unpaired row(s)',)
 
     gaps = clock.interval_stats()
     if gaps and gaps.get('hz'):
@@ -512,7 +543,44 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                          cross_source_overlap=built.cross_source_overlap,
                          metadata=metadata, notes=notes,
                          perturbation_mask=mask.to_dict() if mask is not None else None,
-                         perturbation_incomplete=bool(perturbation and not perturbation.complete))
+                         perturbation_incomplete=bool(perturbation and not perturbation.complete),
+                         extra_mp4=tuple(_relative_mp4(c.stream.mp4_path, recordings_dir)
+                                         for c in extra_clocks),
+                         extra_camera_unpaired=sum(p.unpaired for p in pairings))
+
+
+def _pair_extra_cameras(conn: Any, episode_id: int, clock: FrameClock, spec: ExportSpec, *,
+                        max_lag_sec: float) -> tuple:
+    """`spec.extra_camera_topics` 마다 그 카메라의 frame clock 과 기준 프레임과의 짝.
+
+    **데이터셋의 모든 에피소드가 같은 카메라를 가져야 한다** — 한 에피소드라도 없으면 멈춘다.
+    빼고 가면 정책 입력의 모양이 에피소드마다 달라진다.
+    """
+    clocks, pairings = [], []
+    for topic in spec.extra_camera_topics:
+        try:
+            other = load_frame_clock(conn, episode_id, topic=topic)
+        except FrameClockError as exc:
+            raise ExportError(f'episode {episode_id}: extra camera {topic!r}: {exc}') from exc
+        clocks.append(other)
+        pairings.append(pair_frames(clock, other, max_lag_sec=max_lag_sec))
+    return tuple(clocks), tuple(pairings)
+
+
+def resolve_extra_cameras(conn: Any, episode_id: int, camera_topic: str, extra: Any) -> tuple:
+    """`--extra-cameras` 값을 토픽 목록으로 푼다.
+
+    ``'all'`` 이면 첫 에피소드의 카메라 중 기준(``camera_topic``)이 아닌 것 전부(이름순),
+    ``'none'`` 이면 빈 튜플, 그 밖에는 준 토픽 그대로다.
+    """
+    if extra in (None, '', 'none'):
+        return ()
+    if extra == 'all':
+        return tuple(t for t in available_clock_topics(conn, episode_id) if t != camera_topic)
+    topics = tuple(extra)
+    if camera_topic in topics:
+        raise ExportError(f'extra camera {camera_topic!r} is already the frame clock')
+    return topics
 
 
 def _stream_path(conn: Any, episode_id: int, camera_topic: str) -> str:
@@ -546,8 +614,14 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                    copy_media: bool = False,
                    media_roots: Sequence[str] = (),
                    media_filter: Optional[Any] = None,
-                   selection: Optional[dict] = None) -> tuple:
+                   selection: Optional[dict] = None,
+                   extra_cameras: Any = 'none',
+                   max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC) -> tuple:
     """에피소드 여러 개를 하나의 데이터셋 트리로 내보낸다.
+
+    `extra_cameras` 는 기준 카메라 말고 함께 실을 카메라다 — ``'none'``(기본) · ``'all'`` · 토픽
+    목록(:func:`resolve_extra_cameras`). 실으면 `.npz` 에 ``extra_frame_index`` 가, `episodes.jsonl`
+    에 ``extra_mp4`` 가, 규약에 ``extra_camera_topics`` 가 생긴다.
 
     **`skip_untrustworthy` 는 파일을 안 쓰는 것이 아니라 통계와 목록에서 뺀다** —
     이미 쓴 `.npz` 는 남겨 둬야 왜 뺐는지 들여다볼 수 있다.
@@ -582,7 +656,8 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                                    recordings_dir=recordings_dir,
                                    skip_untrustworthy=skip_untrustworthy,
                                    copy_media=copy_media, media_roots=roots,
-                                   media_filter=media_filter)
+                                   media_filter=media_filter, extra_cameras=extra_cameras,
+                                   max_extra_lag_sec=max_extra_lag_sec)
         write_manifest(staging, fmt='rdfp_npz',
                        media_root=MEDIA_ROOT_DATASET if copy_media else MEDIA_ROOT_RECORDINGS,
                        requested=ids, kept=meta.episodes,
@@ -620,10 +695,17 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
                  step_sec: float, chunk_len: int, arm_joints: Sequence[str], camera_topic: str,
                  joint_topic: str, command_topic: str, recordings_dir: Optional[str],
                  skip_untrustworthy: bool, copy_media: bool, media_roots: Sequence[str],
-                 media_filter: Optional[Any] = None) -> tuple:
+                 media_filter: Optional[Any] = None, extra_cameras: Any = 'none',
+                 max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC) -> tuple:
     """`export_dataset` 의 본문 — `out_dir` 는 임시 디렉터리다."""
 
     first = load_frame_clock(conn, ids[0], topic=camera_topic or None)
+    extra_topics = resolve_extra_cameras(conn, ids[0], first.stream.topic, extra_cameras)
+    if extra_topics and media_filter is not None:
+        # 바닥 보정은 기준 카메라 시점을 전제로 만든 것이라 손목 영상에 같은 보정을 걸어도
+        # 되는지 모른다 — 조용히 한쪽만 보정하지 않는다.
+        raise ExportError('--floor-ref with extra cameras is not supported yet '
+                          '(pass --extra-cameras none)')
     arm = tuple(arm_joints) or dataset_arm_joints(
         conn, ids, label=label, command_topic=command_topic)
     hz = (first.interval_stats() or {}).get('hz', 0.0)
@@ -631,7 +713,8 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
                       chunk_len=chunk_len, arm_joints=arm,
                       gripper_symbols=GRIPPER_SYMBOLS,
                       camera_topic=camera_topic or first.stream.topic,
-                      camera_hz=hz, backend=episode_backend(conn, ids[0]))
+                      camera_hz=hz, backend=episode_backend(conn, ids[0]),
+                      extra_camera_topics=extra_topics)
 
     qpos_stats = RunningStats(dim=len(arm) + 1)
     action_stats = RunningStats(dim=len(arm))
@@ -645,7 +728,8 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
         line = export_episode(conn, episode_id, out_dir=out_dir, spec=spec,
                               qpos_stats=ep_qpos, action_stats=ep_action,
                               joint_topic=joint_topic, command_topic=command_topic,
-                              recordings_dir=recordings_dir)
+                              recordings_dir=recordings_dir,
+                              max_extra_lag_sec=max_extra_lag_sec)
         if copy_media:
             src = resolve_media(_stream_path(conn, episode_id, spec.camera_topic), media_roots)
             rel = os.path.join('videos', f'{episode_id}.mp4')
@@ -654,7 +738,12 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
                 media_filter.apply(src, os.path.join(out_dir, rel), episode_id)
             else:
                 shutil.copyfile(src, os.path.join(out_dir, rel))
-            line = dataclasses.replace(line, mp4=rel)
+            extra_rel = []
+            for j, topic in enumerate(spec.extra_camera_topics, start=1):
+                src = resolve_media(_stream_path(conn, episode_id, topic), media_roots)
+                extra_rel.append(os.path.join('videos', f'{episode_id}.cam{j}.mp4'))
+                shutil.copyfile(src, os.path.join(out_dir, extra_rel[-1]))
+            line = dataclasses.replace(line, mp4=rel, extra_mp4=tuple(extra_rel))
         lines.append(line)
         if line.trustworthy or not skip_untrustworthy:
             kept.append(line.episode_id)
@@ -691,15 +780,18 @@ def load_episode(path: str) -> EpisodeArrays:
     with np.load(path) as z:
         return EpisodeArrays(frame_index=z['frame_index'], t=z['t'], qpos=z['qpos'],
                              action_arm=z['action_arm'],
-                             action_gripper=z['action_gripper'], is_pad=z['is_pad'])
+                             action_gripper=z['action_gripper'], is_pad=z['is_pad'],
+                             extra_frame_index=(z['extra_frame_index']
+                                                if 'extra_frame_index' in z.files else None))
 
 
 __all__ = ['BuiltLabel', 'DEFAULT_COMMAND_TOPIC', 'DEFAULT_JOINT_TOPIC',
-           'EXCLUDE_ASSUMED_FULL_DURATION', 'EXCLUDE_MIXED_COMMAND_SOURCES',
+           'DEFAULT_MAX_EXTRA_LAG_SEC', 'EXCLUDE_ASSUMED_FULL_DURATION',
+           'EXCLUDE_EXTRA_CAMERA_UNPAIRED', 'EXCLUDE_MIXED_COMMAND_SOURCES',
            'EXCLUDE_NO_USABLE_OPERATION', 'EpisodeArrays',
            'EpisodeExport', 'ExportError', 'LABEL_COMMAND', 'LABEL_PLAN', 'MANIFEST_NAME',
            'MEDIA_ROOT_DATASET', 'MEDIA_ROOT_RECORDINGS', 'dataset_arm_joints',
            'default_arm_joints', 'export_dataset', 'export_episode', 'load_episode',
-           'plan_joint_names',
+           'plan_joint_names', 'resolve_extra_cameras',
            'resolve_media', 'sha256_file', 'staged_output', 'trajectory_joint_names',
            'write_manifest']

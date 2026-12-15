@@ -175,6 +175,58 @@ def load_frame_clock(conn: Any, episode_id: int, *,
         episode_end_ns=int(e_sec) * NS + int(e_nsec))
 
 
+@dataclass(frozen=True)
+class FramePairing:
+    """기준 시계의 프레임마다 다른 카메라에서 고른 프레임 (:func:`pair_frames`).
+
+    Attributes:
+        indices: 기준 프레임마다 고른 프레임의 mp4 프레임 번호.
+        lags_sec: 기준 timestamp − 고른 프레임 timestamp(초). 0 이상이 정상이다.
+        unpaired: 짝을 못 지은 행 수 — 기준 timestamp 이전 프레임이 없거나 시차가
+            ``max_lag_sec`` 를 넘었다. 그런 행에도 가장 가까운 프레임 번호를 넣는다.
+    """
+
+    indices: tuple
+    lags_sec: tuple
+    unpaired: int
+
+    @property
+    def max_lag_sec(self) -> float:
+        return max((abs(lag) for lag in self.lags_sec), default=0.0)
+
+
+def pair_frames(clock: FrameClock, other: FrameClock, *, max_lag_sec: float) -> FramePairing:
+    """``clock`` 의 프레임마다 ``other`` 에서 **같은 timestamp, 없으면 직전** 프레임을 고른다.
+
+    **미래 프레임을 쓰지 않는다** — 배치 때 추론 노드는 기준 프레임이 온 시점까지 받은 영상만
+    볼 수 있으므로, 학습 샘플도 그 시점 이전의 영상이어야 한다. Isaac 의 두 카메라는 같은 렌더
+    틱에서 나와 timestamp 가 똑같다(2026-12-15 실측) — 그때는 시차가 전부 0 이다.
+
+    Args:
+        clock: 기준 시계(주 카메라).
+        other: 짝을 지을 카메라.
+        max_lag_sec: 허용 시차. 넘는 행은 ``unpaired`` 로 센다 — 호출자가 그 에피소드를 뺀다.
+    """
+    import bisect
+
+    stamps = [f.stamp_ns for f in other.frames]
+    if not stamps:
+        raise FrameClockError(f'episode {other.episode_id}: {other.stream.topic} has no frames')
+    limit_ns = int(round(max_lag_sec * NS))
+    indices, lags, unpaired = [], [], 0
+    for frame in clock.frames:
+        pos = bisect.bisect_right(stamps, frame.stamp_ns) - 1
+        if pos < 0:
+            # 직전 프레임이 없다 — 가장 이른 프레임을 넣고 짝 실패로 센다.
+            pos, ok = 0, False
+        else:
+            ok = frame.stamp_ns - stamps[pos] <= limit_ns
+        indices.append(other.frames[pos].index)
+        lags.append((frame.stamp_ns - stamps[pos]) / NS)
+        unpaired += 0 if ok else 1
+    return FramePairing(indices=tuple(indices), lags_sec=tuple(lags), unpaired=unpaired)
+
+
 def arm_action_chunks(clock: FrameClock, label: Any, *, k: int, step: float,
                       delta: float) -> tuple:
     """frame clock 의 프레임마다 팔 행동 chunk 를 만든다 (E1 × E3).
@@ -194,5 +246,5 @@ def arm_action_chunks(clock: FrameClock, label: Any, *, k: int, step: float,
                  for f in clock.frames)
 
 
-__all__ = ['FrameClock', 'FrameClockError', 'FrameRef', 'ImageStream',
-           'arm_action_chunks', 'available_clock_topics', 'load_frame_clock']
+__all__ = ['FrameClock', 'FrameClockError', 'FramePairing', 'FrameRef', 'ImageStream',
+           'arm_action_chunks', 'available_clock_topics', 'load_frame_clock', 'pair_frames']

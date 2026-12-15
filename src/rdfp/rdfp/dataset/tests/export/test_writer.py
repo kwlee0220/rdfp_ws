@@ -876,3 +876,98 @@ def test_unknown_perturbation_version_stops_the_export(conn, tmp_path):
     with pytest.raises(ExportError, match='version 99'):
         _export_one(conn, tmp_path, ep)
     assert not (tmp_path / 'out').exists()
+
+
+# ----- 추가 카메라 (손목 카메라, 2026-12-15) --------------------------------
+
+WRIST = '/isaac/wrist_camera/image_raw'
+
+
+def _make_two_camera_episode(conn, *, wrist_offset=0.0, wrist_frames=10, dt=0.1):
+    """기준 카메라 10 프레임 + 손목 카메라(``wrist_offset`` 만큼 늦거나 이른 timestamp)."""
+    ep, t0 = _make_episode(conn, n_frames=10, dt=dt)
+    _frames(conn, ep, t0=t0 + wrist_offset, n=wrist_frames, dt=dt, topic=WRIST)
+    conn.commit()
+    return ep, t0
+
+
+def test_extra_camera_frames_pair_on_identical_stamps(conn, tmp_path):
+    """Isaac 처럼 timestamp 가 같으면 프레임 번호가 그대로 짝이 된다."""
+    ep, _ = _make_two_camera_episode(conn)
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path / 'd'),
+                                 camera_topic='/camera/image_raw', extra_cameras='all')
+    arrays = load_episode(str(tmp_path / 'd' / 'episodes' / f'{ep}.npz'))
+
+    assert meta.spec.extra_camera_topics == (WRIST,)
+    assert arrays.extra_frame_index.shape == (10, 1)
+    assert arrays.extra_frame_index[:, 0].tolist() == arrays.frame_index.tolist()
+    assert lines[0].extra_mp4 and lines[0].trustworthy
+    saved = json.loads((tmp_path / 'd' / 'metadata.json').read_text())
+    assert saved['spec']['extra_camera_topics'] == [WRIST]
+
+
+def test_extra_camera_never_uses_a_future_frame(conn, tmp_path):
+    """손목 프레임이 30 ms 늦으면 직전 프레임을 쓴다 — 배치 때는 미래 프레임을 볼 수 없다."""
+    ep, _ = _make_two_camera_episode(conn, wrist_offset=0.03, wrist_frames=11)
+    _, lines = export_dataset(conn, [ep], out_dir=str(tmp_path / 'd'),
+                              camera_topic='/camera/image_raw', extra_cameras='all')
+    arrays = load_episode(str(tmp_path / 'd' / 'episodes' / f'{ep}.npz'))
+
+    # 첫 기준 프레임 앞에는 손목 프레임이 없다 — 짝 실패로 세고 기본 제외한다.
+    assert arrays.extra_frame_index[1:, 0].tolist() == list(range(0, 9))
+    assert lines[0].extra_camera_unpaired == 1
+    assert lines[0].exclusion_reason == 'extra_camera_unpaired'
+
+
+def test_extra_camera_lag_beyond_the_limit_is_unpaired(conn, tmp_path):
+    """허용 시차를 넘는 행은 짝 실패다."""
+    ep, _ = _make_two_camera_episode(conn, wrist_offset=-0.07)
+    _, lines = export_dataset(conn, [ep], out_dir=str(tmp_path / 'd'),
+                              camera_topic='/camera/image_raw', extra_cameras='all',
+                              max_extra_lag_sec=0.05)
+    assert lines[0].extra_camera_unpaired == 10
+
+
+def test_single_camera_output_is_unchanged(conn, tmp_path):
+    """카메라가 하나면 새 키가 어디에도 안 생긴다 — 옛 데이터셋과 모양이 같다."""
+    ep, _ = _make_episode(conn)
+    export_dataset(conn, [ep], out_dir=str(tmp_path / 'd'), extra_cameras='all')
+    saved = json.loads((tmp_path / 'd' / 'metadata.json').read_text())
+    line = json.loads((tmp_path / 'd' / 'episodes.jsonl').read_text().splitlines()[0])
+    with np.load(tmp_path / 'd' / 'episodes' / f'{ep}.npz') as z:
+        assert 'extra_frame_index' not in z.files
+    assert 'extra_camera_topics' not in saved['spec']
+    assert 'extra_mp4' not in line
+
+
+def test_extra_cameras_none_leaves_the_wrist_out(conn, tmp_path):
+    ep, _ = _make_two_camera_episode(conn)
+    meta, _ = export_dataset(conn, [ep], out_dir=str(tmp_path / 'd'),
+                             camera_topic='/camera/image_raw', extra_cameras='none')
+    assert meta.spec.extra_camera_topics == ()
+
+
+def test_an_episode_missing_the_extra_camera_stops_the_export(conn, tmp_path):
+    """한 에피소드라도 손목 영상이 없으면 멈춘다 — 빼고 가면 입력 모양이 에피소드마다 다르다."""
+    ep1, _ = _make_two_camera_episode(conn)
+    ep2, _ = _make_episode(conn)
+    with pytest.raises(ExportError, match='extra camera'):
+        export_dataset(conn, [ep1, ep2], out_dir=str(tmp_path / 'd'),
+                       camera_topic='/camera/image_raw', extra_cameras='all')
+
+
+def test_clock_camera_cannot_also_be_an_extra_camera(conn, tmp_path):
+    ep, _ = _make_two_camera_episode(conn)
+    with pytest.raises(ExportError, match='already the frame clock'):
+        export_dataset(conn, [ep], out_dir=str(tmp_path / 'd'), camera_topic=WRIST,
+                       extra_cameras=(WRIST,))
+
+
+def test_spec_round_trip_and_camera_count_check():
+    """규약은 추가 카메라 수까지 대조한다 — 수가 다르면 정책 입력의 모양이 다르다."""
+    train = _spec(extra_camera_topics=(WRIST,))
+    assert ExportSpec.from_dict(train.to_dict()) == train
+    assert 'extra_camera_topics' not in _spec().to_dict()
+    with pytest.raises(Exception, match='extra_camera_topics'):
+        train.assert_compatible(_spec())
+    train.assert_compatible(_spec(extra_camera_topics=('/remapped/wrist',)))

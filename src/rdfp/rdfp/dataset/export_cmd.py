@@ -59,8 +59,8 @@ from .db.connection import open_connection
 from .export.sim2real import CODECS as FLOOR_CODECS
 from .export.sim2real import GRAIN_MODES as FLOOR_GRAIN_MODES
 from .export.sim2real import SIM2REAL_ENV, FloorMedia, FloorOptions
-from .export.writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, LABEL_COMMAND,
-                            LABEL_PLAN, ExportError, export_dataset)
+from .export.writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, DEFAULT_MAX_EXTRA_LAG_SEC,
+                            LABEL_COMMAND, LABEL_PLAN, ExportError, export_dataset)
 
 LOG = logging.getLogger('rdfp.dataset.export')
 
@@ -247,6 +247,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--step-sec', type=float, default=0.1, help='행동 스텝 T_a')
     p.add_argument('--arm-joints', help='쉼표로 구분한 관절 순서 (생략하면 DB 의 순서)')
     p.add_argument('--camera-topic', default='', help='시계로 쓸 카메라 (여럿이면 필수)')
+    p.add_argument('--extra-cameras', default='all', metavar='all|none|TOPIC[,TOPIC…]',
+                   help='기준 카메라 말고 함께 실을 카메라 (기본 all — 첫 에피소드의 나머지 카메라 전부, '
+                        '이름순). 실으면 .npz 에 extra_frame_index, episodes.jsonl 에 extra_mp4 가 생긴다. '
+                        '카메라가 하나면 아무것도 바뀌지 않는다. npz 형식만 받는다')
+    p.add_argument('--max-extra-lag-sec', type=float, default=DEFAULT_MAX_EXTRA_LAG_SEC,
+                   help='추가 카메라 프레임을 기준 프레임과 짝지을 때 허용 시차 (같은 timestamp, 없으면 '
+                        '직전 프레임을 쓴다). 넘는 행이 있는 에피소드는 기본 제외다(extra_camera_unpaired)')
     p.add_argument('--joint-topic', default=DEFAULT_JOINT_TOPIC)
     p.add_argument('--command-topic', default=DEFAULT_COMMAND_TOPIC)
     p.add_argument('--keep-untrustworthy', action='store_true',
@@ -283,6 +290,13 @@ def build_parser() -> argparse.ArgumentParser:
     floor.add_argument('--floor-jobs', type=int, default=0,
                        help='프레임을 나눠 처리할 프로세스 수 (0 = CPU 수, 최대 8). 결과는 이 값과 무관하다')
     return p
+
+
+def _extra_cameras_arg(value: str):
+    """`--extra-cameras` 를 `export_dataset(extra_cameras=)` 값으로 — all · none 은 그대로, 나머지는 토픽 목록."""
+    if value in ('all', 'none'):
+        return value
+    return tuple(t.strip() for t in value.split(',') if t.strip())
 
 
 def floor_options(args: argparse.Namespace) -> Optional[FloorOptions]:
@@ -437,6 +451,10 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
             if args.format == 'lerobot_v3':
                 from .export.lerobot_v3 import export_lerobot_v3
 
+                if args.extra_cameras not in ('all', 'none'):
+                    LOG.error('--extra-cameras: lerobot_v3 exports the frame-clock camera only')
+                    return 2
+
                 result = export_lerobot_v3(
                     conn, ids, out_dir=args.out, fps=args.fps, max_skew_sec=args.max_skew_sec,
                     label=args.label, camera_topic=args.camera_topic,
@@ -462,7 +480,9 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                 recordings_dir=cfg.recordings_dir,
                 skip_untrustworthy=not args.keep_untrustworthy,
                 copy_media=args.copy_media, media_roots=cfg.mp4_roots(),
-                media_filter=media_filter, selection=selection)
+                media_filter=media_filter, selection=selection,
+                extra_cameras=_extra_cameras_arg(args.extra_cameras),
+                max_extra_lag_sec=args.max_extra_lag_sec)
             conn.rollback()   # 읽기만 했다
     except ExportError as exc:
         LOG.error('%s', exc)
@@ -474,6 +494,9 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
     print(f'{len(meta.episodes)} episode(s), {meta.samples} sample(s) -> {args.out}')
     print(f'  camera {meta.spec.camera_hz:.2f} Hz (measured) '
           f'· chunk_len {meta.spec.chunk_len} · label {meta.spec.label}')
+    if getattr(meta.spec, "extra_camera_topics", ()):
+        print(f'  frame clock {meta.spec.camera_topic} '
+              f'+ extra camera(s) {", ".join(meta.spec.extra_camera_topics)}')
     # **조용히 빼지 않는다** — 무엇을 왜 뺐는지는 사람이 알아야 한다.
     dropped: dict = {}
     for e in lines:
