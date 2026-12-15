@@ -129,6 +129,7 @@ ls /data/rdfp/recordings/*.mp4
 | `encoder_mode` | `"auto"` | `auto`/`cpu`/`gpu` |
 | `queue_size` | `120` | FFMpegMp4Recorder 내부 프레임 큐 크기 |
 | `pending_queue_length` | `60` | 타임스탬프 경계 보상 큐 크기 (프레임 수) |
+| `stop_drain_timeout_sec` | `2.0` | 정지 메시지 뒤 **창 안 프레임을 기다리는 상한**(벽시계 초). 정지 stamp 이후 프레임이 오면 그 전에 닫는다. `0` 이면 정지 메시지에서 바로 닫는다(옛 동작) — §6 |
 | `image_reliability` | `auto` | 이미지 구독의 reliability. `auto` 는 발행자를 따른다 — 발행자가 모두 RELIABLE 이면 RELIABLE, 아니면 BEST_EFFORT. `reliable` · `best_effort` 로 고정할 수 있다 (§8) |
 | `image_queue_depth` | `50` | 이미지 구독 큐 깊이(KEEP_LAST). 콜백이 이 길이만큼 밀리면 RELIABLE 이어도 오래된 프레임이 덮인다 — 10 Hz 에서 50 은 5초 분량이다 (§8) |
 | `lossless` | `false` | 받은 이미지를 **추가 손실 없이** 담는다 — raw 는 `libx264rgb -qp 0`(RGB 무손실), `mjpeg` 는 JPEG 바이트 그대로(`-c:v copy`). 켜면 `bitrate` 와 하드웨어 인코더 선택은 쓰이지 않는다. `rdfp_collect` 는 `image_pipeline.yaml` 의 값(`true`)을 넘긴다 — [영상_무손실_보관.md](영상_무손실_보관.md) |
@@ -164,7 +165,7 @@ sequenceDiagram
     Note right of Rec: 이미지 프레임을 recorder.write()
 
     SC->>Rec: state = "IN_SESSION"<br/>(stop_episode)
-    Rec->>Rec: 큐 flush → recorder.stop() → MP4 저장
+    Rec->>Rec: 큐 flush → 정리 대기 → recorder.stop() → MP4 저장
 
     loop start_episode ↔ stop_episode 반복 가능
         SC->>Rec: IN_EPISODE ↔ IN_SESSION
@@ -205,7 +206,15 @@ sequenceDiagram
    - 녹화 중: `frame_ts >= start_ts`이면 recorder에 전달, 아니면 drop
    - 비녹화 중: `frame_ts < stop_ts`이면 recorder에 전달, 아니면 drop
 3. **start 도착 시**: 큐에서 `frame_ts < start_ts`인 프레임 제거
-4. **stop 도착 시**: 큐에서 `frame_ts < stop_ts`인 프레임을 recorder에 전달
+4. **stop 도착 시**: 큐에서 `frame_ts < stop_ts`인 프레임을 recorder에 전달하고 **정리 상태**로 들어간다 — 파일은 아직 닫지 않는다
+5. **정리 중**: `frame_ts < stop_ts` 인 프레임이 오면 바로 기록한다. `frame_ts >= stop_ts` 인 프레임이 오면(앞 프레임은 다 왔다는 증거다), `stop_drain_timeout_sec`(벽시계, 기본 2 초)이 지나면, 또는 다음 에피소드가 시작되면 그때 `recorder.stop()` 으로 닫는다. 큐에 이미 정지 이후 프레임이 있으면 바로 닫는다
+
+> ⚠️ **정지 메시지 순간에 닫으면 에피소드 끝이 잘린다 (2026-12-15).** 정지는 `/session`
+> 메시지가 처리되는 순간 오는데, 그때 이미 찍혔지만 아직 처리되지 않은 프레임이 있다 —
+> 큰 raw 이미지(0.9 MB)가 구독 큐에 밀린 사이 작은 세션 메시지가 먼저 처리된다. 바로 닫던
+> 때는 그것이 `late frame after stop` 으로 버려져, Isaac 500 에피소드에서 전면 40 · 손목 13 개가
+> 끝 0.2~0.9 초를 잃었고 손목만 더 잘린 10 개가 export 에서 `extra_camera_unpaired` 로 빠졌다.
+> 정리 중에 받은 프레임 수는 metadata `drained_after_stop` 과 종료 로그에 남는다.
 
 ### `pending_queue_length` 튜닝
 
@@ -294,7 +303,8 @@ JSON Lines 파일. mp4 의 N번째 프레임과 sidecar 의 N번째 라인이 1:
   "is_bigendian": false,
   "nframe": 450,
   "start_ts": {"sec": 1713340800, "nanosec": 123456789},
-  "end_ts":   {"sec": 1713340844, "nanosec": 987654321}
+  "end_ts":   {"sec": 1713340844, "nanosec": 987654321},
+  "drained_after_stop": 0
 }
 ```
 
@@ -317,6 +327,7 @@ JSON Lines 파일. mp4 의 N번째 프레임과 sidecar 의 N번째 라인이 1:
 | `nframe` | int | 실제 기록된 프레임 수 | sidecar 라인 수와 동일 |
 | `start_ts` | object | **첫 프레임** stamp | `{sec, nanosec}`. **에피소드 시작이 아니다** — 그것은 `episode_key` 다. 프레임 0 개면 생략 |
 | `end_ts` | object | 마지막 프레임 stamp | `{sec, nanosec}`. 프레임 0 개면 생략 |
+| `drained_after_stop` | int | 정지 뒤 정리 중에 기록한 프레임 수 | 정지 메시지보다 늦게 처리된 창 안 프레임 — 정리 대기가 없었다면 버려졌다. 커지면 이미지 콜백이 밀리고 있다. 이 키가 없으면 2026-12-15 이전 녹화본이다 |
 
 ### 원본 메시지 복원 가능 범위
 
@@ -400,7 +411,8 @@ remap 으로 되돌리면 노드는 기본 토픽을 보고 **조용히 0 프레
 | encoding/해상도 불일치 이미지 | WARNING (5초 throttle) + drop |
 | `recorder.write()` 예외 | WARNING + drop (sidecar 에도 미기록 → 1:1 매치 유지) |
 | `recorder.start()`/`stop()` 예외 | ERROR 로그 |
-| stop 후 뒤늦은 녹화 대상 프레임 | WARNING + drop |
+| 정지 뒤 정리 중에 온 창 안 프레임 | 기록 (`drained_after_stop` 로 센다) |
+| 파일을 닫은 뒤 온 창 안 프레임 | WARNING(누적 개수, 5초 throttle) + drop |
 | 큐 overflow 경계 정밀도 손실 | WARNING |
 | sidecar open/write 실패 | ERROR/WARNING 로그 (녹화는 계속 진행, metadata 만 비기록) |
 | metadata 작성 실패 | ERROR 로그 (mp4/sidecar 는 정상 유지) |
@@ -562,10 +574,14 @@ ros2 topic echo /camera_node/image_raw --field height --once
 `pending_queue_length`가 짧으면 start/stop 경계 근처 프레임이 누락되거나 초과될 수 있다.
 
 ```
-[WARN] late frame after stop: frame_ts < stop_ts, dropping
+[WARN] late frame after stop: frame_ts < stop_ts, dropping (dropped N since the last stop)
 ```
 
-**해결:** `pending_queue_length`를 늘린다 (기본 60, 30fps에서 2초 버퍼).
+이 경고는 **파일을 닫은 뒤** 창 안 프레임이 왔다는 뜻이다. 정리 대기(§6)가 있으므로
+`stop_drain_timeout_sec` 을 넘겨 밀린 경우다 — 이미지 콜백이 그만큼 밀리고 있다.
+
+**해결:** 이미지 콜백이 밀리는 원인(부하 · `queue_size`)을 먼저 보고, 필요하면
+`stop_drain_timeout_sec` 을 늘린다. 시작 쪽 경계는 `pending_queue_length`(기본 60)가 보상한다.
 
 ### 5. `start received but already recording, ignoring`
 

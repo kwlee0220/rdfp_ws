@@ -77,6 +77,7 @@ from datetime import datetime
 import numpy as np
 
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile
@@ -113,6 +114,11 @@ _TYPE_PROBE_WARN_SEC: float = 10.0
 
 # recorder.stop() 의 타임아웃 (초). stop()이 이 시간 내에 완료되지 않으면 예외가 발생한다.
 _STOP_TIMEOUT_SEC: float = 5.0
+# 정지 메시지를 받은 뒤 **아직 처리되지 않은 창 안 프레임**을 기다리는 상한 (벽시계 초).
+# 정지 stamp 이후에 찍힌 프레임이 오면 그 전에 끝낸다 — `stop_drain_timeout_sec`.
+_DEFAULT_STOP_DRAIN_TIMEOUT_SEC: float = 2.0
+# 정리 상한을 확인하는 주기 (초, steady 시계).
+_DRAIN_CHECK_PERIOD_SEC: float = 0.1
 # 녹화 FPS 기본값. 카메라 퍼블리셔와 반드시 일치시켜야 한다
 # (CFR 기반이므로 불일치 시 재생 속도가 어긋나거나 프레임이 drop 될 수 있다).
 _DEFAULT_FPS: int = 10
@@ -190,7 +196,8 @@ class RdfpImageRecorderNode(Node):
             f'encoder_mode={self._encoder_mode} '
             f'lossless={self._lossless} '
             f'queue_size={self._queue_size} '
-            f'pending_queue_length={self._pending_queue_length}'
+            f'pending_queue_length={self._pending_queue_length} '
+            f'stop_drain_timeout_sec={self._stop_drain_timeout_sec}'
         )
 
         # 4. Recorder 생성 (인코더 probe 1회 수행)
@@ -202,12 +209,19 @@ class RdfpImageRecorderNode(Node):
         self._recording: bool = False
         self._start_ts: int = 0  # 나노초
         self._stop_ts: int = 0   # 나노초. 노드 시작 직후 0으로 간주 (SRS §6.3.2)
+        # 정지 뒤 정리 중인가 — 정지 stamp 이전 프레임을 아직 받는다 (`_handle_stop`).
+        # 이 동안 `_recording` 은 False 이고 recorder 는 아직 열려 있다.
+        self._draining: bool = False
+        self._drain_deadline: float = 0.0     # time.monotonic() 기준
+        self._drained_frames: int = 0         # 정리 중에 받아 기록한 창 안 프레임 수
+        self._late_dropped: int = 0           # 파일을 닫은 뒤 와서 버린 창 안 프레임 수
 
         # 5-1. Sidecar / metadata 상태 변수 초기화
         #      sidecar 는 녹화 세션마다 open/close 되고, metadata 는 stop 시 1회 생성된다.
         self._sidecar_file: Optional[TextIO] = None
         self._start_ts_str: str = ''     # _build_output_path() 에서 생성된 타임스탬프 문자열
         self._frame_index: int = 0       # 다음에 기록될 sidecar frame_index (0부터 시작)
+        self._flushed_at_stop: int = 0   # 정지 순간 큐에서 기록한 프레임 수 (로그용)
         self._first_stamp_ns: Optional[int] = None  # 녹화 중 첫 프레임 stamp (나노초)
         self._last_stamp_ns: Optional[int] = None   # 녹화 중 마지막 프레임 stamp (나노초)
         # 구독이 성립한 뒤의 **해석된** 토픽 이름과 메시지 타입 (metadata 용).
@@ -248,6 +262,12 @@ class RdfpImageRecorderNode(Node):
         self._session_sub = self.create_subscription(
             SessionCommand, '/session', self._on_session, SYSTEM_QOS,
         )
+
+        # 9. 정리 상한 타이머 — **steady 시계다.** sim 시계를 따르면 시뮬레이터가 멈췄을 때
+        # (카메라도 멈춘다) 상한이 영영 안 와 파일이 열린 채 남는다.
+        self._drain_timer = self.create_timer(
+            _DRAIN_CHECK_PERIOD_SEC, self._on_drain_timer,
+            clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(
             f'subscribed to session topic '
             f'(effective name={self._session_sub.topic_name})'
@@ -312,6 +332,11 @@ class RdfpImageRecorderNode(Node):
 
         # Pending queue 설정
         self.declare_parameter('pending_queue_length', 60)
+        # 정지 메시지 뒤 창 안 프레임을 기다리는 상한 (벽시계 초, 0 = 기다리지 않는다).
+        # 정지는 `/session` 메시지 도착 순간에 오는데, 그때 이미 찍혔지만 아직 처리되지 않은
+        # 프레임(큰 raw 이미지가 구독 큐에 밀려 있다)이 있다 — 바로 닫으면 그것을 버린다.
+        # 2026-12-15 Isaac 500 에피소드에서 전면 40 · 손목 13 개가 끝 0.2~0.9 초를 잃었다.
+        self.declare_parameter('stop_drain_timeout_sec', _DEFAULT_STOP_DRAIN_TIMEOUT_SEC)
 
         # 이미지 구독의 reliability — `auto` 는 발행자를 따른다 (`choose_reliability`).
         # BEST_EFFORT 로 큰 raw 이미지를 받으면 조각 하나만 잃어도 프레임이 통째로 사라진다:
@@ -361,6 +386,11 @@ class RdfpImageRecorderNode(Node):
 
         # Pending queue 설정
         self._pending_queue_length = get_parameter(self, 'pending_queue_length', parse_int)
+        self._stop_drain_timeout_sec = float(
+            self.get_parameter('stop_drain_timeout_sec').value)
+        if self._stop_drain_timeout_sec < 0:
+            raise ValueError(
+                f'stop_drain_timeout_sec must be >= 0, got {self._stop_drain_timeout_sec}')
 
         self._reliability_setting = get_parameter(self, 'image_reliability', parse_stripped_str)
         self._image_queue_depth = get_parameter(self, 'image_queue_depth', parse_int)
@@ -641,10 +671,22 @@ class RdfpImageRecorderNode(Node):
         `frame` 은 raw 모드에서 ``np.ndarray``, mjpeg 모드에서 JPEG ``bytes`` 다.
         큐는 내용물을 해석하지 않고 나르기만 하며, 해석은 `_write_frame` 이 한다.
         """
-        # stop 이후 도착한 뒤늦은 녹화 대상 프레임 감지 (SRS §6.5.4)
+        if self._draining:
+            if stamp_ns < self._stop_ts:
+                # 정지 메시지보다 늦게 처리됐지만 창 안이다 — 아직 열린 파일에 쓴다.
+                # 정리 중의 큐에는 정지 stamp 이후 프레임만 남아 있으므로 순서가 안 뒤집힌다.
+                if self._write_frame(stamp_ns, frame):
+                    self._drained_frames += 1
+                return
+            # 정지 stamp 이후 프레임이 왔다 — 그 앞 프레임은 다 받았다. 이제 닫는다.
+            self._finish_stop('frame after stop stamp')
+
+        # 파일을 닫은 뒤 도착한 창 안 프레임 (SRS §6.5.4) — 받을 곳이 없다.
         if not self._recording and self._stop_ts > 0 and stamp_ns < self._stop_ts:
+            self._late_dropped += 1
             self.get_logger().warning(
-                'late frame after stop: frame_ts < stop_ts, dropping',
+                'late frame after stop: frame_ts < stop_ts, dropping '
+                f'(dropped {self._late_dropped} since the last stop)',
                 throttle_duration_sec=5.0,
             )
             return
@@ -760,6 +802,9 @@ class RdfpImageRecorderNode(Node):
         if self._recording:
             self.get_logger().warning('start received but already recording, ignoring')
             return
+        if self._draining:
+            # 앞 에피소드를 닫기 전에 다음 에피소드가 왔다 — 먼저 닫는다.
+            self._finish_stop('next episode started')
 
         self._start_ts = self._stamp_to_ns(msg.header.stamp)
 
@@ -801,17 +846,21 @@ class RdfpImageRecorderNode(Node):
         1. stop_ts 기록, 비녹화 구간 전환
         2. 큐에서 frame_ts < stop_ts 인 프레임을 recorder 에 전달
            (sidecar 에도 함께 기록되어 mp4 ↔ sidecar 1:1 매치 유지)
-        3. `recorder.stop()` 호출
-        4. sidecar 파일 close 및 recording metadata(json) 작성
+        3. **정리 상태로 들어간다** — 파일을 바로 닫지 않는다. 정지 메시지가 도착한
+           순간 이미 찍혔지만 아직 처리되지 않은 창 안 프레임이 있을 수 있기 때문이다
+           (큰 raw 이미지가 구독 큐에 밀려 작은 `/session` 메시지가 먼저 처리된다).
+           정지 stamp 이후 프레임이 오거나, `stop_drain_timeout_sec` 이 지나거나, 다음
+           에피소드가 시작되면 `_finish_stop` 이 닫는다. 큐에 이미 정지 stamp 이후
+           프레임이 있으면 기다릴 것이 없어 바로 닫는다.
 
-        녹화 중이 아니면 no-op 이다. `recorder.stop()` 이 예외로 실패하면
-        sidecar 는 close 하되 metadata 는 작성하지 않는다.
+        녹화 중이 아니면 no-op 이다.
         """
         if not self._recording:
             return
 
         self._stop_ts = self._stamp_to_ns(msg.header.stamp)
         self._recording = False
+        self._late_dropped = 0
 
         # 큐에서 stop_ts 이전 프레임을 recorder에 전달 (sidecar 도 함께 기록됨)
         flushed = 0
@@ -819,8 +868,29 @@ class RdfpImageRecorderNode(Node):
             stamp_ns, frame = self._pending_queue.popleft()
             if self._write_frame(stamp_ns, frame):
                 flushed += 1
+        self._flushed_at_stop = flushed
 
-        # recorder 종료
+        self._draining = True
+        self._drained_frames = 0
+        self._drain_deadline = time.monotonic() + self._stop_drain_timeout_sec
+        if self._pending_queue or self._stop_drain_timeout_sec <= 0:
+            # 큐에 남은 것은 정지 stamp 이후 프레임이다 — 앞 프레임은 다 받았다.
+            self._finish_stop('frame after stop stamp' if self._pending_queue else 'no drain')
+
+    def _on_drain_timer(self) -> None:
+        """정리 상한이 지나면 닫는다 — 카메라가 멈춰 정지 이후 프레임이 안 오는 경우다."""
+        if self._draining and time.monotonic() >= self._drain_deadline:
+            self._finish_stop('drain timeout')
+
+    def _finish_stop(self, reason: str) -> None:
+        """정리를 끝내고 파일을 닫는다 — recorder.stop · sidecar close · metadata 작성.
+
+        `recorder.stop()` 이 예외로 실패하면 sidecar 는 close 하되 metadata 는 작성하지 않는다.
+        """
+        if not self._draining:
+            return
+        self._draining = False
+
         try:
             returned_path = self._recorder.stop(timeout=_STOP_TIMEOUT_SEC)
         except Exception as exc:
@@ -842,7 +912,8 @@ class RdfpImageRecorderNode(Node):
             self.get_logger().info(
                 f'recording stopped: path={returned_path} '
                 f'frames_written={self._recorder.frames_written} '
-                f'flushed_from_queue={flushed}'
+                f'flushed_from_queue={self._flushed_at_stop} '
+                f'drained_after_stop={self._drained_frames} ({reason})'
             )
 
     def _build_output_path(self) -> str:
@@ -1015,6 +1086,9 @@ class RdfpImageRecorderNode(Node):
             'qos_reliability': self._qos_reliability,
             'is_bigendian': self._is_bigendian,
             'nframe': self._frame_index,
+            # 정지 메시지가 처리된 **뒤에** 도착해 기록한 창 안 프레임 수 — 정리 대기가 없었다면
+            # 버려졌을 것이다. 커지면 이미지 콜백이 밀리고 있다는 뜻이다.
+            'drained_after_stop': self._drained_frames,
         }
         if self._first_stamp_ns is not None:
             metadata['start_ts'] = {
@@ -1070,7 +1144,8 @@ class RdfpImageRecorderNode(Node):
                     f'destroy_node: flushed {flushed} frames from pending queue'
                 )
 
-            # 녹화 중이면 stop으로 finalize
+            # 녹화 중(또는 정지 뒤 정리 중)이면 stop으로 finalize
+            self._draining = False
             if recorder.state == 'RECORDING':
                 self.get_logger().info(
                     'destroy_node: stopping active session before shutdown'

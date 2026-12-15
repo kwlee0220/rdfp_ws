@@ -48,9 +48,7 @@ def _rclpy_session() -> Iterator[None]:
         rclpy.shutdown()
 
 
-@pytest.fixture
-def node(tmp_path) -> Iterator[RdfpImageRecorderNode]:
-    """recorder 를 대역으로 바꾼 노드. 파일은 만들지 않는다."""
+def _make_node(tmp_path, drain_sec: float) -> Iterator[RdfpImageRecorderNode]:
     with patch.object(node_module, 'FFMpegMp4Recorder') as cls:
         rec = cls.return_value
         rec.state = 'STOPPED'
@@ -62,11 +60,28 @@ def node(tmp_path) -> Iterator[RdfpImageRecorderNode]:
             Parameter('resolution', value=f'{WIDTH}x{HEIGHT}'),
             Parameter('fps', value=10),
             Parameter('pending_queue_length', value=4),
+            Parameter('stop_drain_timeout_sec', value=drain_sec),
         ])
         try:
             yield n
         finally:
             n.destroy_node()
+
+
+@pytest.fixture
+def node(tmp_path) -> Iterator[RdfpImageRecorderNode]:
+    """recorder 를 대역으로 바꾼 노드. 파일은 만들지 않는다.
+
+    **정지 뒤 정리 대기를 끈다**(`stop_drain_timeout_sec=0`) — 정지 메시지에서 바로 닫혀
+    경계 시험이 정지 순간의 결과를 본다. 정리 대기는 `draining_node` 로 따로 시험한다.
+    """
+    yield from _make_node(tmp_path, 0.0)
+
+
+@pytest.fixture
+def draining_node(tmp_path) -> Iterator[RdfpImageRecorderNode]:
+    """정리 대기가 켜진 노드 — 기본값(2 초)과 같다."""
+    yield from _make_node(tmp_path, 2.0)
 
 
 def _session(state: str, sec: int) -> SessionCommand:
@@ -168,7 +183,7 @@ def test_frames_after_stop_stamp_are_not_recorded(node):
 
 
 def test_late_frame_arriving_after_stop_is_rejected(node):
-    """정지 처리가 끝난 뒤 도착한 뒤늦은 프레임은 파일이 이미 닫혀 받을 수 없다."""
+    """파일을 닫은 뒤 도착한 뒤늦은 프레임은 받을 곳이 없다 (정리 대기를 끈 노드)."""
     node._on_session(_session('IN_EPISODE', 10))
     node._on_session(_session('IN_SESSION', 20))
     before = list(_written_stamps(node))
@@ -405,3 +420,126 @@ def test_metadata_frame_stamps_are_not_the_episode_key(node) -> None:
     assert meta['start_ts']['sec'] == 103
     assert meta['end_ts']['sec'] == 104
     assert meta['nframe'] == 2
+
+
+# ---------- 정지 뒤 정리 대기 ----------
+#
+# 정지는 `/session` 메시지가 처리되는 순간에 온다. 그때 이미 찍혔지만 아직 처리되지 않은
+# 프레임이 있다 — 큰 raw 이미지가 구독 큐에 밀린 사이 작은 세션 메시지가 먼저 처리된다.
+# 바로 닫으면 그것이 "late frame" 으로 버려져 **에피소드 끝이 잘린다**(2026-12-15 Isaac
+# 500 에피소드: 전면 40 · 손목 13 개가 0.2~0.9 초를 잃었고, 손목만 더 잘린 10 개가 export
+# 에서 짝 없는 카메라로 빠졌다). 그래서 정지 stamp 이후 프레임이 올 때까지 파일을 열어 둔다.
+
+def test_window_frame_arriving_after_stop_is_recorded_while_draining(draining_node):
+    n = draining_node
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_image(_image(11))
+    n._on_session(_session('IN_SESSION', 20))
+    n._recorder.stop.assert_not_called()          # 아직 닫지 않는다
+
+    n._on_image(_image(19))                         # 창 안 — 정지 메시지보다 늦게 처리됐다
+    n._recorder.stop.assert_not_called()
+    n._on_image(_image(21))                         # 정지 이후 — 앞 프레임은 다 왔다
+
+    n._recorder.stop.assert_called_once()
+    assert _written_stamps(n) == [11_000_000_000, 19_000_000_000]
+    assert 21_000_000_000 not in _written_stamps(n)
+
+
+def test_frame_after_stop_already_queued_closes_at_once(draining_node):
+    """큐에 정지 stamp 이후 프레임이 이미 있으면 기다릴 것이 없다."""
+    n = draining_node
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_image(_image(11))
+    n._on_image(_image(25))
+    n._on_session(_session('IN_SESSION', 20))
+
+    n._recorder.stop.assert_called_once()
+    assert _written_stamps(n) == [11_000_000_000]
+
+
+def test_drain_ends_at_the_timeout_when_no_frame_follows(draining_node, monkeypatch):
+    """카메라가 멈춰 정지 이후 프레임이 안 오면 상한(벽시계)에서 닫는다."""
+    n = draining_node
+    now = [1000.0]
+    monkeypatch.setattr(node_module.time, 'monotonic', lambda: now[0])
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_image(_image(11))
+    n._on_session(_session('IN_SESSION', 20))
+
+    now[0] += 1.9
+    n._on_drain_timer()
+    n._recorder.stop.assert_not_called()
+    now[0] += 0.2
+    n._on_drain_timer()
+    n._recorder.stop.assert_called_once()
+
+
+def test_drain_timer_uses_the_steady_clock(draining_node):
+    """sim 시계를 따르면 시뮬레이터가 멈췄을 때 상한이 영영 안 와 파일이 열린 채 남는다."""
+    from rclpy.clock import ClockType
+    assert draining_node._drain_timer.clock.clock_type == ClockType.STEADY_TIME
+
+
+def test_next_episode_closes_the_draining_one_first(draining_node):
+    n = draining_node
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_image(_image(11))
+    n._on_session(_session('IN_SESSION', 20))
+    n._on_image(_image(19))
+    n._recorder.state = 'STOPPED'
+
+    n._on_session(_session('IN_EPISODE', 30))
+
+    n._recorder.stop.assert_called_once()
+    assert n._recorder.start.call_count == 2
+    assert n._recording is True
+    assert _written_stamps(n) == [11_000_000_000, 19_000_000_000]
+
+
+def test_frame_after_the_file_closed_is_still_dropped(draining_node):
+    """정리가 끝난 뒤 온 창 안 프레임은 받을 곳이 없다 — 버리고 센다."""
+    n = draining_node
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_session(_session('IN_SESSION', 20))
+    n._on_image(_image(21))                         # 닫힌다
+    before = list(_written_stamps(n))
+
+    n._on_image(_image(18))
+
+    assert _written_stamps(n) == before
+    assert n._late_dropped == 1
+
+
+def test_metadata_counts_frames_drained_after_stop(draining_node):
+    n = draining_node
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_image(_image(11))
+    n._on_session(_session('IN_SESSION', 20))
+    n._on_image(_image(18))
+    n._on_image(_image(19))
+    n._on_image(_image(21))
+
+    meta = _read_metadata(n)
+    assert meta['drained_after_stop'] == 2
+    assert meta['nframe'] == 3
+    assert meta['end_ts']['sec'] == 19, '정리 중에 받은 프레임이 에피소드 끝이다'
+
+
+def test_destroy_while_draining_closes_the_file(draining_node):
+    """정리 중에 노드가 내려가도 파일을 닫고 metadata 를 남긴다."""
+    n = draining_node
+    n._on_session(_session('IN_EPISODE', 10))
+    n._on_image(_image(11))
+    n._on_session(_session('IN_SESSION', 20))
+    n._recorder.state = 'RECORDING'                 # 대역 — 아직 열려 있다
+
+    n.destroy_node()
+
+    n._recorder.stop.assert_called_once()
+    assert _read_metadata(n)['nframe'] == 1
+
+
+def test_negative_drain_timeout_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match='stop_drain_timeout_sec'):
+        next(_make_node(tmp_path, -1.0))
