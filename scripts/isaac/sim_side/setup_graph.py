@@ -104,6 +104,12 @@ GRIPPER_COMMAND_TOPIC = "/isaac/gripper_command"
 # 렌더 틱 주파수. 카메라 frameSkipCount 를 계산하는 기준이다.
 RENDER_HZ = 60.0
 
+# 카메라 JSON 키와 그 노드 이름 접두사. 고정 카메라는 접두사 없이 옛 이름
+# (`CreateRenderProduct` · `CameraRgb` · `CameraInfo`)을 그대로 쓴다 — 검사 스크립트가
+# 그 이름을 본다. 손목 카메라(2026-12-15)는 `Wrist` 를 붙인다. setup_scene.py 의
+# CAMERA_KEYS 와 같은 키다.
+CAMERA_NODE_PREFIXES = (("camera", ""), ("wrist_camera", "Wrist"))
+
 # Phase 3 — scene 물체를 TF 로 내보낸다. 물체 정의는 ROS 쪽과 **같은 JSON** 을 읽는다.
 # parentPrim 을 비우면 Isaac 이 TF 부모를 "world" 로 쓴다. 우리 스택의
 # static TF(world -> panda_link0)와 이름이 맞으므로 트리가 그대로 이어진다.
@@ -448,39 +454,75 @@ def _phase4_spec(robot_prim: str) -> tuple[list, list, list]:
     import json
 
     with open(SCENE_JSON, encoding="utf-8") as f:
-        camera = json.load(f)["camera"]
+        config = json.load(f)
 
+    nodes, connections, values = [], [], []
+    for key, prefix in CAMERA_NODE_PREFIXES:
+        camera = config.get(key)
+        if not camera:
+            continue
+        spec = _camera_spec(camera, prefix)
+        nodes += spec[0]
+        connections += spec[1]
+        values += spec[2]
+    return nodes, connections, values
+
+
+def _camera_prim_path(camera: dict) -> str:
+    """카메라 prim 경로 — ``setup_scene.py`` 의 같은 이름 함수와 같은 규칙이다.
+
+    ``parent_link`` 가 있으면 그 링크 prim(이름으로 찾는다) 아래 ``<name>`` 이다.
+    """
+    parent = camera.get("parent_link")
+    if not parent:
+        return camera["prim"]
+    import omni.usd
+
+    stage = omni.usd.get_context().get_stage()
+    for prim in stage.Traverse():
+        if prim.GetName() == parent:
+            path = f"{prim.GetPath()}/{camera['name']}"
+            if not stage.GetPrimAtPath(path).IsValid():
+                raise RuntimeError(f"{path} does not exist (run setup_scene.py first)")
+            return path
+    raise RuntimeError(f"{camera['name']}: parent link {parent!r} not found")
+
+
+def _camera_spec(camera: dict, prefix: str) -> tuple[list, list, list]:
+    """카메라 하나의 렌더 프로덕트와 ROS 헬퍼 둘. 노드 이름 앞에 ``prefix`` 를 붙인다."""
     width, height = camera["resolution"]
     fps = float(camera["fps"])
     # 렌더 틱(60 Hz) 대비 몇 개를 건너뛸지. 10 Hz -> 5, 5 Hz -> 11.
     frame_skip = max(int(round(RENDER_HZ / fps)) - 1, 0)
 
+    render, rgb, info = (f"{prefix}CreateRenderProduct", f"{prefix}CameraRgb",
+                         f"{prefix}CameraInfo")
     nodes = [
-        ("CreateRenderProduct", "isaacsim.core.nodes.IsaacCreateRenderProduct"),
-        ("CameraRgb", "isaacsim.ros2.bridge.ROS2CameraHelper"),
-        ("CameraInfo", "isaacsim.ros2.bridge.ROS2CameraInfoHelper"),
+        (render, "isaacsim.core.nodes.IsaacCreateRenderProduct"),
+        (rgb, "isaacsim.ros2.bridge.ROS2CameraHelper"),
+        (info, "isaacsim.ros2.bridge.ROS2CameraInfoHelper"),
     ]
     connections = [
-        ("OnPlaybackTick.outputs:tick", "CreateRenderProduct.inputs:execIn"),
+        ("OnPlaybackTick.outputs:tick", f"{render}.inputs:execIn"),
         # 렌더 프로덕트가 만들어진 **뒤에** 발행 노드가 돌아야 한다.
-        ("CreateRenderProduct.outputs:execOut", "CameraRgb.inputs:execIn"),
-        ("CreateRenderProduct.outputs:execOut", "CameraInfo.inputs:execIn"),
-        ("CreateRenderProduct.outputs:renderProductPath", "CameraRgb.inputs:renderProductPath"),
-        ("CreateRenderProduct.outputs:renderProductPath", "CameraInfo.inputs:renderProductPath"),
-        ("Context.outputs:context", "CameraRgb.inputs:context"),
-        ("Context.outputs:context", "CameraInfo.inputs:context"),
+        (f"{render}.outputs:execOut", f"{rgb}.inputs:execIn"),
+        (f"{render}.outputs:execOut", f"{info}.inputs:execIn"),
+        (f"{render}.outputs:renderProductPath", f"{rgb}.inputs:renderProductPath"),
+        (f"{render}.outputs:renderProductPath", f"{info}.inputs:renderProductPath"),
+        ("Context.outputs:context", f"{rgb}.inputs:context"),
+        ("Context.outputs:context", f"{info}.inputs:context"),
     ]
     values = [
-        ("CreateRenderProduct.inputs:cameraPrim", camera["prim"]),
-        ("CreateRenderProduct.inputs:width", width),
-        ("CreateRenderProduct.inputs:height", height),
-        ("CameraRgb.inputs:type", "rgb"),
-        ("CameraRgb.inputs:topicName", camera["image_topic"]),
-        ("CameraRgb.inputs:frameId", camera["frame_id"]),
-        ("CameraRgb.inputs:frameSkipCount", frame_skip),
-        ("CameraInfo.inputs:topicName", camera["camera_info_topic"]),
-        ("CameraInfo.inputs:frameId", camera["frame_id"]),
-        ("CameraInfo.inputs:frameSkipCount", frame_skip),
+        (f"{render}.inputs:cameraPrim", _camera_prim_path(camera)),
+        (f"{render}.inputs:width", width),
+        (f"{render}.inputs:height", height),
+        (f"{rgb}.inputs:type", "rgb"),
+        (f"{rgb}.inputs:topicName", camera["image_topic"]),
+        (f"{rgb}.inputs:frameId", camera["frame_id"]),
+        (f"{rgb}.inputs:frameSkipCount", frame_skip),
+        (f"{info}.inputs:topicName", camera["camera_info_topic"]),
+        (f"{info}.inputs:frameId", camera["frame_id"]),
+        (f"{info}.inputs:frameSkipCount", frame_skip),
     ]
     return nodes, connections, values
 
@@ -571,7 +613,8 @@ def main() -> None:
             if PHASE >= 3:
                 dump_targets += ["PublishSceneTF"]
             if PHASE >= 4:
-                dump_targets += ["CreateRenderProduct", "CameraRgb", "CameraInfo"]
+                dump_targets += ["CreateRenderProduct", "CameraRgb", "CameraInfo",
+                                 "WristCreateRenderProduct", "WristCameraRgb"]
             for name in dump_targets:
                 _dump_attributes(name)
             raise
@@ -596,6 +639,8 @@ def main() -> None:
             _verify("CreateRenderProduct", "inputs:height")
             _verify("CameraRgb", "inputs:topicName")
             _verify("CameraRgb", "inputs:frameSkipCount")
+            _verify("WristCameraRgb", "inputs:topicName")
+            _verify("WristCreateRenderProduct", "inputs:cameraPrim")
         _log("[phase0] IMPORTANT: press Stop then Play (a rebuilt graph does not "
              "attach to a playback already running)")
     finally:

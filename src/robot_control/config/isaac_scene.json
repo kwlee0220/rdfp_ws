@@ -183,6 +183,54 @@
     "image_topic": "/isaac/camera/image_raw",
     "camera_info_topic": "/isaac/camera/camera_info"
   },
+  "_wrist_camera_comment": [
+    "손목(eye-in-hand) 카메라 (2026-12-15). 손과 함께 움직이며 손끝과 그 앞을 본다.",
+    "",
+    "**prim 경로를 적지 않고 부모 링크 이름(parent_link)을 적는다** — Franka 에셋의 경로 구조가",
+    "버전마다 달라 tune_grasp.py 처럼 이름으로 찾는다. prim 은 `<그 링크>/<name>` 에 생긴다.",
+    "position/orientation 은 **부모 링크 기준**이고 orientation 은 ROS 규약 xyzw 다.",
+    "",
+    "panda_hand 프레임: +z 가 접근 방향(손끝 중심이 z=0.1034), 손가락은 ±y 로 벌어진다.",
+    "카메라는 손 옆(+x 0.07, z 0.02)에서 손끝 너머 (0, 0, 0.13) 을 겨눈다(look-at, 화면 위 = 손 +x 쪽",
+    "에서 시선 성분을 뺀 것). 시선은 접근축에서 32.5° 기울어 있다. 화면 오른쪽이 손 +y 다.",
+    "",
+    "초점거리 14 mm 는 가로 화각 약 74° 다(가로 조리개 21 mm) — 손끝과 블록이 함께 들어오도록",
+    "전면 카메라(24 mm, 약 47°)보다 넓다. near 클리핑 0.01 m 는 손가락이 잘리지 않게 한다.",
+    "",
+    "실측(2026-12-15, RTX 4000 SFF Ada): 두 카메라 모두 10.00 Hz(최대 간격 0.100 s), 블록 위 · 파지 높이에서",
+    "블록이 두 손가락 사이 가운데에 들어온다. 화면 아래 약 20 % 는 가까운 손 몸체가 흐리게 가린다.",
+    "`ready` 자세에서는 시선이 로봇 쪽 바닥을 향해 블록이 안 보인다 — 정상이다.",
+    "⚠️ sim 배속이 0.58~0.66 으로 떨어졌다(카메라 하나일 때 평가 중 약 0.7~0.9). GPU 사용률은 28 % 라",
+    "GPU 가 아니라 렌더 동기 · 이미지 발행 쪽이 병목으로 보인다. 수집 시간이 그만큼 늘어난다."
+  ],
+  "wrist_camera": {
+    "name": "wrist_camera",
+    "parent_link": "panda_hand",
+    "frame_id": "wrist_camera",
+    "resolution": [
+      640,
+      480
+    ],
+    "fps": 10,
+    "position": [
+      0.07,
+      0.0,
+      0.02
+    ],
+    "orientation": [
+      0.6789,
+      0.6789,
+      0.1977,
+      0.1977
+    ],
+    "focal_length": 14.0,
+    "clipping_range": [
+      0.01,
+      5.0
+    ],
+    "image_topic": "/isaac/wrist_camera/image_raw",
+    "camera_info_topic": "/isaac/wrist_camera/camera_info"
+  },
   "_gripper_comment": [
     "Phase 6 — 물리 파지. 손가락 drive 와 손끝 마찰을 여기서만 바꾼다.",
     "tune_grasp.py 가 읽어 Franka 에셋에 적용한다 (scene 물체가 아니라 로봇 쪽이다).",

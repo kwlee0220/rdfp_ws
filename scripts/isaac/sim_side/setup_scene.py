@@ -39,6 +39,10 @@ LOG_DIR = _os.environ.get("RDFP_LOG_DIR") or _DEFAULT_LOG_DIR
 SCENE_JSON = WORKSPACE + "/install/robot_control/share/robot_control/config/isaac_scene.json"
 LOG_PATH = LOG_DIR + "/isaac_setup_scene.log"
 
+# 만들 카메라의 JSON 키. 고정 카메라(`camera`)와 손목 카메라(`wrist_camera`, 2026-12-15).
+# 없는 키는 건너뛴다. setup_graph.py 에 같은 목록이 있다.
+CAMERA_KEYS = ("camera", "wrist_camera")
+
 _LOG_LINES = []
 
 
@@ -244,8 +248,39 @@ def _make_object(stage, root_prim: str, spec: dict) -> str:
     return path
 
 
+def _find_prim_by_name(stage, name: str):
+    """스테이지에서 이름으로 prim 을 하나 찾는다. 없으면 ``None``.
+
+    Franka 에셋의 경로 구조는 버전마다 다르지만 링크 **이름**은 URDF 와 맞춰져 있다
+    (tune_grasp.py 의 ``_find_prims_by_name`` 과 같은 수법 — Isaac 쪽 스크립트끼리는
+    import 할 수 없어 복사해 둔다).
+    """
+    for prim in stage.Traverse():
+        if prim.GetName() == name:
+            return prim
+    return None
+
+
+def _camera_prim_path(stage, spec: dict) -> str:
+    """카메라 prim 경로를 정한다.
+
+    고정 카메라는 ``prim`` 을 그대로 쓰고, 손목 카메라처럼 ``parent_link`` 가 있으면
+    그 링크 prim 아래 ``<name>`` 에 둔다 — 링크의 자식이라 손과 함께 움직인다.
+    **링크를 못 찾으면 멈춘다** — 월드 원점에 카메라를 만들면 영상은 나오는데 엉뚱한 곳을
+    비춘다. ``setup_graph.py`` 가 같은 규칙으로 경로를 다시 찾는다.
+    """
+    parent = spec.get("parent_link")
+    if not parent:
+        return spec["prim"]
+    prim = _find_prim_by_name(stage, parent)
+    if prim is None:
+        raise RuntimeError(f"{spec['name']}: parent link {parent!r} not found "
+                           f"(run load_robot.py first)")
+    return f"{prim.GetPath()}/{spec['name']}"
+
+
 def _make_camera(stage, spec: dict) -> str:
-    """고정 시점 카메라 prim 을 만든다.
+    """카메라 prim 을 만든다 — 고정 시점(``prim``) 또는 링크에 붙은 것(``parent_link``).
 
     USD 카메라는 **-Z 방향을 본다.** JSON 의 orientation 은 그 규약 그대로이며,
     ROS 규약 xyzw 로 적고 여기서 USD 의 wxyz 로 뒤집는다 (물체와 같은 처리다).
@@ -256,7 +291,7 @@ def _make_camera(stage, spec: dict) -> str:
     """
     from pxr import Gf, UsdGeom
 
-    path = spec["prim"]
+    path = _camera_prim_path(stage, spec)
     camera = UsdGeom.Camera.Define(stage, path)
     prim = camera.GetPrim()
 
@@ -318,6 +353,15 @@ def main() -> None:
 
     from pxr import UsdGeom
 
+    # 링크에 붙은 카메라는 root_prim 밖(로봇 아래)이라 위에서 함께 지워지지 않는다 —
+    # 여러 번 돌려도 같은 상태가 되도록 따로 지운다.
+    for key in CAMERA_KEYS:
+        spec = config.get(key)
+        if spec and spec.get("parent_link"):
+            stale = _find_prim_by_name(stage, spec["name"])
+            if stale is not None:
+                stage.RemovePrim(stale.GetPath())
+
     UsdGeom.Xform.Define(stage, root_prim)
     _make_light(stage, root_prim)
 
@@ -330,8 +374,10 @@ def main() -> None:
         _log(f"[scene] {spec['name']:>8} ({kind}) -> {path} "
              f"dims={spec['dimensions']} pos={spec['position']} {friction_text}")
 
-    camera_spec = config.get("camera")
-    if camera_spec:
+    for key in CAMERA_KEYS:
+        camera_spec = config.get(key)
+        if not camera_spec:
+            continue
         camera_path = _make_camera(stage, camera_spec)
         _log(f"[scene] {camera_spec['name']:>8} (camera) -> {camera_path} "
              f"res={camera_spec['resolution']} fps={camera_spec['fps']} "
