@@ -21,7 +21,8 @@ import numpy as np
 
 from rdfp.dataset.export.observation import NS, GripperWidthSeries, JointSeries, ObservationError
 
-__all__ = ['FrameRateMeter', 'GripperWidthBuffer', 'JointStateBuffer', 'ObservationError', 'rgb_from_image']
+__all__ = ['ExtraFrameBuffer', 'FrameRateMeter', 'GripperWidthBuffer', 'JointStateBuffer', 'ObservationError',
+           'rgb_from_image']
 
 
 def rgb_from_image(encoding: str, height: int, width: int, step: int, data: bytes) -> np.ndarray:
@@ -152,3 +153,60 @@ class FrameRateMeter:
         if span <= 0 or not math.isfinite(span):
             return None
         return (len(self._stamps) - 1) / span
+
+
+class ExtraFrameBuffer:
+    """추가 카메라(손목 등)의 최근 프레임 — 기준 프레임 시각에 짝을 고른다.
+
+    규칙은 export(``frame_clock.pair_frames``)와 같다: 기준 프레임 stamp **이하**인 마지막
+    프레임(같은 시각이거나 바로 앞)이고, 시차가 ``max_lag_sec`` 를 넘으면 짝이 없다. 미래
+    프레임은 쓰지 않는다 — 학습 샘플도 그렇게 만들었다.
+
+    두 카메라가 같은 tick 에 찍혀도 **도착 순서는 정해져 있지 않다.** 기준 프레임이 먼저 오면
+    같은 시각의 짝이 아직 없으므로, 노드는 :meth:`reached` 가 참이 될 때까지 잠깐 기다린다 —
+    안 기다리면 학습(시차 0)과 달리 늘 한 프레임 앞 영상을 먹이게 된다.
+
+    프레임 내용(``payload``)은 모르는 값으로 둔다 — 노드는 ROS 메시지를 그대로 넣고, 고른
+    것만 RGB 로 바꾼다.
+    """
+
+    def __init__(self, depth: int = 8) -> None:
+        if depth < 1:
+            raise ValueError(f'depth must be >= 1, got {depth}')
+        self._buf: collections.deque = collections.deque(maxlen=depth)
+
+    def __len__(self) -> int:
+        return len(self._buf)
+
+    def clear(self) -> None:
+        self._buf.clear()
+
+    def push(self, stamp_sec: float, payload) -> None:
+        ns = int(round(stamp_sec * NS))
+        if self._buf and ns <= self._buf[-1][0]:
+            if ns == self._buf[-1][0]:
+                return                       # 같은 프레임이 두 번 왔다
+            self._buf.clear()                # 시계가 되감겼다
+        self._buf.append((ns, payload))
+
+    def latest_sec(self) -> Optional[float]:
+        return self._buf[-1][0] / NS if self._buf else None
+
+    def reached(self, t: float) -> bool:
+        """``t`` 이상인 프레임을 받았는가 — 그러면 ``t`` 의 짝이 더는 바뀌지 않는다."""
+        return bool(self._buf) and self._buf[-1][0] >= int(round(t * NS))
+
+    def pick(self, t: float, max_lag_sec: float) -> tuple:
+        """``(payload, 시차 초)``. 짝이 없으면 :class:`ObservationError`."""
+        target = int(round(t * NS))
+        chosen = None
+        for ns, payload in reversed(self._buf):
+            if ns <= target:
+                chosen = (ns, payload)
+                break
+        if chosen is None:
+            raise ObservationError(f'no extra-camera frame at or before {t:.3f}s')
+        lag = (target - chosen[0]) / NS
+        if lag > max_lag_sec:
+            raise ObservationError(f'extra-camera frame lags {lag * 1000:.0f} ms (> {max_lag_sec * 1000:.0f} ms)')
+        return chosen[1], lag

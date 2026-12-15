@@ -58,3 +58,48 @@ def test_deploy_check_warns_on_other_camera_topic(tmp_path):
     info = load_checkpoint_info(str(_checkpoint(tmp_path)))
     warnings = check_deploy(info.spec, _deploy(info, camera_topic='/camera/image_raw'))
     assert any('camera_topic differs' in w for w in warnings)
+
+
+# ── 추가 카메라 (손목, 2026-12-15) ─────────────────────────────────────────────
+
+WRIST = '/isaac/wrist_camera/image_raw'
+
+
+def _wrist_checkpoint(tmp_path, extra_cameras):
+    _checkpoint(tmp_path)
+    spec = dict(SPEC, extra_camera_topics=[WRIST])
+    raw = {'export_spec': spec, 'step': 40, 'camera_name': 'top', 'chunk_len_used': 20}
+    if extra_cameras is not None:
+        raw['extra_cameras'] = extra_cameras
+    (tmp_path / 'rdfp_spec.json').write_text(json.dumps(raw))
+    return tmp_path
+
+
+def test_extra_cameras_are_read(tmp_path):
+    info = load_checkpoint_info(str(_wrist_checkpoint(tmp_path, [{'name': 'wrist', 'topic': WRIST}])))
+    assert info.extra_cameras == (('wrist', WRIST),)
+    assert info.spec.extra_camera_topics == (WRIST,)
+
+
+def test_spec_follows_the_cameras_the_policy_used(tmp_path):
+    """export 에 손목이 있어도 `--no-extra-cameras` 로 학습했으면 단일 카메라 정책이다."""
+    info = load_checkpoint_info(str(_wrist_checkpoint(tmp_path, [])))
+    assert info.extra_cameras == ()
+    assert info.spec.extra_camera_topics == ()
+    # 옛 체크포인트(키 없음)도 같다
+    info = load_checkpoint_info(str(_wrist_checkpoint(tmp_path, None)))
+    assert info.spec.extra_camera_topics == ()
+
+
+def test_extra_camera_not_in_export_is_rejected(tmp_path):
+    with pytest.raises(MetadataError, match='not in the export spec'):
+        load_checkpoint_info(str(_wrist_checkpoint(tmp_path, [{'name': 'side', 'topic': '/side/image_raw'}])))
+
+
+def test_deploy_check_compares_extra_camera_count_and_warns_on_topic(tmp_path):
+    info = load_checkpoint_info(str(_wrist_checkpoint(tmp_path, [{'name': 'wrist', 'topic': WRIST}])))
+    assert not any('extra camera' in w for w in check_deploy(info.spec, _deploy(info)))
+    with pytest.raises(MetadataError, match='extra_camera_topics'):
+        check_deploy(info.spec, _deploy(info, extra_camera_topics=()))
+    warnings = check_deploy(info.spec, _deploy(info, extra_camera_topics=('/other/image_raw',)))
+    assert any('extra camera 0 topic differs' in w for w in warnings)

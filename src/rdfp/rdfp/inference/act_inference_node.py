@@ -17,6 +17,12 @@
 time_from_start``. 이미 지난 점은 싣지 않는다. 다점 궤적이라 다음 메시지가 올 때까지 쓸
 목표가 들어 있다(발행 트리거 — 스택 구성 문서 §4.1).
 
+**추가 카메라(손목 등, 2026-12-15).** 체크포인트의 ``extra_cameras`` 가 있으면 그 토픽도 구독해
+기준 프레임마다 **같은 시각이거나 바로 앞** 프레임을 짝으로 넣는다(export 와 같은 규칙,
+``max_extra_lag_sec``). 같은 tick 의 짝이 아직 안 왔으면 ``extra_wait_sec`` 까지 기다린다 —
+도착 순서가 정해져 있지 않아, 안 기다리면 학습(시차 0)과 달리 한 프레임 앞 영상을 먹인다.
+짝이 없으면 그 프레임은 건너뛴다. P3 는 추가 카메라의 실측 주기도 학습 주기와 대조한다.
+
 서비스 ``~/enable`` (``std_srvs/SetBool``): ``true`` 면 P3 대조를 통과했을 때만 켜고, 켤 때마다
 정책 · planner · 그리퍼 래치를 비운다(회차 시작). ``false`` 면 끈다. 켜진 지
 ``max_duration_sec`` 가 지나면 스스로 끈다. 상태는 ``~/active`` (TRANSIENT_LOCAL) 로 낸다.
@@ -47,7 +53,8 @@ from robot_control.camera.qos import (
     image_qos, publisher_reliabilities, choose_reliability, ready_to_subscribe, validate_setting)
 
 from .checkpoint import MetadataError, build_deploy_spec, check_deploy, load_checkpoint_info
-from .observation import FrameRateMeter, GripperWidthBuffer, JointStateBuffer, ObservationError, rgb_from_image
+from .observation import (
+    ExtraFrameBuffer, FrameRateMeter, GripperWidthBuffer, JointStateBuffer, ObservationError, rgb_from_image)
 from .planner import GripperLatch, NonMonotonicFrameError, OffGridError, make_planner
 
 
@@ -85,6 +92,9 @@ class ActInferenceNode(Node):
         self.log_every = int(p('log_every').value)
         self.camera_topic = p('camera_topic').value or spec.camera_topic
         self.reliability_setting = validate_setting(p('image_reliability').value)
+        self.extra_topics = self._resolve_extra_topics(p('extra_camera_topics').value)
+        self.max_extra_lag_sec = float(p('max_extra_lag_sec').value)
+        self.extra_wait_sec = float(p('extra_wait_sec').value)
 
         # torch · lerobot 은 여기서 처음 import 된다 (policy_runner 참조).
         from .policy_runner import ActPolicyRunner
@@ -93,7 +103,8 @@ class ActInferenceNode(Node):
         self.runner.warmup(int(p('warmup_iterations').value))
         self.get_logger().info(
             f'checkpoint loaded: {self.info.path} (step {self.info.step}, chunk {self.runner.chunk_size}, '
-            f'image {self.runner.image_shape}, state {self.runner.state_dim}, action {self.runner.action_dim}) '
+            f'image {self.runner.image_shape} + {len(self.runner.extra_keys)} extra, '
+            f'state {self.runner.state_dim}, action {self.runner.action_dim}) '
             f'in {time.perf_counter() - t0:.1f}s')
         n_arm = len(spec.arm_joints)
         n_grip = len(spec.gripper_symbols)
@@ -110,12 +121,15 @@ class ActInferenceNode(Node):
         self.joints = JointStateBuffer(spec.arm_joints)
         self.widths = GripperWidthBuffer()
         self.meter = FrameRateMeter(int(p('camera_hz_window').value))
+        self.extra_buffers = [ExtraFrameBuffer() for _ in self.extra_topics]
+        self.extra_meters = [FrameRateMeter(int(p('camera_hz_window').value)) for _ in self.extra_topics]
+        # 짝을 기다리는 기준 프레임 하나: (msg, 벽시계 마감). 다음 기준 프레임이 오기 전에 끝난다.
+        self._pending: Optional[tuple] = None
 
         self.active = False
         self.active_since: Optional[float] = None
         self._p3_logged = False
-        self._stats = {'lag_ms': [], 'infer_ms': [], 'points': [], 'skipped_points': 0, 'frames': 0,
-                       'unused_frames': 0}
+        self._reset_stats()
 
         self.arm_pub = self.create_publisher(JointTrajectory, '~/arm_targets', 10)
         self.grip_pub = self.create_publisher(GripperCommand, '~/gripper_cmd', 10)
@@ -128,11 +142,14 @@ class ActInferenceNode(Node):
         self.create_subscription(GripperState, p('gripper_states_topic').value, self._on_gripper_state, 10)
         self.create_service(SetBool, '~/enable', self._on_enable)
         self.create_timer(0.5, self._on_watchdog)
-        self._image_sub = None
+        self._image_subs: dict = {}
         self._probe_timer = self.create_timer(0.5, self._try_subscribe_image)
         self._try_subscribe_image()
+        if self.extra_topics:
+            self.create_timer(0.01, self._on_pending_deadline)
+        extra = f' + extra {self.extra_topics}' if self.extra_topics else ''
         self.get_logger().info(
-            f'ready (mode {self.mode}, horizon {self.horizon_steps} steps, camera {self.camera_topic}, '
+            f'ready (mode {self.mode}, horizon {self.horizon_steps} steps, camera {self.camera_topic}{extra}, '
             f'outputs ~/arm_targets ~/gripper_cmd) — call ~/enable to start')
 
     # ----- 파라미터 · 시계 ------------------------------------------------------
@@ -147,6 +164,9 @@ class ActInferenceNode(Node):
         self.declare_parameter('delta_sec', 0.1)
         self.declare_parameter('step_sec', 0.1)
         self.declare_parameter('camera_topic', '')               # 비우면 학습 규약의 토픽
+        self.declare_parameter('extra_camera_topics', '')        # 쉼표 목록. 비우면 체크포인트의 토픽
+        self.declare_parameter('max_extra_lag_sec', 0.15)        # export 기본과 같다
+        self.declare_parameter('extra_wait_sec', 0.05)           # 같은 tick 의 짝을 기다리는 한도(벽시계)
         self.declare_parameter('image_reliability', 'reliable')  # reliable | best_effort | auto
         self.declare_parameter('joint_states_topic', 'joint_states')
         self.declare_parameter('gripper_states_topic', 'gripper_states')
@@ -172,6 +192,17 @@ class ActInferenceNode(Node):
         self.set_parameters([Parameter('use_sim_time', Parameter.Type.BOOL, True)])
         self.get_logger().info(f'use_sim_time enabled from the {self.backend} profile')
 
+    def _resolve_extra_topics(self, value: str) -> list:
+        """추가 카메라 토픽 — 체크포인트 순서. 덮어쓸 때는 수가 같아야 한다."""
+        trained = [topic for _, topic in self.info.extra_cameras]
+        if not value:
+            return trained
+        topics = [t.strip() for t in value.split(',') if t.strip()]
+        if len(topics) != len(trained):
+            raise ValueError(f'extra_camera_topics {topics} must list {len(trained)} topic(s) '
+                             f'(checkpoint: {trained})')
+        return topics
+
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
 
@@ -184,16 +215,22 @@ class ActInferenceNode(Node):
         메모리 경로에서 절반 가까이 잃는다(isaac_카메라_프레임_손실_조사.md). 큐 깊이는 1(최신
         한 장)이다 — 추론이 늦으면 밀린 프레임 대신 최신 것을 쓴다.
         """
-        if self._image_sub is not None:
-            return
-        publishers = publisher_reliabilities(self, self.camera_topic)
-        if not ready_to_subscribe(self.reliability_setting, publishers):
-            return
-        reliability = choose_reliability(self.reliability_setting, publishers)
-        self._image_sub = self.create_subscription(Image, self.camera_topic, self._on_image,
-                                                   image_qos(reliability, 1))
-        self._probe_timer.cancel()
-        self.get_logger().info(f'subscribed {self.camera_topic} ({reliability}, depth 1)')
+        wanted = [(self.camera_topic, self._on_image, 1)]
+        for j, topic in enumerate(self.extra_topics):
+            # 추가 카메라는 짝을 고를 몇 장을 버퍼에 두므로 큐도 몇 장 받는다.
+            wanted.append((topic, lambda msg, j=j: self._on_extra_image(j, msg), 4))
+        for topic, callback, depth in wanted:
+            if topic in self._image_subs:
+                continue
+            publishers = publisher_reliabilities(self, topic)
+            if not ready_to_subscribe(self.reliability_setting, publishers):
+                continue
+            reliability = choose_reliability(self.reliability_setting, publishers)
+            self._image_subs[topic] = self.create_subscription(Image, topic, callback,
+                                                               image_qos(reliability, depth))
+            self.get_logger().info(f'subscribed {topic} ({reliability}, depth {depth})')
+        if len(self._image_subs) == len(wanted):
+            self._probe_timer.cancel()
 
     def _on_joint_state(self, msg: JointState) -> None:
         self.joints.push(_stamp_sec(msg.header.stamp), msg.name, msg.position)
@@ -204,19 +241,34 @@ class ActInferenceNode(Node):
     # ----- 활성화 · P3 -----------------------------------------------------------
 
     def _p3_check(self) -> tuple:
-        """(통과 여부, 메시지). 실측 주기는 최근 ``camera_hz_window`` 프레임에서 낸다."""
+        """(통과 여부, 메시지). 실측 주기는 최근 ``camera_hz_window`` 프레임에서 낸다.
+
+        추가 카메라도 같은 허용 오차로 학습 주기(``camera_hz``)와 견준다 — export 가 기준
+        카메라와 같은 주기로 짝지었으므로, 주기가 다르면 짝의 시차 분포가 학습과 달라진다.
+        """
         if not self.meter.ready:
             return False, (f'camera rate not measured yet ({self.camera_topic}: need '
                            f'{self.meter.window} frames)')
         deploy = build_deploy_spec(self.info.spec, delta_sec=self.delta_sec, step_sec=self.step_sec,
                                    camera_topic=self.camera_topic, camera_hz=self.meter.hz(),
-                                   backend=self.backend)
+                                   backend=self.backend, extra_camera_topics=tuple(self.extra_topics))
         try:
             warnings = check_deploy(self.info.spec, deploy, camera_hz_tol=self.camera_hz_tol)
         except MetadataError as exc:
             return False, str(exc)
-        note = f'P3 passed (camera {deploy.camera_hz:.2f} Hz vs train {self.info.spec.camera_hz:.2f} Hz)'
-        return True, '; '.join([note] + warnings)
+        train_hz = self.info.spec.camera_hz
+        extra_notes = []
+        for topic, meter in zip(self.extra_topics, self.extra_meters):
+            if not meter.ready:
+                return False, f'extra camera rate not measured yet ({topic}: need {meter.window} frames)'
+            hz = meter.hz()
+            if train_hz and (hz is None or abs(hz - train_hz) > self.camera_hz_tol * train_hz):
+                return False, f'extra camera {topic} runs at {hz} Hz, train camera_hz {train_hz:.2f}'
+            extra_notes.append(f'{topic} {hz:.2f} Hz')
+        note = f'P3 passed (camera {deploy.camera_hz:.2f} Hz vs train {train_hz:.2f} Hz'
+        if extra_notes:
+            note += '; extra ' + ', '.join(extra_notes)
+        return True, '; '.join([note + ')'] + warnings)
 
     def _on_enable(self, request: SetBool.Request, response: SetBool.Response) -> SetBool.Response:
         if not request.data:
@@ -236,6 +288,7 @@ class ActInferenceNode(Node):
         self.runner.warmup(1)
         self.planner.reset()
         self.latch.reset()
+        self._pending = None
         self.active = True
         self.active_since = self._now()
         self._reset_stats()
@@ -249,6 +302,7 @@ class ActInferenceNode(Node):
             return
         self.active = False
         self.active_since = None
+        self._pending = None
         self._publish_active()
         self._log_stats(final=True)
         self.get_logger().info(f'inactive: {reason}')
@@ -257,7 +311,7 @@ class ActInferenceNode(Node):
         self.active_pub.publish(Bool(data=self.active))
 
     def _on_watchdog(self) -> None:
-        if not self._p3_logged and self.meter.ready:
+        if not self._p3_logged and self.meter.ready and all(m.ready for m in self.extra_meters):
             self._p3_logged = True
             ok, message = self._p3_check()
             if ok:
@@ -283,16 +337,54 @@ class ActInferenceNode(Node):
             self.get_logger().error(f'{exc} — stopping')
             self._deactivate('frame stamp off grid')
             return
+        if self._pending is not None:
+            # 앞 프레임이 아직 짝을 기다리고 있었다 — 있는 것으로 처리한다(순서를 지킨다).
+            self._flush_pending()
+            if not self.active:
+                return
+        if all(b.reached(t_frame) for b in self.extra_buffers):
+            self._process_frame(msg)
+        else:
+            self._pending = (msg, time.monotonic() + self.extra_wait_sec)
+
+    def _on_extra_image(self, j: int, msg: Image) -> None:
+        t = _stamp_sec(msg.header.stamp)
+        self.extra_meters[j].push(t)
+        self.extra_buffers[j].push(t, msg)
+        if self._pending is not None:
+            t_frame = _stamp_sec(self._pending[0].header.stamp)
+            if all(b.reached(t_frame) for b in self.extra_buffers):
+                self._flush_pending()
+
+    def _on_pending_deadline(self) -> None:
+        if self._pending is not None and time.monotonic() >= self._pending[1]:
+            self._stats['wait_timeouts'] += 1
+            self._flush_pending()
+
+    def _flush_pending(self) -> None:
+        msg, deadline = self._pending
+        self._pending = None
+        self._stats['waited_ms'].append(max(0.0, self.extra_wait_sec - (deadline - time.monotonic())) * 1000.0)
+        self._process_frame(msg)
+
+    def _process_frame(self, msg: Image) -> None:
+        t_frame = _stamp_sec(msg.header.stamp)
         try:
             rgb = rgb_from_image(msg.encoding, msg.height, msg.width, msg.step, msg.data)
             qpos = np.asarray(self.joints.at(t_frame) + (self.widths.at(t_frame),), dtype=np.float32)
+            extra = []
+            for buffer in self.extra_buffers:
+                emsg, lag = buffer.pick(t_frame, self.max_extra_lag_sec)
+                extra.append(rgb_from_image(emsg.encoding, emsg.height, emsg.width, emsg.step, emsg.data))
+                self._stats['extra_lag_ms'].append(lag * 1000.0)
         except ObservationError as exc:
             self.get_logger().warning(f'frame skipped: {exc}', throttle_duration_sec=2.0)
+            self._stats['skipped_frames'] += 1
             return
 
         t0 = time.perf_counter()
         try:
-            chunk = self.runner.predict(rgb, qpos)
+            chunk = self.runner.predict(rgb, qpos, extra)
         except ValueError as exc:
             self.get_logger().error(f'inference failed: {exc} — stopping')
             self._deactivate('inference failed')
@@ -354,7 +446,8 @@ class ActInferenceNode(Node):
 
     def _reset_stats(self) -> None:
         self._stats = {'lag_ms': [], 'infer_ms': [], 'points': [], 'skipped_points': 0, 'frames': 0,
-                       'unused_frames': 0}
+                       'unused_frames': 0, 'skipped_frames': 0, 'extra_lag_ms': [], 'waited_ms': [],
+                       'wait_timeouts': 0}
 
     def _record(self, lag_sec: float, infer_ms: float, points: int) -> None:
         s = self._stats
@@ -375,7 +468,22 @@ class ActInferenceNode(Node):
             f"{'session' if final else 'running'} stats: frames {s['frames']} "
             f"(unused {s['unused_frames']}), lag ms median {statistics.median(lag):.1f} max {max(lag):.1f}, "
             f"infer ms median {statistics.median(infer):.1f} max {max(infer):.1f}, "
-            f"points median {statistics.median(s['points']):.0f}, skipped past points {s['skipped_points']}")
+            f"points median {statistics.median(s['points']):.0f}, skipped past points {s['skipped_points']}"
+            + self._extra_stats_text())
+
+    def _extra_stats_text(self) -> str:
+        """추가 카메라 짝 요약 — 시차가 0 이 아니면 학습(대개 시차 0)과 다른 영상을 먹인 것이다."""
+        if not self.extra_topics:
+            return ''
+        s = self._stats
+        lag, waited = s['extra_lag_ms'], s['waited_ms']
+        text = f", skipped frames {s['skipped_frames']}"
+        if lag:
+            nonzero = sum(1 for x in lag if x > 0.5)
+            text += f", extra lag ms max {max(lag):.0f} (nonzero {nonzero}/{len(lag)})"
+        if waited:
+            text += f", waited {len(waited)}x max {max(waited):.0f} ms (timeouts {s['wait_timeouts']})"
+        return text
 
 
 def main(args: Optional[list] = None) -> None:

@@ -14,7 +14,7 @@ scipy 를 시스템 dist-packages(numpy 1.x 로 빌드한 apt 판)에서 찾아
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -58,6 +58,18 @@ class ActPolicyRunner:
         if self.image_key not in cfg.input_features:
             raise ValueError(f'checkpoint has no input {self.image_key!r} (inputs: {list(cfg.input_features)})')
         self.image_shape = tuple(cfg.input_features[self.image_key].shape)       # (3, H, W)
+        # 추가 카메라(손목 등) — 이름은 체크포인트의 `extra_cameras` 가 정한다.
+        self.extra_keys = tuple(f'{OBS_IMAGES}.{name}' for name, _ in info.extra_cameras)
+        missing = [k for k in self.extra_keys if k not in cfg.input_features]
+        if missing:
+            raise ValueError(f'checkpoint has no input {missing} (inputs: {list(cfg.input_features)})')
+        # 반대로 정책이 먹는데 rdfp_spec.json 이 모르는 카메라가 있으면 채울 방법이 없다.
+        image_inputs = {k for k in cfg.input_features if k.startswith(OBS_IMAGES + '.')}
+        unknown = image_inputs - {self.image_key, *self.extra_keys}
+        if unknown:
+            raise ValueError(f'policy expects image inputs {sorted(unknown)} that rdfp_spec.json does not map '
+                             'to a camera topic')
+        self.extra_shapes = tuple(tuple(cfg.input_features[k].shape) for k in self.extra_keys)
         self.state_dim = int(cfg.input_features[OBS_STATE].shape[0])
         self.action_dim = int(cfg.output_features['action'].shape[0])
 
@@ -65,20 +77,30 @@ class ActPolicyRunner:
         """회차 시작. 정책 내부의 행동 큐 · 앙상블러를 비운다."""
         self.policy.reset()
 
-    def predict(self, rgb: np.ndarray, qpos: np.ndarray) -> np.ndarray:
-        """관측 하나 → **정규화 공간**의 chunk ``(chunk_size, action_dim)`` float32."""
-        torch = self._torch
-        c, h, w = self.image_shape
+    def _to_tensor(self, rgb: np.ndarray, shape: tuple, what: str):
+        c, h, w = shape
         if rgb.shape != (h, w, c) or rgb.dtype != np.uint8:
-            raise ValueError(f'image must be uint8 {(h, w, c)}, got {rgb.dtype} {rgb.shape}')
+            raise ValueError(f'{what} image must be uint8 {(h, w, c)}, got {rgb.dtype} {rgb.shape}')
+        image = self._torch.from_numpy(np.ascontiguousarray(rgb)).to(self.device, non_blocking=True)
+        return image.permute(2, 0, 1).float().div_(255.0)
+
+    def predict(self, rgb: np.ndarray, qpos: np.ndarray, extra: Sequence[np.ndarray] = ()) -> np.ndarray:
+        """관측 하나 → **정규화 공간**의 chunk ``(chunk_size, action_dim)`` float32.
+
+        ``extra`` 는 추가 카메라 영상(RGB HWC uint8)을 ``info.extra_cameras`` 순서로 준다.
+        """
+        torch = self._torch
+        if len(extra) != len(self.extra_keys):
+            raise ValueError(f'expected {len(self.extra_keys)} extra camera image(s), got {len(extra)}')
         state = np.asarray(qpos, dtype=np.float32)
         if state.shape != (self.state_dim,):
             raise ValueError(f'qpos must have shape ({self.state_dim},), got {state.shape}')
         if not np.all(np.isfinite(state)):
             raise ValueError(f'qpos has non-finite values: {state.tolist()}')
-        image = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.device, non_blocking=True)
-        image = image.permute(2, 0, 1).float().div_(255.0)
-        obs: dict[str, Any] = {self.image_key: image, OBS_STATE: torch.from_numpy(state)}
+        obs: dict[str, Any] = {self.image_key: self._to_tensor(rgb, self.image_shape, 'camera'),
+                               OBS_STATE: torch.from_numpy(state)}
+        for key, shape, img in zip(self.extra_keys, self.extra_shapes, extra):
+            obs[key] = self._to_tensor(img, shape, key)
         batch = self.preprocessor(obs)
         chunk = self.policy.predict_action_chunk(batch)[0]
         return chunk.float().cpu().numpy()
@@ -97,8 +119,9 @@ class ActPolicyRunner:
         c, h, w = self.image_shape
         rgb = np.zeros((h, w, c), dtype=np.uint8)
         qpos = np.zeros(self.state_dim, dtype=np.float32)
+        extra = [np.zeros((h_, w_, c_), dtype=np.uint8) for c_, h_, w_ in self.extra_shapes]
         for _ in range(max(1, iterations)):
-            chunk = self.predict(rgb, qpos)
+            chunk = self.predict(rgb, qpos, extra)
             self.unnormalize(chunk[:2])
         if self.device.startswith('cuda'):
             self._torch.cuda.synchronize()
