@@ -204,6 +204,10 @@ cd ~/development/mdtpy/robot-twin-client
 
 - 한 회차: 장면 초기화 → `ready` 자세 → 정책 켜기 → 지켜보기 → 정책 끄기 → 판정.
 - 끝나는 이유는 셋 중 하나다: 성공(얹힘 + 그리퍼 open 이 1.5 초 이어짐), 60 초 시간 제한, 노드 스스로 꺼짐.
+- ⚠️ `--timeout 90` 처럼 시간 제한을 늘리면 P1 도 `-- -p max_duration_sec:=120.0` 을 붙여 띄운다. P1 의
+  `max_duration_sec`(기본 60)는 sim 시계로 재므로, 늘리지 않으면 벽시계 70~90 초쯤에 노드가 먼저 꺼진다.
+- P1 이 `numpy.dtype size changed` 로 죽으면 학습 venv 에 scipy 가 없는 것이다 —
+  `cd ~/development/rdfp/rdfp-train && uv pip install --python .venv/bin/python 'scipy<1.16'`.
 - 1회가 무사하면 `--repeat 20 --summary-json eval.json` 으로 늘린다.
 
 **팔이 안 움직이면** 터미널 5(어댑터) 로그에서 거부 경고를 본다. 첫 목표가 속도 상한을 넘으면 어댑터가
@@ -241,7 +245,8 @@ rdfpctl collect start panda_isaac --data-root /data/rdfp_eval/$(date +%Y%m%d) \
 
 ## 돌려 보며 적어 둘 것
 
-처음 확인되는 항목들이다. 결과는 정본 문서에 옮긴다.
+처음 확인되는 항목들이다. 결과는 정본 문서에 옮긴다. **2026-12-14 1회차 결과는 옮겼다**(D4 의 rdfp-train README 만
+남았다 — 그 저장소는 git 밖이다). 궤적 교체 순간의 튐은 재지 않았다.
 
 | 단계 | 항목 | 정본에 옮길 곳 |
 |---|---|---|
