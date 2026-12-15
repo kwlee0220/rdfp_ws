@@ -169,7 +169,40 @@ def _backend_defaults(name: str) -> dict:
         # 압축으로 아낀 대역폭이 그대로 돌아온다.
         "image_recorder_input_format":
             "mjpeg" if backend.camera_source == "compressed" else "rawvideo",
+        "extra_cameras": _scene_extra_cameras(backend),
     }
+
+
+#: 씬 정의 파일에서 레코더를 하나씩 더 붙일 카메라 블록의 키 (2026-12-15 — Isaac 손목 카메라).
+#: 주 카메라(`camera`)는 위의 레코더가 맡는다.
+EXTRA_SCENE_CAMERA_KEYS = ("wrist_camera",)
+
+
+def _scene_extra_cameras(backend) -> list:
+    """씬 정의 파일이 선언한 추가 카메라 — 레코더 하나씩에 넘길 값.
+
+    `[{"name", "image_topic", "resolution", "fps"}]`. 씬 파일이 없거나 블록이 없으면 빈 목록이다.
+    **이름이 파일 접두사가 된다** — 같은 `output_dir` 에 주 카메라(`session_*`)와 나란히 쌓이고,
+    적재는 metadata 의 `topic` 으로 갈라 등록하므로 자리를 나눌 필요가 없다.
+    """
+    path = backend.share_path(backend.value("scene", "file"))
+    if not path or not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as handle:
+        scene = json.load(handle) or {}
+    cameras = []
+    for key in EXTRA_SCENE_CAMERA_KEYS:
+        block = scene.get(key)
+        if not block:
+            continue
+        size = block["resolution"]
+        cameras.append({
+            "name": block["name"],
+            "image_topic": block["image_topic"],
+            "resolution": f"{size[0]}x{size[1]}",
+            "fps": block["fps"],
+        })
+    return cameras
 
 
 def _camera_geometry(backend) -> tuple:
@@ -390,6 +423,34 @@ def _build_actions(context: LaunchContext) -> list[Any]:
 
     actions: list[Any] = [session_control_node, rdfp_image_viewer_node,
                           rdfp_image_recorder]
+
+    # --- 추가 카메라 레코더 (손목 카메라 등) ---
+    # 주 레코더와 같은 설정에 토픽 · 해상도 · fps · 파일 접두사만 다르다. 노드 이름이 같으면
+    # 파라미터 · 로그가 섞이므로 카메라 이름을 붙인다. 같은 `enable_image_recorder` 로 켜고 끈다.
+    # raw 로만 받는다 — 압축 백엔드(펑션베이)에는 추가 카메라 블록이 없다.
+    for camera in defaults.get("extra_cameras", []):
+        actions.append(Node(
+            package="rdfp",
+            executable="rdfp_image_recorder",
+            name=f"rdfp_image_recorder_{camera['name']}",
+            output="screen",
+            emulate_tty=True,
+            condition=IfCondition(LaunchConfiguration("enable_image_recorder")),
+            parameters=[{
+                "output_dir": LaunchConfiguration("image_recorder_output_dir"),
+                "file_prefix": camera["name"],
+                "fps": camera["fps"],
+                "pixel_format": LaunchConfiguration("image_recorder_pixel_format"),
+                "bitrate": LaunchConfiguration("image_recorder_bitrate"),
+                "lossless": LaunchConfiguration("image_recorder_lossless"),
+                "gop_size": LaunchConfiguration("image_recorder_gop_size"),
+                "preset": LaunchConfiguration("image_recorder_preset"),
+                "encoder_mode": LaunchConfiguration("image_recorder_encoder_mode"),
+                "resolution": camera["resolution"],
+                "input_format": "rawvideo",
+                "image_topic": camera["image_topic"],
+            }],
+        ))
 
     # --- action(명령값) 채널 ---
     if arm_cmd_source != "none":
