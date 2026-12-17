@@ -3,8 +3,10 @@
 > **목표** `"peg 을 다른 hole 로 옮겨서 꽂아줘"` 같은 자연어 지시를 **MCP 를 통해**
 > 수행한다. 지금은 `scripts/functionbay/fb_move_peg.py` 가 ROS 에 직접 붙어 하는 일이다.
 >
-> **작성** 2026-09-11 · **상태** 계획 (착수 전)
+> **작성** 2026-09-11 · **상태** 완료 (2026-09-11, 1~7단계) · **현행화** 2026-12-17
 > **바탕** `fb_move_peg.py` 로 왕복 4/4 성공 (삽입 오차 0.4 mm 안)
+>
+> 본문은 2026-09-11 작업 기록이다. 그 뒤 바뀐 것은 [§0.1](#01-이후-바뀐-것) 에 모으고, 본문의 해당 자리에는 ⓘ 표시로 짚는다.
 
 ---
 
@@ -14,7 +16,7 @@
 
 | # | 단계 | 상태 | 근거 |
 |:-:|---|:-:|---|
-| **1** | 펑션베이용 트윈 설정 작성 | ✅ **완료** (09-11) | `robot_twin_panda01_functionbay.yaml`(현 `config/twins/rdfp01.yaml`) · 포트 8803(2026-10-21 부터 8801 — 트윈 id 가 환경 무관 `panda01`) · `mode=jgpc` · `/health` READY · `move_to_named_target ready` COMPLETED · `move_gripper_to_target open` `at_goal=True` |
+| **1** | 펑션베이용 트윈 설정 작성 | ✅ **완료** (09-11) | `robot_twin_panda01_functionbay.yaml`(현 `config/twins/rdfp01.yaml`) · 포트 8803(지금은 8801 · 트윈 id `rdfp01` — 2026-10-25 부터 트윈 id 가 환경마다 다르다) · `mode=jgpc` · `/health` READY · `move_to_named_target ready` COMPLETED · `move_gripper_to_target open` `at_goal=True` |
 | **2** | 프레임 문제 해결 (`grasp_center` ↔ `panda_link8`) | ✅ **완료** (09-11) | `ee_pose` 를 그대로 `move_linear` 에 넣어 **0.00 mm** (전 149) · `frame: panda_link8` 은 **149.27 mm** 로 옛 동작 보존 · 모르는 프레임 **400** |
 | **3** | 고정물 정보를 트윈에 노출 | ✅ **완료** (09-11) | `read_state fixtures` 가 `peg_hole`·`peg_tray` 를 `quality: OK` 로 준다 · 입구 z **+0.028** · 깊이 **25 mm** · 안지름 **17.0 mm** · `scene_objects` 와 둘만으로 *"다른 자리"* 가 `peg_tray` 로 **모호함 없이** 풀린다 |
 | **4** | 클라이언트 절차 구현 (`peg_in_hole.py`) | ✅ **완료** (09-11) | **왕복 4/4 · 양방향** · 삽입 오차 최대 **0.33 mm**(전부 0.5 mm 안) · 밀림 −0.17~−0.20 mm · 기하 확인·앉음 확인·정렬 되먹임 전부 실동작 · 시험 127건 |
@@ -23,6 +25,19 @@
 | **7** | 자연어 지시 실증 | ✅ **완료** (09-11) | **왕복 5회 연속(이동 10회), 물체 이탈 0건**, 569초 · 삽입 오차 0.05~0.40 mm · 지시 세 형태(옮겨 꽂기·뽑기만·다시 꽂기) 성립 · 실패 셋 모두 **로봇을 건드리기 전에** 거부 |
 
 상태 표기: ⬜ 미착수 · 🔶 진행 중 · ✅ 완료 · ⛔ 막힘(사유 적기)
+
+### 0.1 이후 바뀐 것
+
+| 날짜 | 바뀐 것 | 본문에서 낡은 자리 |
+|---|---|---|
+| 2026-10-20 | 씬을 프로파일의 `sim_scene` 한 줄로 고른다. **지금 기본은 `t1`** 이다. 솔버 · 그리퍼 규약 · 중력 보상이 `sim_scenes.<씬>` 에 함께 있다 | 이 문서의 실측은 전부 `r2` 다 |
+| 2026-10-25 | 트윈 id 가 환경마다 다르다 — 펑션베이는 **`rdfp01`**, 설정은 `src/robot_twin/config/twins/rdfp01.yaml`. 포트는 8801 | §0 1단계, §3 1단계의 파일 이름 |
+| 2026-12-06 | **펑션베이에 `reset_scene` 이 생겼다.** 시뮬레이터 설정 파일을 고치고 `/scene/stop` → `/scene/start` 로 씬을 다시 시작한다(한 번에 약 10 s). 레시피는 `initial` · `peg_layout` 이고 peg 는 좌표 대신 꽂힐 고정물(`in:`)로 준다. 시작 차트가 팔을 움직이므로 에피소드 중에는 부르지 않는다. 물체를 잃었을 때 `initial` 로 복구할 수 있다 | §1.2, §2.1, §3 1단계, §3 6단계의 "`reset_scene` 이 없다" |
+| 2026-12-06 | **`fixtures` 는 정적 변수가 아니다.** 위치는 scene 노드가 시뮬레이터 설정 DB 에서 1 초마다 다시 읽어 `/scene/fixtures`(2 Hz)로 내고, 트윈이 `projection: fixture_map` 으로 형상(`functionbay_fixtures.json`)과 합친다(`staleness_ms` 3000). 배치를 옮기면 약 1 초 안에 따라온다. 형상 파일에는 위치(`pose`)가 없다 — 넣으면 로더가 거부한다 | §3 3단계의 `_STATIC_PROVIDERS` · `static` |
+| 2026-09-11 (3단계 뒤) | `peg_tray` 안쪽 형상을 메시에서 쟀다(보어 반경 8.500 mm, 바닥 z 0). 이제 두 고정물 모두 `floor_z` · `inner_diameter` 가 있다 | §3 3단계 "남은 것" |
+| 2026-12-09 | t1 그리퍼 닫힘을 0.5 s 램프로 늦췄다. **2026-12-16 에 다시 닫힘 1.2 s · 열림 1.0 s 램프**로 바꿨다(약 0.6 · 0.7 rad/s). `r2` 는 개폐 2.0 s 그대로다 | §3 4단계의 그리퍼 램프 |
+| 2026-12-14 | t1 의 중력 보상을 **벤더 솔버**로 넘겼다(`MMR-Build_261214`~, 프로파일 `gravity_compensation: null` + 씬 `Gravity_Compensation.Use: "true"`). 둘이 어긋나면 `readiness_gate` 가 기동을 멈춘다 | §1.4, §5 의 `Kp` 위험 |
+| 2026-12-16 | 클라이언트 절차(`robot-twin-client` `00aa662`)가 **쥔 peg 의 흔들림을 기다리지 않는다.** `wait_until_peg_still` 을 없애고 정렬은 그 순간의 바닥점 표본 하나로 잰다 — 대기를 0 s 로 줄여도 t1 왕복 7/7 이 정렬 1회로 앉았다(삽입 오차 최대 0.41 mm). 접근 · 들어올림 · 물러남은 정착을 기다리지 않고(`_go(settle=False)`, 이동마다 약 3 s 절약), 놓은 뒤 대기는 2.5 → 1.0 s 다. 이것은 흔들림이 작다는 전제 위에 있다 — 들어올림 · 이송 속도를 올리면 트레이 정렬 기준이 먼저 깨진다 | §3 4단계의 "peg 이 멎기를 기다린 뒤", §5 A-17 |
 
 ---
 
@@ -58,7 +73,7 @@ MCP 서버는 **별도 저장소**(`mdtpy/robot-twin-client`)에 있고 트윈�
 | `move_linear` | pose 로 직선 이동 (**기본이 `grasp_center` 기준** — 2단계에서 `frame` 입력 추가) |
 | `move_gripper_to_target` | `open` / `close` / `grasp` |
 | `move_to_named_target` | `ready` 등 |
-| `move_to_joints` · `reset_scene` · 세션 4종 | (`reset_scene` 은 펑션베이 미제공) |
+| `move_to_joints` · `reset_scene` · 세션 4종 | (`reset_scene` 은 당시 펑션베이 미제공 — ⓘ 2026-12-06 부터 제공, §0.1) |
 
 ### 1.3 MCP 서버가 이미 주는 것
 
@@ -91,7 +106,7 @@ MCP 서버는 **별도 저장소**(`mdtpy/robot-twin-client`)에 있고 트윈�
 - `twin.backend: panda_functionbay` 한 줄이면 명령 채널 넷이 프로파일에서 채워진다 (2026-10-21 전에는 `moveit.backend`)
 - **`check_action_server` 는 꺼야 한다** — 트윈은 컨트롤러보다 먼저 뜰 수 있다
 - **`reset_scene` 을 넣으면 안 된다** — 펑션베이는 `/scene/reset` 을 제공하지 않아
-  매번 실패한다 (CLAUDE.md 에 명시)
+  매번 실패한다 (CLAUDE.md 에 명시) — ⓘ 2026-12-06 부터 제공한다. 지금 `rdfp01` 에는 있다(§0.1)
 - 세션 연산은 `rdfp` 가 설치돼 있어야 동작한다
 
 ### 2.2 프레임이 어긋난다 → **2단계**
@@ -156,7 +171,7 @@ MCP 서버는 **별도 저장소**(`mdtpy/robot-twin-client`)에 있고 트윈�
 
 **하는 일**
 - `robot_twin_panda01_isaac.yaml`(현 `config/twins/panda01.yaml`) 을 바탕으로 `twin.backend: panda_functionbay`
-- `reset_scene` **제외**, `check_action_server: false`
+- `reset_scene` **제외**(ⓘ 지금은 포함 — §0.1), `check_action_server: false`
 - 변수 넷(`joint_states` · `ee_pose` · `gripper_state` · `scene_objects`) 유지
 - **모든 `description` 을 펑션베이 기준으로 다시 쓴다** — MCP 도구 설명이 된다
 
@@ -263,7 +278,7 @@ MCP 서버는 **별도 저장소**(`mdtpy/robot-twin-client`)에 있고 트윈�
 |---|---|
 | `robot_control/scene/fixtures.py` | `as_payload()` — `FixtureSet` → JSON 가능한 값. **좌표 합성을 아는 쪽이 편다** |
 | `robot_twin/runtime.py` | `_STATIC_PROVIDERS` + `_fetch_fixtures()` |
-| `robot_twin_panda01_functionbay.yaml` | `fixtures` 변수 (`static`, `staleness_ms: null`) |
+| `robot_twin_panda01_functionbay.yaml` | `fixtures` 변수 (`static`, `staleness_ms: null`) — ⓘ 지금은 `/scene/fixtures` 토픽 소스(§0.1) |
 
 시험 `robot_twin` **245 passed / 26 skipped** (240 → +5), `robot_control` **512 passed / 1 skipped** (508 → +4).
 
@@ -286,7 +301,7 @@ MCP 서버는 **별도 저장소**(`mdtpy/robot-twin-client`)에 있고 트윈�
 3. **`backend` 가 없는 것은 `StaticSourceUnavailable` 이 아니라 `ValueError` 다.**
    앞엣것이면 캐시가 **영영 재시도**한다 — 설정 오류는 시간이 지나도 안 고쳐진다.
 
-**남은 것** `peg_tray` 의 안쪽 형상(바닥 높이·안지름)은 아직 안 쟀다. 4단계에서
+**남은 것** (ⓘ 해결됨 — §0.1) `peg_tray` 의 안쪽 형상(바닥 높이·안지름)은 아직 안 쟀다. 4단계에서
 트레이에 **꽂아야** 한다면 메시에서 재야 한다 — 지금은 겉 치수(`outer_extent_xy`)뿐이라
 그 위에 **올려놓는 것**까지만 근거가 있다.
 
@@ -412,7 +427,7 @@ MoveIt 의 데카르트 궤적은 TOTG 로 **10 Hz 재샘플**되고 JGPC 경로
 **트레이를 위해 더한 것** 정렬을 **되먹임**으로 바꿨다. 옆으로 100 mm 옮기면 peg 이
 그리퍼 안에서 조금 돌아앉아, 옮기기 전에 잰 오프셋으로 만든 목표가 0.4 mm 빗나간다.
 이제 매 회 **peg 이 멎기를 기다린 뒤**(`wait_until_peg_still` — 팔이 섰다고 peg 이 선
-것이 아니다) 바닥을 다시 재고 남은 오차만큼 목표를 옮긴다. **여유의 40 % 안**에
+것이 아니다; ⓘ 2026-12-16 에 없앴다 — 지금은 기다리지 않고 표본 하나로 잰다, §0.1) 바닥을 다시 재고 남은 오차만큼 목표를 옮긴다. **여유의 40 % 안**에
 들어와야 내려간다(0.50 mm → 0.20 mm). 줄지 않으면 멈춘다 — 흔들수록 나빠진다.
 
 **4회차 — 정렬을 0.18 mm 까지 좁혔는데도 트레이는 같은 자리에서 막힌다**
@@ -560,7 +575,7 @@ peg 은 **12각 기둥**(꼭짓점 반경 8.000 mm), 구멍·트레이 보어는
 | **놓기 전 앉음 확인** — 안 앉았으면 놓지 말 것 | 놓으면 **물체가 씬을 이탈하고 복구 불가** |
 | 물체를 쥘 때는 `grasp`, `close` 아님 | `close` 는 힘을 안 준다 |
 | 실패 시 **재시도 대신 다시 잡기** | 밀려 올라간 파지는 반복해도 안 들어간다 |
-| 펑션베이는 `reset_scene` 이 없다 | 물체를 잃으면 사람이 재시작해야 한다 |
+| 펑션베이는 `reset_scene` 이 없다 | 물체를 잃으면 사람이 재시작해야 한다 (ⓘ 지금은 `reset_scene` `initial` 로 복구된다, §0.1) |
 
 **코드로 굳힐 것과 프롬프트로 알릴 것의 경계**
 
@@ -668,10 +683,10 @@ peg 을 놓는 순간 물체를 잃는다 — **도구 이름을 대어 막는�
 |---|---|---|
 | **안 앉은 채 놓아 물체 이탈** | 복구 불가 — 시뮬레이터 재시작 | 앉음 확인을 **코드**에 둔다. 프롬프트에만 적으면 에이전트가 건너뛸 수 있다 |
 | 프레임 혼동 (149 mm) | 팔이 엉뚱한 데로 | 2단계에서 기본값을 `grasp_center` 로 |
-| `Kp` 변경으로 보상 무효 | 처짐 복귀, 삽입 실패 | 작업 전 `fb_gains.py` (체크리스트 A-19) |
+| `Kp` 변경으로 보상 무효 | 처짐 복귀, 삽입 실패 | 작업 전 `fb_gains.py` (체크리스트 A-19). ⓘ 벤더가 보상하는 씬(`r2`, `t1` 261214~)에서는 `fb_gains.py` 가 보상 주체의 짝(이중 · 무보상)을 본다 |
 | 씬이 `r1` 로 바뀜 | 보상이 1/10 | 같은 확인이 잡는다 |
 | 트윈이 스택보다 먼저 뜸 | 기동 실패 오경보 | `check_action_server: false` |
-| A-17 주기적 정지 | 이동 중 2초 멈춤 | 이동마다 정착을 기다리는 지금 구조가 이미 견딘다 |
+| A-17 주기적 정지 | 이동 중 2초 멈춤 | 이동마다 정착을 기다리는 지금 구조가 이미 견딘다. ⓘ 2026-12-16 부터 접근 · 들어올림 · 물러남은 정착을 안 기다린다 — 그 뒤의 정렬 · 하강이 정착을 기다리고 다시 재므로 거기서 흡수된다 |
 
 ---
 
@@ -679,8 +694,9 @@ peg 을 놓는 순간 물체를 잃는다 — **도구 이름을 대어 막는�
 
 - [로봇_트윈_MCP_서버_설계_및_운영_가이드.md](../../../../../mdtpy/robot-twin-client/docs/로봇_트윈_MCP_서버_설계_및_운영_가이드.md) — MCP 서버 설계 (구현 완료 v1)
 - [로봇_트윈_설계서.md](../../twin/로봇_트윈_설계서.md) · [로봇_트윈_사용자_가이드.md](../../twin/로봇_트윈_사용자_가이드.md)
-- [../simulation/펑션베이_중력_보상.md](펑션베이_중력_보상.md) — 중력 보상
-- [../simulation/펑션베이_인수_체크리스트.md](펑션베이_인수_체크리스트.md) §B-18 — peg-in-hole 왕복 실측
-- [../gripper/grasp_center_frame.md](grasp_center_frame.md) — `grasp_center` ≠ 손끝, 149 mm
+- [펑션베이_중력_보상.md](펑션베이_중력_보상.md) — 중력 보상
+- [펑션베이_인수_체크리스트.md](펑션베이_인수_체크리스트.md) §B-18 — peg-in-hole 왕복 실측
+- [grasp_center_frame.md](grasp_center_frame.md) — `grasp_center` ≠ 손끝, 149 mm
 - `scripts/functionbay/fb_move_peg.py` — 옮겨야 할 절차의 원본
-- `mdtpy/robot-twin-client/src/robot_twin_client/` — `mcp_server.py` · `pick_n_place.py` · `ops.py`
+- `mdtpy/robot-twin-client/src/robot_twin_client/` — `mcp_server.py` · `peg_in_hole.py` · `pick_n_place.py` · `ops.py`
+- [펑션베이_고정물_배치_설계.md](펑션베이_고정물_배치_설계.md) — `reset_scene` · `/scene/fixtures` (2026-12-06)
