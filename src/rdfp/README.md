@@ -569,6 +569,7 @@ ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_teleop --demonstration-source teleop_keyboard   # 시연 출처로 (키가 없는 에피소드는 unknown)
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_mix --source-ratio twin=1,teleop_keyboard=1   # 출처 비율을 맞춰서 (많은 쪽을 덜어 낸다, --source-ratio-seed)
 ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_floor --floor-ref <실영상.png>   # Sim2Real 바닥 보정본으로 (RDFP_SIM2REAL_TRANSFER 필요, 저장_형식.md §4.5)
+ros2 run rdfp export --config /data/rdfp/dataset.yaml --out /data/rdfp/datasets/v2_trim --trim-still   # 시연의 정지 구간을 시간축에서 잘라낸다 (npz 만, 저장_형식.md §4.7)
 
 # rosbag 조회 (DB 미사용)
 ros2 run rdfp rosbag list-topics --rosbag-dir /data/rdfp/rosbag

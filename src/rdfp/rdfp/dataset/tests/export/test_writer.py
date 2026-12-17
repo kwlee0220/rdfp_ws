@@ -971,3 +971,63 @@ def test_spec_round_trip_and_camera_count_check():
     with pytest.raises(Exception, match='extra_camera_topics'):
         train.assert_compatible(_spec())
     train.assert_compatible(_spec(extra_camera_topics=('/remapped/wrist',)))
+
+
+# ----- 정지 구간 잘라내기 ---------------------------------------------------
+
+def _paused_episode(conn, *, n_frames=50, dt=0.1):
+    """0~1 s 이동, 1~3 s 정지, 3~4 s 이동, 4 s 뒤 끝까지 정지하는 에피소드."""
+    from rdfp.dataset.export.still_trim import StillTrim  # noqa: F401 (모듈이 있는지)
+    t0 = float(next(_EPOCH))
+    ep = _episode(conn, start=t0, stop=t0 + n_frames * dt, metadata={'scene': 'r2'})
+    _frames(conn, ep, t0=t0, n=n_frames, dt=dt)
+    tid = _topic(conn, '/joint_states', 'sensor_msgs/msg/JointState')
+    with conn.cursor() as cur:
+        for i in range(n_frames * 5):
+            rel = i * dt / 5
+            pos = rel if rel < 1.0 else (1.0 if rel < 3.0 else min(rel - 2.0, 2.0))
+            t = t0 + rel
+            cur.execute('INSERT INTO joint_states (episode_id, topic_id, stamp_sec, '
+                        'stamp_nanosec, joint_names, position, velocity, effort) '
+                        'VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+                        (ep, tid, int(t), int(round(t % 1 * NS)), ARM, [pos, pos],
+                         [0.0, 0.0], [0.0, 0.0]))
+    _gripper(conn, ep, t0=t0, n=n_frames, dt=dt)
+    for op_id, start, a, b in (('op-1', 0.0, 0.0, 1.0), ('op-2', 3.0, 1.0, 2.0)):
+        points = [{'t': 0.0, 'positions': [a, a]}, {'t': 1.0, 'positions': [b, b]}]
+        _trajectory(conn, ep, t0=t0 + start, op_id=op_id, points=points, duration=1.0)
+        _event(conn, ep, t=t0 + start + 1.0, op_id=op_id, result='succeeded', truncated=1.0)
+    conn.commit()
+    return ep, t0
+
+
+def test_still_trim_drops_the_pause_and_points_the_chunk_at_the_next_motion(conn, tmp_path):
+    from rdfp.dataset.export.still_trim import StillTrim
+    ep, t0 = _paused_episode(conn)
+    meta, lines = _export_one(conn, tmp_path, ep, still_trim=StillTrim(keep_sec=0.25))
+    a = load_episode(str(tmp_path / 'out' / 'episodes' / f'{ep}.npz'))
+    rel = a.t - t0
+    # 1.3~3.0 s 의 18 행이 빠지고, 끝의 정지(4 s 뒤)는 남는다.
+    assert len(a.t) == 50 - 18 == meta.samples
+    assert not ((rel > 1.26) & (rel < 3.01)).any()
+    assert (rel > 3.95).sum() == 10
+    # 프레임 번호는 mp4 번호 그대로 — 빠진 자리만 건너뛴다.
+    assert list(a.frame_index[10:14]) == [10, 11, 12, 31]
+    # 정지에 들어간 직후(1.2 s) 행의 chunk 는 1.0 에 머물지 않고 곧바로 op-2 를 따라간다.
+    row = int(np.argmin(np.abs(rel - 1.2)))
+    np.testing.assert_allclose(a.action_arm[row, :, 0], [1.05, 1.15, 1.25, 1.35], atol=1e-4)
+    info = lines[0].to_dict()['still_trim']
+    assert info['cuts'] == 1 and info['dropped_rows'] == 18
+    assert info['removed_sec'] == pytest.approx(1.75, abs=1e-3)
+    manifest = json.loads((tmp_path / 'out' / 'manifest.json').read_text())
+    assert manifest['still_trim']['keep_sec'] == 0.25
+    assert manifest['still_trim']['dropped_rows'] == 18
+
+
+def test_without_still_trim_nothing_changes(conn, tmp_path):
+    ep, t0 = _paused_episode(conn)
+    meta, lines = _export_one(conn, tmp_path, ep)
+    a = load_episode(str(tmp_path / 'out' / 'episodes' / f'{ep}.npz'))
+    assert len(a.t) == 50
+    assert 'still_trim' not in lines[0].to_dict()
+    assert 'still_trim' not in json.loads((tmp_path / 'out' / 'manifest.json').read_text())

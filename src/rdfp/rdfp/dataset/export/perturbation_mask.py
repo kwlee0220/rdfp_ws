@@ -109,10 +109,12 @@ def mask_windows(masked_operations: Sequence[str], operations: Sequence) -> tupl
 
 
 def apply_mask(pad: np.ndarray, t: np.ndarray, *, delta: float, step: float,
-               windows: Sequence[tuple]) -> tuple:
+               windows: Sequence[tuple], targets: Optional[np.ndarray] = None) -> tuple:
     """목표 timestamp ``τ_j = t + delta + j × step`` 가 구간에 드는 원소를 ``pad`` 에 OR 로 더한다.
 
     ``pad`` 를 제자리에서 바꾼다. 경계는 ``start ≤ τ < end`` — 다음 연산의 시작은 가리지 않는다.
+    ``targets`` (``[rows, k]``)를 주면 목표 timestamp를 계산하지 않고 그것을 쓴다 — 정지 구간을
+    잘라낸 export(`still_trim`)는 목표가 등간격이 아니다.
 
     Returns:
         ``(새로 가린 원소 수, 첫 원소가 새로 가려진 행의 bool 배열)``.
@@ -120,7 +122,8 @@ def apply_mask(pad: np.ndarray, t: np.ndarray, *, delta: float, step: float,
     rows, k = pad.shape
     inside = np.zeros((rows, k), dtype=bool)
     if windows and rows:
-        taus = t[:, None] + delta + np.arange(k)[None, :] * step
+        taus = (targets if targets is not None
+                else t[:, None] + delta + np.arange(k)[None, :] * step)
         for start, end in windows:
             inside |= (taus >= start) & (taus < end)
     newly = inside & ~pad
@@ -129,10 +132,12 @@ def apply_mask(pad: np.ndarray, t: np.ndarray, *, delta: float, step: float,
 
 
 def mask_episode(pad: np.ndarray, t: np.ndarray, *, delta: float, step: float,
-                 perturbation: Perturbation, operations: Sequence) -> MaskResult:
+                 perturbation: Perturbation, operations: Sequence,
+                 targets: Optional[np.ndarray] = None) -> MaskResult:
     """한 에피소드의 ``pad`` 에 가림을 적용한다. 구간을 못 정한 식별자는 ``unmatched`` 에 남긴다."""
     windows, unmatched = mask_windows(perturbation.masked_operations, operations)
-    count, first = apply_mask(pad, t, delta=delta, step=step, windows=windows)
+    count, first = apply_mask(pad, t, delta=delta, step=step, windows=windows,
+                              targets=targets)
     return MaskResult(masked_operations=len(perturbation.masked_operations),
                       masked_elements=count, total_elements=int(pad.size),
                       unmatched=unmatched, first_step_masked=first)

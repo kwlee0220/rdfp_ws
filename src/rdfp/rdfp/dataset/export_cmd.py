@@ -59,6 +59,7 @@ from .db.connection import open_connection
 from .export.sim2real import CODECS as FLOOR_CODECS
 from .export.sim2real import GRAIN_MODES as FLOOR_GRAIN_MODES
 from .export.sim2real import SIM2REAL_ENV, FloorMedia, FloorOptions
+from .export.still_trim import StillTrim
 from .export.writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, DEFAULT_MAX_EXTRA_LAG_SEC,
                             LABEL_COMMAND, LABEL_PLAN, ExportError, export_dataset)
 
@@ -254,6 +255,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--max-extra-lag-sec', type=float, default=DEFAULT_MAX_EXTRA_LAG_SEC,
                    help='추가 카메라 프레임을 기준 프레임과 짝지을 때 허용 시차 (같은 timestamp, 없으면 '
                         '직전 프레임을 쓴다). 넘는 행이 있는 에피소드는 기본 제외다(extra_camera_unpaired)')
+    trim = p.add_argument_group(
+        '정지 구간 잘라내기 (npz 만)',
+        '시연의 정지 구간을 시간축에서 지운다 — 그 구간의 행을 빼고, 남은 행의 action chunk 가 '
+        '곧바로 다음 동작을 가리키게 한다. 에피소드 끝의 정지는 남긴다')
+    trim.add_argument('--trim-still', action='store_true',
+                      help='정지 구간을 잘라낸다 (관측 · 레이블 팔 속도, 그리퍼 폭 · 명령이 모두 멈춘 구간)')
+    trim.add_argument('--still-speed', type=float, default=StillTrim.speed,
+                      help='정지로 보는 팔 관절 속도 노름 상한 (rad/s)')
+    trim.add_argument('--still-keep-sec', type=float, default=StillTrim.keep_sec,
+                      help='정지 구간마다 앞에서 남길 길이 (초)')
     p.add_argument('--joint-topic', default=DEFAULT_JOINT_TOPIC)
     p.add_argument('--command-topic', default=DEFAULT_COMMAND_TOPIC)
     p.add_argument('--keep-untrustworthy', action='store_true',
@@ -454,6 +465,9 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                 if args.extra_cameras not in ('all', 'none'):
                     LOG.error('--extra-cameras: lerobot_v3 exports the frame-clock camera only')
                     return 2
+                if args.trim_still:
+                    LOG.error('--trim-still: lerobot_v3 resamples onto a fixed grid; npz only')
+                    return 2
 
                 result = export_lerobot_v3(
                     conn, ids, out_dir=args.out, fps=args.fps, max_skew_sec=args.max_skew_sec,
@@ -482,7 +496,9 @@ def cmd_export(args: argparse.Namespace, config_path: str) -> int:
                 copy_media=args.copy_media, media_roots=cfg.mp4_roots(),
                 media_filter=media_filter, selection=selection,
                 extra_cameras=_extra_cameras_arg(args.extra_cameras),
-                max_extra_lag_sec=args.max_extra_lag_sec)
+                max_extra_lag_sec=args.max_extra_lag_sec,
+                still_trim=(StillTrim(speed=args.still_speed, keep_sec=args.still_keep_sec)
+                            if args.trim_still else None))
             conn.rollback()   # 읽기만 했다
     except ExportError as exc:
         LOG.error('%s', exc)

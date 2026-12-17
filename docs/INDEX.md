@@ -93,6 +93,7 @@
 | [learning/teleop_레이블_통일_검토_초안.md](learning/teleop_레이블_통일_검토_초안.md) | 검토 초안 | teleop · leader-follower 데이터를 트윈 연산과 같은 `PlanLabel` 로 — servo 설정값 스트림(`/servo_setpoints`) 기록(P1a) · export 변환(P1b) · 남은 과제 P2~P6 |
 | [learning/teleop_P1a_검증_절차.md](learning/teleop_P1a_검증_절차.md) | 절차 | P1a 3단계 검증(Isaac · 펑션베이) — 백엔드 차이(relay · 탭 구독 · 시계 · L3 예상 이동), relay · bridge · 혼입 · 시계 라이브 측정(`servo_setpoints_probe.py`), 유휴 드리프트(P5), 경계 · 경유점 · 두 형식 · L3 대조(`check_servo_labels.py`), 합격 기준과 결과(펑션베이 `t1` 은 P2 재확인의 비교 기준) |
 | [learning/바로잡기_시연_수집_설계.md](learning/바로잡기_시연_수집_설계.md) | 구현됨 · 파일럿 2회(D · P 분리) | Isaac 블록 쌓기 — 수집 때 하강 경로를 일부러 빗나가게 했다 바로잡는 시연(DART 류), 섭동 연산부터 다음 연산 시작까지를 `is_pad` 로 가림, 트윈 `operation_id` · 수집 · export 변경, 카메라에서 본 어긋남 크기(x 방향이 약함)와 실험 계획 |
+| [learning/정지구간_섭동_학습_비교_실험.md](learning/정지구간_섭동_학습_비교_실험.md) | 실험 결과 | ⭐ Isaac 블록 쌓기 ACT 다섯 모델 비교 — 정지 구간 잘라내기(`--trim-still`) · 바로잡기 시연(섭동) · 데이터 양, 같은 seed 50개 평가(0 % ~ 92 %), 실패 유형 A~E 정의와 남은 실패 |
 | [learning/scene_objects_observation_decision.md](learning/scene_objects_observation_decision.md) | 설계 | `scene_objects` 를 학습 관측에 넣을 것인가 — 적재 O · 관측 X 와 재검토 트리거 |
 
 ## twin/ — REST 게이트웨이 · MCP

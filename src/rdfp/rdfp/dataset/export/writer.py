@@ -47,6 +47,7 @@ from .observation import (GRIPPER_SYMBOLS, JointSeries, load_gripper_commands,
                           load_gripper_width, load_joint_series, qpos)
 from .perturbation_mask import MASK_RULE, UnsupportedPerturbation, mask_episode
 from .perturbation_mask import parse as parse_perturbation
+from .still_trim import StillTrim, plan_trim
 from .servo_stream import SERVO_SETPOINT_TOPIC, load_servo_operations, servo_joint_names
 
 #: 레이블 종류. `ExportSpec.label` 에 그대로 들어간다.
@@ -195,6 +196,9 @@ class EpisodeExport:
     extra_mp4: tuple = ()
     #: 추가 카메라에서 짝을 못 지은 행 수(카메라 합). 0 보다 크면 기본 제외다.
     extra_camera_unpaired: int = 0
+    #: 정지 구간 잘라내기 요약(`--trim-still`) — ``cuts`` · ``removed_sec`` · ``dropped_rows``.
+    #: 잘라내지 않은 export 는 ``None`` 이다.
+    still_trim: Optional[dict] = None
 
     @property
     def exclusion_reason(self) -> Optional[str]:
@@ -246,7 +250,8 @@ class EpisodeExport:
                 # 카메라가 하나인 데이터셋의 줄 모양은 그대로 둔다.
                 **({'extra_mp4': list(self.extra_mp4)} if self.extra_mp4 else {}),
                 **({'extra_camera_unpaired': self.extra_camera_unpaired}
-                   if self.extra_camera_unpaired else {})}
+                   if self.extra_camera_unpaired else {}),
+                **({'still_trim': self.still_trim} if self.still_trim is not None else {})}
 
 
 @dataclass(frozen=True)
@@ -434,7 +439,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                    joint_topic: str = DEFAULT_JOINT_TOPIC,
                    command_topic: str = DEFAULT_COMMAND_TOPIC,
                    recordings_dir: Optional[str] = None,
-                   max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC) -> EpisodeExport:
+                   max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC,
+                   still_trim: Optional[StillTrim] = None) -> EpisodeExport:
     """에피소드 하나를 `<out_dir>/episodes/<id>.npz` 로 내보낸다.
 
     Args:
@@ -444,6 +450,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
             같은 값이라, 나중에 잘라 쓰면 재export 가 필요 없다(설계 §5).
         qpos_stats / action_stats: 주면 이 에피소드의 값을 **누적**한다. 여러
             에피소드의 통계를 모아 `metadata.json` 을 만들 때 쓴다.
+        still_trim: 주면 정지 구간을 시간축에서 잘라낸다(:mod:`.still_trim`) — 그 구간의 행을
+            빼고, 남은 행의 chunk 목표를 압축된 시간축에서 고른다.
 
     Returns:
         `episodes.jsonl` 에 적을 한 줄.
@@ -472,26 +480,45 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
         raise ExportError(f'episode {episode_id}: {exc}') from exc
 
     n, k = len(arm), spec.chunk_len
-    rows = len(clock)
+    t_all = np.array([frame.t for frame in clock.frames], dtype=np.float64)
+    warp = None
+    selected = np.arange(len(t_all))
+    if still_trim is not None:
+        obs_all = np.array([qpos(joints, widths, t) for t in t_all], dtype=np.float64)
+        label_all = np.array([label.at(t) for t in t_all], dtype=np.float64)
+        warp = plan_trim(t_all, obs_all[:, :n], label_all, obs_all[:, n],
+                         [grip.at(t) for t in t_all], still_trim)
+        selected = np.flatnonzero(warp.keep(t_all))
+    rows = len(selected)
     frame_index = np.empty(rows, dtype=np.int32)
     taus = np.empty(rows, dtype=np.float64)
     obs = np.empty((rows, n + 1), dtype=np.float32)
     act_arm = np.empty((rows, k, n), dtype=np.float32)
     act_grip = np.zeros((rows, k, len(GRIPPER_SYMBOLS)), dtype=np.float32)
     pad = np.empty((rows, k), dtype=bool)
+    targets = (None if warp is None
+               else warp.targets(t_all[selected], k=k, delta=spec.delta_sec, step=spec.step_sec))
+    end = getattr(label, 'episode_end', None)
 
-    for i, frame in enumerate(clock.frames):
+    for r, i in enumerate(selected):
+        frame = clock.frames[i]
         t = frame.t
-        frame_index[i] = frame.index
-        taus[i] = t
-        obs[i] = qpos(joints, widths, t)
-        values, is_pad = label.chunk(t, k=k, step=spec.step_sec, delta=spec.delta_sec)
-        act_arm[i] = values
-        pad[i] = is_pad
+        frame_index[r] = frame.index
+        taus[r] = t
+        obs[r] = qpos(joints, widths, t)
+        if targets is None:
+            values, is_pad = label.chunk(t, k=k, step=spec.step_sec, delta=spec.delta_sec)
+            row_targets = [t + spec.delta_sec + j * spec.step_sec for j in range(k)]
+        else:
+            row_targets = targets[r].tolist()
+            values = tuple(label.at(tau) for tau in row_targets)
+            is_pad = tuple(end is not None and tau > end for tau in row_targets)
+        act_arm[r] = values
+        pad[r] = is_pad
         # 그리퍼는 팔과 **같은 τ_j 격자**에서 뽑는다 — 다르면 한 샘플 안에서 팔과
         # 손이 서로 다른 시점을 가리킨다.
-        for j in range(k):
-            act_grip[i, j] = grip.one_hot(t + spec.delta_sec + j * spec.step_sec)
+        for j, tau in enumerate(row_targets):
+            act_grip[r, j] = grip.one_hot(tau)
 
     # **바로잡기 시연** — 섭동 연산(P)의 시작부터 다음 연산의 시작 직전까지를 가린다
     # (docs/learning/바로잡기_시연_수집_설계.md §4.3). 관절-명령 레이블은 연산을 안 쓰지만
@@ -502,7 +529,7 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
         operations = (built.operations if spec.label == LABEL_PLAN
                       else tuple(load_operations(conn, episode_id)[0]))
         mask = mask_episode(pad, taus, delta=spec.delta_sec, step=spec.step_sec,
-                            perturbation=perturbation, operations=operations)
+                            perturbation=perturbation, operations=operations, targets=targets)
         # 첫 스텝이 섭동 목표인 행은 행동 통계에서 뺀다 — 정규화가 빗나간 목표에 끌리지 않게.
         # 원래 패딩(에피소드 끝 뒤)은 건드리지 않아 깨끗한 에피소드의 통계는 그대로다.
         stats_rows = ~mask.first_step_masked
@@ -519,8 +546,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
 
     episodes_dir = os.path.join(out_dir, 'episodes')
     os.makedirs(episodes_dir, exist_ok=True)
-    extra_index = (np.array([p.indices for p in pairings], dtype=np.int32).T.reshape(rows, -1)
-                   if pairings else None)
+    extra_index = (np.array([p.indices for p in pairings], dtype=np.int32).T
+                   .reshape(len(t_all), -1)[selected] if pairings else None)
     EpisodeArrays(frame_index=frame_index, t=taus, qpos=obs, action_arm=act_arm,
                   action_gripper=act_grip, is_pad=pad, extra_frame_index=extra_index).save(
         os.path.join(episodes_dir, f'{episode_id}.npz'))
@@ -528,6 +555,12 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
         notes = notes + (f'extra camera {topic}: max lag {pairing.max_lag_sec * 1e3:.1f} ms, '
                          f'{pairing.unpaired} unpaired row(s)',)
 
+    trim_summary = None
+    if warp is not None:
+        trim_summary = {'cuts': len(warp.cuts), 'removed_sec': round(warp.removed_sec, 3),
+                        'dropped_rows': int(len(t_all) - rows)}
+        notes = notes + (f'still trim: {len(warp.cuts)} still interval(s), '
+                         f'{warp.removed_sec:.2f} s and {len(t_all) - rows} row(s) removed',)
     gaps = clock.interval_stats()
     if gaps and gaps.get('hz'):
         notes = notes + (f'camera frame rate measured {gaps["hz"]:.2f} Hz '
@@ -546,7 +579,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                          perturbation_incomplete=bool(perturbation and not perturbation.complete),
                          extra_mp4=tuple(_relative_mp4(c.stream.mp4_path, recordings_dir)
                                          for c in extra_clocks),
-                         extra_camera_unpaired=sum(p.unpaired for p in pairings))
+                         extra_camera_unpaired=sum(p.unpaired for p in pairings),
+                         still_trim=trim_summary)
 
 
 def _pair_extra_cameras(conn: Any, episode_id: int, clock: FrameClock, spec: ExportSpec, *,
@@ -616,8 +650,12 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                    media_filter: Optional[Any] = None,
                    selection: Optional[dict] = None,
                    extra_cameras: Any = 'none',
-                   max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC) -> tuple:
+                   max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC,
+                   still_trim: Optional[StillTrim] = None) -> tuple:
     """에피소드 여러 개를 하나의 데이터셋 트리로 내보낸다.
+
+    `still_trim` 을 주면 시연의 정지 구간을 시간축에서 잘라낸다(:mod:`.still_trim`) —
+    설정이 `manifest.still_trim` 에, 에피소드별 요약이 `episodes.jsonl` 의 ``still_trim`` 에 남는다.
 
     `extra_cameras` 는 기준 카메라 말고 함께 실을 카메라다 — ``'none'``(기본) · ``'all'`` · 토픽
     목록(:func:`resolve_extra_cameras`). 실으면 `.npz` 에 ``extra_frame_index`` 가, `episodes.jsonl`
@@ -657,18 +695,20 @@ def export_dataset(conn: Any, episode_ids: Iterable[int], *, out_dir: str,
                                    skip_untrustworthy=skip_untrustworthy,
                                    copy_media=copy_media, media_roots=roots,
                                    media_filter=media_filter, extra_cameras=extra_cameras,
-                                   max_extra_lag_sec=max_extra_lag_sec)
+                                   max_extra_lag_sec=max_extra_lag_sec, still_trim=still_trim)
         write_manifest(staging, fmt='rdfp_npz',
                        media_root=MEDIA_ROOT_DATASET if copy_media else MEDIA_ROOT_RECORDINGS,
                        requested=ids, kept=meta.episodes,
                        excluded=[{'episode_id': e.episode_id, 'reason': e.exclusion_reason}
                                  for e in lines if e.episode_id not in meta.episodes],
-                       extra=_manifest_extra(media_filter, selection, lines, meta.episodes))
+                       extra=_manifest_extra(media_filter, selection, lines, meta.episodes,
+                                             still_trim=still_trim))
     return meta, lines
 
 
 def _manifest_extra(media_filter: Optional[Any], selection: Optional[dict],
-                    lines: Sequence[EpisodeExport] = (), kept: Sequence[int] = ()) -> dict:
+                    lines: Sequence[EpisodeExport] = (), kept: Sequence[int] = (),
+                    still_trim: Optional[StillTrim] = None) -> dict:
     """`manifest.json` 에 덧붙일 것 — 영상 변환 · 에피소드 선택 조건 · 바로잡기 가림 규칙.
 
     가림 규칙(`perturbation_mask`)은 `perturbation` 이 있는 에피소드가 하나라도 있을 때만 남긴다
@@ -679,6 +719,12 @@ def _manifest_extra(media_filter: Optional[Any], selection: Optional[dict],
         extra['sim2real'] = media_filter.describe()
     if selection:
         extra['selection'] = selection
+    if still_trim is not None:
+        included = [e for e in lines if e.episode_id in set(kept) and e.still_trim]
+        extra['still_trim'] = {
+            **still_trim.describe(),
+            'removed_sec': round(sum(e.still_trim['removed_sec'] for e in included), 3),
+            'dropped_rows': sum(e.still_trim['dropped_rows'] for e in included)}
     recorded = [e for e in lines if e.perturbation_mask is not None]
     if recorded:
         included = [e for e in recorded if e.episode_id in set(kept)]
@@ -696,7 +742,8 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
                  joint_topic: str, command_topic: str, recordings_dir: Optional[str],
                  skip_untrustworthy: bool, copy_media: bool, media_roots: Sequence[str],
                  media_filter: Optional[Any] = None, extra_cameras: Any = 'none',
-                 max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC) -> tuple:
+                 max_extra_lag_sec: float = DEFAULT_MAX_EXTRA_LAG_SEC,
+                 still_trim: Optional[StillTrim] = None) -> tuple:
     """`export_dataset` 의 본문 — `out_dir` 는 임시 디렉터리다."""
 
     first = load_frame_clock(conn, ids[0], topic=camera_topic or None)
@@ -729,7 +776,7 @@ def _export_into(conn: Any, ids: list, out_dir: str, *, label: str, delta_sec: f
                               qpos_stats=ep_qpos, action_stats=ep_action,
                               joint_topic=joint_topic, command_topic=command_topic,
                               recordings_dir=recordings_dir,
-                              max_extra_lag_sec=max_extra_lag_sec)
+                              max_extra_lag_sec=max_extra_lag_sec, still_trim=still_trim)
         if copy_media:
             src = resolve_media(_stream_path(conn, episode_id, spec.camera_topic), media_roots)
             rel = os.path.join('videos', f'{episode_id}.mp4')
