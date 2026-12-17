@@ -248,13 +248,18 @@ def test_close_ramp_needs_a_known_start() -> None:
     assert ramp_duration(math.nan, 0.725, 2.0, 0.5) == 0.0
 
 
-def test_crisp_profile_closes_at_half_the_step_speed() -> None:
-    """t1(Crisp) 은 닫힘만 0.5 s 램프다 — 계단(2.8 rad/s)의 절반인 1.45 rad/s."""
+def test_crisp_profile_ramps_both_directions_slowly() -> None:
+    """t1(Crisp) 은 닫힘 1.2 s · 열림 1.0 s 램프다 (2026-12-16 — 실측 약 0.6 · 0.7 rad/s).
+
+    `MMR-Build_261214` 빈손 실측: 닫힘 0.5 s 램프 1.20~1.45 rad/s, 열림 계단 2.41~2.52 rad/s.
+    """
     crisp = _convention('crisp')
-    assert crisp.close_ramp_sec == pytest.approx(0.5)
-    assert crisp.command_ramp_sec == 0.0
-    speed = crisp.targets['close'] / crisp.close_ramp_sec
-    assert 1.2 < speed < 1.6
+    assert crisp.close_ramp_sec == pytest.approx(1.2)
+    assert crisp.command_ramp_sec == pytest.approx(1.0)
+    close_speed = crisp.targets['close'] / crisp.close_ramp_sec
+    open_speed = crisp.targets['close'] / crisp.command_ramp_sec
+    assert 0.5 < close_speed < 0.7
+    assert 0.6 < open_speed < 0.8
 
 
 def test_negative_ramp_is_refused() -> None:
