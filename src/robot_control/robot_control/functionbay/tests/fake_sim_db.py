@@ -57,3 +57,23 @@ def make_database(root: str, scene: str = 't1', floating: Optional[dict] = None,
         json.dump({'NumRobotSystems': 1,
                    'RobotSystems': [{'ID': 0, 'MsFile': f'{active or scene}_ms.xml'}]}, handle)
     return root
+
+
+def make_json_scene(root: str, scene: str = 't1', gravity_use: Optional[str] = 'true') -> str:
+    """json 형식 씬(`261120`~)을 만든다 — `Assembly.Solver` 블록 하나와 `SolverConfig.json`.
+
+    `gravity_use` 가 `None` 이면 `Gravity_Compensation` 블록을 넣지 않는다(벤더 규약: 없으면 보상 없음).
+    """
+    variables: dict = {'Interface': {'timestep': '0.02'}}
+    if gravity_use is not None:
+        variables = {'Gravity_Compensation': {'Use': gravity_use, 'URDF': 'panda_urdf_tool'}, **variables}
+    scene_json = {'Name': scene, 'Assembly': {'Solver': [
+        {'BlockType': 'Rigid', 'DisplayName': 'SNU_1', 'BlockName': 'SNU', 'Variables': variables}]}}
+    folder = os.path.join(root, 'Database', 'ModelSystem')
+    os.makedirs(folder, exist_ok=True)
+    _write(os.path.join(folder, f'{scene}_ms.json'), json.dumps(scene_json, indent=2).split('\n'))
+    config = os.path.join(root, 'Database', 'SolverConfig')
+    os.makedirs(config, exist_ok=True)
+    with open(os.path.join(config, 'SolverConfig.json'), 'w', encoding='utf-8') as handle:
+        json.dump({'NumRobotSystems': 1, 'RobotSystems': [{'ID': 0, 'MsFile': f'{scene}_ms.json'}]}, handle)
+    return root

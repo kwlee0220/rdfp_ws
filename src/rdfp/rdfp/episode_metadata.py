@@ -43,6 +43,10 @@ NON_DEMONSTRATION_SOURCES: tuple[str, ...] = (SOURCE_POLICY,)
 #: 키가 없는 에피소드를 export 필터에서 가리키는 이름. 실제 값으로는 쓰지 않는다.
 SOURCE_UNKNOWN = 'unknown'
 
+#: 중력 보상 주체 키 — 값은 `robot_control.functionbay.gravity_owner.OWNERS`.
+GRAVITY_COMPENSATION_BY_KEY = 'gravity_compensation_by'
+
+
 #: 종료 메시지에 없으면 경고하는 키. 없어도 종료는 성공한다.
 EXPECTED_KEYS: tuple[str, ...] = ('backend', DEMONSTRATION_SOURCE_KEY)
 
@@ -95,7 +99,12 @@ def profile_metadata(backend_name: str, *, demonstration_source: str = '',
     * ``host`` — 수집 호스트. 재현과 추적용.
     * ``publish_rate`` — JGPC 명령 스트리밍 주기(Hz). 프로파일에 있을 때만(펑션베이).
     * ``sim_scene`` · ``gravity_compensation`` — 씬을 고르는 백엔드(펑션베이)만. 보상
-      블록은 그 씬의 것을 그대로 싣고, 벤더가 보상하는 씬은 ``None`` 이다.
+      블록은 그 씬의 **우리** 보상 설정을 그대로 싣는다(우리가 보상하지 않으면 ``None``).
+    * ``gravity_compensation_by`` — 같은 백엔드만. **누가 보상했는가** — ``rdfp``(우리 스택) ·
+      ``simulator``(벤더 솔버) · ``both``(이중 보상) · ``none``. ``gravity_compensation: None`` 만으로는
+      "벤더가 보상했다"와 "아무도 안 했다"가 구분되지 않아 더했다(2026-12-14, Crisp 솔버도 벤더 보상이
+      생겼다). 시뮬레이터 설정 DB 를 못 읽으면 **키를 싣지 않는다** — 없는 키는 '모름'이다(R4.6).
+      이 키 이전의 에피소드도 '모름'이다(`r2` 는 그때도 벤더 보상이었다).
 
     **속도 배율은 싣지 않는다** — R1(`motion_trajectories.velocity_scaling`)이 연산마다
     갖고 있어 중복이면서 입도가 거칠다. 계획 파이프라인도 싣지 않는다 — 연산마다 다를
@@ -122,9 +131,22 @@ def profile_metadata(backend_name: str, *, demonstration_source: str = '',
     if backend.sim_scene:
         meta['sim_scene'] = backend.sim_scene
         meta['gravity_compensation'] = backend.value('motion', 'gravity_compensation')
+        owner = gravity_owner_or_none(backend.name)
+        if owner is not None:
+            meta[GRAVITY_COMPENSATION_BY_KEY] = owner
     return meta
 
 
-__all__ = ['DEMONSTRATION_SOURCES', 'DEMONSTRATION_SOURCE_KEY', 'EXPECTED_KEYS', 'SOURCE_LEADER_FOLLOWER',
-           'SOURCE_TELEOP_KEYBOARD', 'SOURCE_TWIN', 'SOURCE_UNKNOWN', 'merge_metadata', 'missing_keys',
-           'parse_object', 'profile_metadata']
+def gravity_owner_or_none(backend_name: str) -> Optional[str]:
+    """중력 보상 주체. 시뮬레이터 설정 DB 를 못 읽으면 `None`(모름)."""
+    from robot_control.functionbay import gravity_owner
+
+    try:
+        return gravity_owner.inspect(backend_name).owner
+    except (OSError, ValueError):
+        return None
+
+
+__all__ = ['DEMONSTRATION_SOURCES', 'DEMONSTRATION_SOURCE_KEY', 'EXPECTED_KEYS', 'GRAVITY_COMPENSATION_BY_KEY',
+           'SOURCE_LEADER_FOLLOWER', 'SOURCE_TELEOP_KEYBOARD', 'SOURCE_TWIN', 'SOURCE_UNKNOWN',
+           'gravity_owner_or_none', 'merge_metadata', 'missing_keys', 'parse_object', 'profile_metadata']

@@ -62,6 +62,31 @@ def test_functionbay_profile_carries_rate_scene_and_compensation():
     assert 'velocity_scaling' not in meta
 
 
+@pytest.mark.parametrize('use, ours, owner', [
+    ('true', False, 'simulator'), ('false', True, 'rdfp'), ('true', True, 'both'), ('false', False, 'none')])
+def test_functionbay_records_who_compensated_gravity(tmp_path, monkeypatch, use, ours, owner):
+    """`gravity_compensation: null` 만으로는 '벤더가 보상'과 '아무도 안 함'이 같아 보인다 — 주체를 따로 싣는다."""
+    pytest.importorskip('robot_control.functionbay.gravity_owner')
+    from robot_control.functionbay import gravity_owner, sim_db
+    from robot_control.functionbay.tests.fake_sim_db import make_json_scene
+
+    monkeypatch.setattr(gravity_owner, 'profile_compensates', lambda backend=None: ours)
+    scene = profile_metadata('panda_functionbay', host='h')['sim_scene']
+    monkeypatch.setenv(sim_db.DATABASE_ENV, make_json_scene(str(tmp_path), scene=scene, gravity_use=use))
+    assert profile_metadata('panda_functionbay', host='h')['gravity_compensation_by'] == owner
+
+
+def test_unreadable_simulator_database_leaves_the_owner_unknown(tmp_path, monkeypatch):
+    """설정 DB 를 못 읽으면 키를 싣지 않는다 — 없는 키가 '모름'이다(R4.6). 짐작한 값을 싣지 않는다."""
+    pytest.importorskip('robot_control.functionbay.gravity_owner')
+    from robot_control.functionbay import sim_db
+
+    monkeypatch.setenv(sim_db.DATABASE_ENV, str(tmp_path / 'absent'))
+    meta = profile_metadata('panda_functionbay', host='h')
+    assert 'gravity_compensation' in meta
+    assert 'gravity_compensation_by' not in meta
+
+
 def test_jtc_profile_has_no_streaming_or_scene_keys():
     pytest.importorskip('robot_control.backends')
     meta = profile_metadata('panda_isaac', host='h')

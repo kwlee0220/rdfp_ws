@@ -19,6 +19,11 @@ joint_parameters_*.json`, 옛 빌드는 `<씬>__Manipulator_1_vm.xml` 의 `<Gain
     r1        Kp  200   ← **1/10**. 이 씬을 띄우면 보상이 1/10 만 걸린다
     indy7_01  Kp 20000  (다른 로봇)
 
+**중력 보상 주체도 대조한다** — 프로파일 보상 블록과 씬 솔버의 `Gravity_Compensation.Use` 가
+**둘 다 켜졌거나(이중 보상) 둘 다 꺼졌으면** 종료 코드 1 이다(`robot_control.functionbay.gravity_owner`).
+게인이 맞아도 이중 보상은 통과해 버렸다(2026-12-14, `MMR-Build_261214`). 솔버가 보상하는 씬에서는
+우리 `Kp` 를 쓰지 않으므로 게인 대조를 건너뛴다.
+
 **활성 씬은 `Database/SolverConfig/SolverConfig.json` 이 알려 준다** (`MsFile`). 그래서
 이 스크립트는 어느 씬이 떠 있는지까지 자동으로 판단한다 — 팔을 움직이지 않는다.
 
@@ -118,6 +123,35 @@ def profile_kp() -> Optional[float]:
     return None if not spec else float(spec.get('kp', 2000.0))
 
 
+def check_owner(database: str, active: Optional[str]) -> bool:
+    """중력 보상 주체를 출력하고, 정확히 한 쪽만 보상하면 참이다.
+
+    **이중 보상(둘 다)과 무보상(둘 다 아님)을 잡는다** — 게인 대조만으로는 못 잡는다. 2026-12-14 의
+    `MMR-Build_261214` 는 배포본이 솔버 보상을 켜고(`Gravity_Compensation Use=true`) 우리 프로파일도 켜서
+    이중이었는데, 게인은 일치해 A-19 를 통과했다.
+    """
+    from robot_control.functionbay import gravity_owner
+
+    try:
+        result = gravity_owner.inspect(BACKEND, database)
+    except (OSError, ValueError) as exc:
+        print(f'중력 보상 주체: 판정 실패 — {exc}')
+        return False
+    label = {gravity_owner.OWNER_RDFP: '우리 스택', gravity_owner.OWNER_SIMULATOR: '시뮬레이터 솔버',
+             gravity_owner.OWNER_BOTH: '**둘 다 — 이중 보상**', gravity_owner.OWNER_NONE: '**없음 — 무보상**'}
+    print(f'중력 보상 주체 ({result.scene}): {label[result.owner]}   '
+          f'[씬 Use={"true" if result.simulator else "false"} · '
+          f'프로파일 {"블록" if result.ours else "null"}]')
+    if active and active != result.scene:
+        print(f'  ⚠ 활성 씬 {active} 이 프로파일 sim_scene {result.scene} 과 다르다 — 프로파일 씬으로 판정했다')
+    if not result.ok:
+        print(f'  ❌ 한 쪽만 켠다 — 씬 {result.scene} 솔버의 Use 를 바꾸거나 프로파일 블록을 바꾼다.')
+        print(f'     {result.message}')
+        return False
+    print('  ✅ 한 쪽만 보상한다')
+    return True
+
+
 def main() -> None:
     database = sys.argv[1] if len(sys.argv) > 1 else default_database()
     print(f'MMR_Database: {database}')
@@ -141,10 +175,11 @@ def main() -> None:
             print(f'{"":<23}⚠ 축마다 다르다: {kp}')
 
     print()
+    if not check_owner(database, scene):
+        raise SystemExit(1)
     ours = profile_kp()
     if ours is None:
-        print('우리 설정: 중력 보상 **꺼짐** (motion.gravity_compensation 없음)')
-        print('  → 벤더가 A-1 을 반영했다면 정상이다. 아니면 켜야 한다.')
+        print('우리 설정: 중력 보상 꺼짐 — 시뮬레이터가 보상하므로 우리 Kp 대조는 하지 않는다.')
         return
     if scene is None:
         raise SystemExit('활성 씬을 판별하지 못해 대조할 수 없다 — SolverConfig.json 을 본다')

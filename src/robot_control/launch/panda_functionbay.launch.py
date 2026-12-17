@@ -417,6 +417,9 @@ def create_readiness_gate_node() -> Node:
             "gripper_topic": LaunchConfiguration("fb_gripper_report_topic"),
             "expected_gripper_axes": _GRIPPER_AXES,
             "sim_scene": _SIM_SCENE,
+            # 중력 보상 대조 — 프로파일 보상 블록과 씬 `Gravity_Compensation.Use` 가 둘 다 켜졌거나
+            # 둘 다 꺼졌으면 종료 코드 2 (이중 보상 · 무보상은 에러 없이 팔만 어긋난다).
+            "gravity_backend": _BACKEND.name,
         }],
     )
 

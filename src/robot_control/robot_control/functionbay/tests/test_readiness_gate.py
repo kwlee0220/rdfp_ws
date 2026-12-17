@@ -92,3 +92,45 @@ def test_zero_expected_axes_turns_the_check_off():
         assert gate.ready
     finally:
         gate.destroy_node()
+
+
+def test_double_gravity_compensation_stops_the_gate(tmp_path, monkeypatch):
+    """씬 솔버도 보상하고 우리 프로파일도 보상하면(이중) 게이트가 문제를 낸다 — `main` 은 종료 코드 2."""
+    from robot_control.functionbay import gravity_owner, sim_db
+    from robot_control.functionbay.tests.fake_sim_db import make_json_scene
+
+    monkeypatch.setattr(gravity_owner, 'profile_compensates', lambda backend=None: True)
+    monkeypatch.setenv(sim_db.DATABASE_ENV, make_json_scene(str(tmp_path), gravity_use='true'))
+    gate = _gate(gravity_backend='panda_functionbay')
+    try:
+        assert gate.gravity_problem and 'Double gravity compensation' in gate.gravity_problem
+    finally:
+        gate.destroy_node()
+
+
+def test_a_single_owner_passes_and_an_unreadable_database_only_warns(tmp_path, monkeypatch):
+    from robot_control.functionbay import gravity_owner, sim_db
+    from robot_control.functionbay.tests.fake_sim_db import make_json_scene
+
+    monkeypatch.setattr(gravity_owner, 'profile_compensates', lambda backend=None: False)
+    monkeypatch.setenv(sim_db.DATABASE_ENV, make_json_scene(str(tmp_path / 'ok'), gravity_use='true'))
+    gate = _gate(gravity_backend='panda_functionbay')
+    try:
+        assert gate.gravity_problem is None
+    finally:
+        gate.destroy_node()
+
+    monkeypatch.setenv(sim_db.DATABASE_ENV, str(tmp_path / 'absent'))
+    gate = _gate(gravity_backend='panda_functionbay')
+    try:
+        assert gate.gravity_problem is None, '설정 DB 를 못 읽는 것을 실패로 바꾸면 안 된다'
+    finally:
+        gate.destroy_node()
+
+
+def test_without_gravity_backend_nothing_is_checked():
+    gate = _gate()
+    try:
+        assert gate.gravity_problem is None
+    finally:
+        gate.destroy_node()

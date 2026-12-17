@@ -36,17 +36,25 @@ sim_scenes:
     motion:
       gravity_compensation: null
       settle: { quiet_sec: 0.6 }
-  # Crisp(서울대) · `t1_ms.json` 의 `SNU_1` 블록(옛 빌드 `t1__SNU_1_vm.xml`). 벤더 보상이 없어 **우리가 보상한다.** 팔 게인이
+  # Crisp(서울대) · `t1_ms.json` 의 `SNU_1` 블록(옛 빌드 `t1__SNU_1_vm.xml`). 팔 게인이
   # `MMR-Build_260929` 에서 2000 → **20000** 으로 10배 올랐다 — 틀리면 보상이 그 배수로 걸린다.
+  # ⚠️ `MMR-Build_261214` 부터 Crisp 솔버에도 벤더 보상이 있다 — `t1_ms.json` Solver.Variables 의
+  # `"Gravity_Compensation": {"Use": ..., "URDF": "panda_urdf_tool"}`. **배포본은 `"true"` 다.** 벤더 모델은
+  # 우리 모델과 τ_g 가 같고(최대 차 1.8e-6 N·m) 둘 중 하나만 켜면 결과가 같다(2026-12-14 인수 실측).
+  # **둘 다 켜면 이중 보상**이다 — 잔차 부호가 뒤집혀 horizontal j2 +0.0026 rad, 정착 불가. 그래서 짝으로 바꾼다:
+  #   벤더 보상(현재 운용, 2026-12-14 전환) : 씬 "Use": "true"  + 아래 `gravity_compensation: null`
+  #   우리 보상(261209 이하 빌드는 이것뿐)   : 씬 "Use": "false" + 아래 블록으로 되살린다 —
+  #     gravity_compensation:
+  #       urdf_package: panda_ftsensor_robotiq
+  #       urdf_relative_path: urdf/panda_ftsensor_robotiq.urdf
+  #       kp: 20000.0
+  # 짝이 어긋나면 readiness_gate 가 기동을 멈춘다(gravity_owner). 결과: checklist_results/MMR-Build_인수_결과_261214_t1.md
   t1:
     solver: Crisp
     gripper:
       profile_file: config/functionbay_gripper_crisp.json       # 6축 · 라디안 · 위치 나열
     motion:
-      gravity_compensation:
-        urdf_package: panda_ftsensor_robotiq
-        urdf_relative_path: urdf/panda_ftsensor_robotiq.urdf
-        kp: 20000.0
+      gravity_compensation: null    # 벤더 솔버가 보상한다 (MMR-Build_261214~)
       settle: { quiet_sec: 2.5 }
 
 # MoveGroup 클라이언트가 팔에 명령을 보내는 채널.
@@ -91,7 +99,7 @@ simulator:
   # `VariableModel/<sim_scene>__floating_*_vm.xml`)에서 읽고
   # (`robot_control.functionbay.sim_db`), `fb_gains` · `fb_wait_chart` · `fb_sim_restart.sh` 도
   # 이 경로로 빌드를 찾는다. **새 빌드를 받으면 이 한 줄을 바꾼다**(`FB_MMR_DATABASE` 가 이긴다).
-  database_dir: /mnt/d/MMR-Build_261209/MMR_Database
+  database_dir: /mnt/d/MMR-Build_261214/MMR_Database
   # **`MMR-Build_261120` 부터 관절 토픽이 하나로 합쳐졌다** — 보고 `/out_/joint_states`(팔 7 +
   # 그리퍼 6), 명령 `/in_/joint_command`(이름으로 대응, 일부 관절만 보내도 나머지는 유지).
   # launch 가 `fb_topic_adapter` 를 띄워 위의 옛 분리 토픽과 잇는다 — 스택 · `fb_*` 스크립트는

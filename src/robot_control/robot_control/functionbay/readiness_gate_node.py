@@ -17,10 +17,11 @@ orchestration 코드는 그대로다.
 시뮬레이터를 다른 씬(`-Model`)으로 띄우고 프로파일 `sim_scene` 을 안 바꾸면 예전에는 스택이
 멀쩡히 올라왔다가 **그리퍼 명령이 거부될 때에야** 드러났다(2026-10-20).
 
-**씬 대조** — `expected_gripper_axes` 를 주면 그리퍼 보고도 하나 받아 **축 수를 프로파일의
-씬과 맞춰 본다**(펑션베이 `r2` 2축 · `t1` 6축). 다르면 종료 코드 2 로 끝나 launch 가 내려간다.
-시뮬레이터를 다른 씬(`-Model`)으로 띄우고 프로파일 `sim_scene` 을 안 바꾸면 예전에는 스택이
-멀쩡히 올라왔다가 **그리퍼 명령이 거부될 때에야** 드러났다(2026-10-20).
+**중력 보상 대조** — `gravity_backend` 를 주면 기동하자마자 그 프로파일의 보상 블록과 시뮬레이터 씬의
+`Gravity_Compensation.Use` 를 맞춰 본다(`gravity_owner`). **둘 다 켜졌거나(이중 보상) 둘 다 꺼졌으면**
+종료 코드 2 로 끝난다 — 어느 쪽도 에러 없이 "팔이 몇 mm 어긋난 곳에 선다"로만 나타나기 때문이다
+(2026-12-14, 배포본 그대로 + 기존 프로파일이 이중 보상이었다). 설정 DB 를 못 읽으면(드라이브 미장착 등)
+경고만 하고 계속한다 — 모름을 실패로 바꾸면 고정물 · 씬 노드와 무관한 기동까지 막는다.
 
 파라미터
 --------
@@ -32,6 +33,7 @@ timeout_sec   60.0                   이 시간 안에 안 오면 실패 종료
 gripper_topic ""                     씬 대조에 쓸 그리퍼 보고 토픽. 비우면 안 본다
 expected_gripper_axes 0              프로파일 씬의 그리퍼 축 수. 0 이면 안 본다
 sim_scene     ""                     프로파일의 씬 이름 (오류 메시지용)
+gravity_backend ""                   중력 보상 주체를 대조할 백엔드. 비우면 안 본다
 ============= ====================== ==========================================
 """
 
@@ -48,6 +50,7 @@ from rclpy.node import Node
 
 from sensor_msgs.msg import JointState
 
+from robot_control.functionbay import gravity_owner
 from robot_control.ros2_utils import get_parameter, parse_float, parse_int, parse_str
 
 _DEFAULT_TOPIC = '/output/panda_joint'
@@ -69,6 +72,7 @@ class ReadinessGateNode(Node):
         self.declare_parameter('gripper_topic', '')
         self.declare_parameter('expected_gripper_axes', 0)
         self.declare_parameter('sim_scene', '')
+        self.declare_parameter('gravity_backend', '')
 
         self._topic = get_parameter(self, 'topic', parse_str)
         self._timeout_sec = get_parameter(self, 'timeout_sec', parse_float)
@@ -78,6 +82,7 @@ class ReadinessGateNode(Node):
         self._expected_axes = get_parameter(self, 'expected_gripper_axes', parse_int)
         self._sim_scene = get_parameter(self, 'sim_scene', parse_str).strip()
         self._check_scene = bool(self._gripper_topic) and self._expected_axes > 0
+        self._gravity_problem = self._check_gravity(get_parameter(self, 'gravity_backend', parse_str).strip())
 
         self._received = False
         self._gripper_axes: Optional[int] = None
@@ -96,6 +101,25 @@ class ReadinessGateNode(Node):
             self.get_logger().info(
                 f"Scene check: expecting {self._expected_axes} gripper axes on "
                 f"'{self._gripper_topic}' (profile sim_scene {self._sim_scene or '?'!r})")
+
+    def _check_gravity(self, backend: str) -> Optional[str]:
+        """중력 보상 주체를 판정한다. 문제가 있으면 그 설명, 없거나 모르면 `None`."""
+        if not backend:
+            return None
+        try:
+            result = gravity_owner.inspect(backend)
+        except (OSError, ValueError) as exc:
+            self.get_logger().warning(f'Gravity compensation check skipped: {exc}')
+            return None
+        if result.ok:
+            self.get_logger().info(result.message)
+            return None
+        return result.message
+
+    @property
+    def gravity_problem(self) -> Optional[str]:
+        """중력 보상 짝이 어긋났으면 그 설명(이중 · 없음), 아니면 `None`."""
+        return self._gravity_problem
 
     @property
     def received(self) -> bool:
@@ -169,6 +193,9 @@ def main(args=None) -> int:
     node = None
     try:
         node = ReadinessGateNode()
+        if node.gravity_problem:
+            node.get_logger().error(node.gravity_problem)
+            return 2
         # **벽시계(monotonic)로 잰다. ROS 클럭을 쓰면 안 된다.**
         #
         # `use_sim_time` 이 켜진 백엔드(Isaac)에서는 첫 `/clock` 을 받기 전까지

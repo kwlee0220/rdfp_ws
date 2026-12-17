@@ -228,6 +228,54 @@ def joint_gains(database: str, scene: str) -> dict:
     return gains
 
 
+#: 솔버의 `Gravity_Compensation.Use` 값 → bool. 이 밖의 값은 거부한다(조용히 꺼짐으로 읽지 않는다).
+_USE_VALUES = {'true': True, 'false': False}
+
+
+def _parse_use(value, where: str) -> bool:
+    text = str(value).strip().lower()
+    if text not in _USE_VALUES:
+        raise ValueError(f'{where}: Gravity_Compensation Use={value!r} is neither "true" nor "false"')
+    return _USE_VALUES[text]
+
+
+def solver_gravity_compensation(database: str, scene: str) -> bool:
+    """씬의 솔버가 **스스로 중력을 보상하는가** — `Gravity_Compensation.Use`.
+
+    json 씬(`261120`~)은 `Assembly.Solver[*].Variables.Gravity_Compensation`, 옛 xml 씬은
+    `<씬>__*_vm.xml` 의 `<Gravity_Compensation Use=... />` 를 읽는다. **블록이 없으면 `False`** 다 —
+    벤더 규약이 "항목이 없으면 보상 없이 동작한다"이다(MMR-Build_261214 릴리즈노트).
+
+    Raises:
+        FileNotFoundError: 씬 파일이 없을 때.
+        ValueError: `Use` 가 `true`/`false` 가 아니거나 솔버 블록끼리 값이 다를 때.
+    """
+    if uses_json(database, scene):
+        path = scene_json_path(database, scene)
+        values = []
+        for block in _json_blocks(load_scene_json(database, scene), 'Solver'):
+            spec = (block.get('Variables') or {}).get('Gravity_Compensation')
+            if isinstance(spec, dict) and 'Use' in spec:
+                values.append(_parse_use(spec['Use'], path))
+    else:
+        folder = _variable_model_dir(database)
+        listing = os.listdir(folder) if os.path.isdir(folder) else []
+        names = sorted(n for n in listing if n.startswith(f'{scene}__') and n.endswith('_vm.xml'))
+        if not names:
+            raise FileNotFoundError(f'{folder}: no {scene}__*_vm.xml and no {scene}_ms.json — '
+                                    f'wrong scene name or wrong build?')
+        path = folder
+        values = []
+        for name in names:
+            root = ET.parse(os.path.join(folder, name)).getroot()
+            for element in root.iter('Gravity_Compensation'):
+                if 'Use' in element.attrib:
+                    values.append(_parse_use(element.get('Use'), os.path.join(folder, name)))
+    if len(set(values)) > 1:
+        raise ValueError(f'{path}: solver blocks disagree on Gravity_Compensation Use ({values})')
+    return bool(values and values[0])
+
+
 def chart_file_name(database: str, scene: str) -> str:
     """json 씬이 시작할 때 재생하는 차트 이름 (`JointReference` 블록의 `Chart_File_Name`)."""
     path = scene_json_path(database, scene)
