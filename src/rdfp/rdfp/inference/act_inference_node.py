@@ -23,6 +23,10 @@ time_from_start``. 이미 지난 점은 싣지 않는다. 다점 궤적이라 �
 도착 순서가 정해져 있지 않아, 안 기다리면 학습(시차 0)과 달리 한 프레임 앞 영상을 먹인다.
 짝이 없으면 그 프레임은 건너뛴다. P3 는 추가 카메라의 실측 주기도 학습 주기와 대조한다.
 
+**압축 카메라(펑션베이, 2026-12-17).** 이름이 ``…/compressed`` 인 카메라 토픽(주 · 추가 모두)은
+``sensor_msgs/CompressedImage`` 로 구독하고 JPEG 을 PyAV 로 ``rgb24`` 로 푼다 — 학습 로더와 같은
+디코더다(``observation.rgb_from_compressed``).
+
 서비스 ``~/enable`` (``std_srvs/SetBool``): ``true`` 면 P3 대조를 통과했을 때만 켜고, 켤 때마다
 정책 · planner · 그리퍼 래치를 비운다(회차 시작). ``false`` 면 끈다. 켜진 지
 ``max_duration_sec`` 가 지나면 스스로 끈다. 상태는 ``~/active`` (TRANSIENT_LOCAL) 로 낸다.
@@ -43,7 +47,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rdfp_msgs.msg import GripperCommand, GripperState
-from sensor_msgs.msg import Image, JointState
+from sensor_msgs.msg import CompressedImage, Image, JointState
 from std_msgs.msg import Bool
 from std_srvs.srv import SetBool
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
@@ -54,12 +58,20 @@ from robot_control.camera.qos import (
 
 from .checkpoint import MetadataError, build_deploy_spec, check_deploy, load_checkpoint_info
 from .observation import (
-    ExtraFrameBuffer, FrameRateMeter, GripperWidthBuffer, JointStateBuffer, ObservationError, rgb_from_image)
+    ExtraFrameBuffer, FrameRateMeter, GripperWidthBuffer, JointStateBuffer, ObservationError,
+    is_compressed_topic, require_jpeg_decoder, rgb_from_compressed, rgb_from_image)
 from .planner import GripperLatch, NonMonotonicFrameError, OffGridError, make_planner
 
 
 def _stamp_sec(stamp) -> float:
     return stamp.sec + stamp.nanosec * 1e-9
+
+
+def _rgb(msg) -> np.ndarray:
+    """카메라 메시지(``Image`` · ``CompressedImage``)를 RGB HWC uint8 로."""
+    if isinstance(msg, CompressedImage):
+        return rgb_from_compressed(msg.format, msg.data)
+    return rgb_from_image(msg.encoding, msg.height, msg.width, msg.step, msg.data)
 
 
 def _duration(sec: float) -> Duration:
@@ -95,6 +107,8 @@ class ActInferenceNode(Node):
         self.extra_topics = self._resolve_extra_topics(p('extra_camera_topics').value)
         self.max_extra_lag_sec = float(p('max_extra_lag_sec').value)
         self.extra_wait_sec = float(p('extra_wait_sec').value)
+        if any(is_compressed_topic(t) for t in [self.camera_topic, *self.extra_topics]):
+            require_jpeg_decoder()
 
         # torch · lerobot 은 여기서 처음 import 된다 (policy_runner 참조).
         from .policy_runner import ActPolicyRunner
@@ -226,9 +240,10 @@ class ActInferenceNode(Node):
             if not ready_to_subscribe(self.reliability_setting, publishers):
                 continue
             reliability = choose_reliability(self.reliability_setting, publishers)
-            self._image_subs[topic] = self.create_subscription(Image, topic, callback,
+            msg_type = CompressedImage if is_compressed_topic(topic) else Image
+            self._image_subs[topic] = self.create_subscription(msg_type, topic, callback,
                                                                image_qos(reliability, depth))
-            self.get_logger().info(f'subscribed {topic} ({reliability}, depth {depth})')
+            self.get_logger().info(f'subscribed {topic} ({msg_type.__name__}, {reliability}, depth {depth})')
         if len(self._image_subs) == len(wanted):
             self._probe_timer.cancel()
 
@@ -324,7 +339,7 @@ class ActInferenceNode(Node):
 
     # ----- 프레임 → 목표 ---------------------------------------------------------
 
-    def _on_image(self, msg: Image) -> None:
+    def _on_image(self, msg) -> None:
         t_frame = _stamp_sec(msg.header.stamp)
         self.meter.push(t_frame)
         if not self.active:
@@ -347,7 +362,7 @@ class ActInferenceNode(Node):
         else:
             self._pending = (msg, time.monotonic() + self.extra_wait_sec)
 
-    def _on_extra_image(self, j: int, msg: Image) -> None:
+    def _on_extra_image(self, j: int, msg) -> None:
         t = _stamp_sec(msg.header.stamp)
         self.extra_meters[j].push(t)
         self.extra_buffers[j].push(t, msg)
@@ -367,15 +382,15 @@ class ActInferenceNode(Node):
         self._stats['waited_ms'].append(max(0.0, self.extra_wait_sec - (deadline - time.monotonic())) * 1000.0)
         self._process_frame(msg)
 
-    def _process_frame(self, msg: Image) -> None:
+    def _process_frame(self, msg) -> None:
         t_frame = _stamp_sec(msg.header.stamp)
         try:
-            rgb = rgb_from_image(msg.encoding, msg.height, msg.width, msg.step, msg.data)
+            rgb = _rgb(msg)
             qpos = np.asarray(self.joints.at(t_frame) + (self.widths.at(t_frame),), dtype=np.float32)
             extra = []
             for buffer in self.extra_buffers:
                 emsg, lag = buffer.pick(t_frame, self.max_extra_lag_sec)
-                extra.append(rgb_from_image(emsg.encoding, emsg.height, emsg.width, emsg.step, emsg.data))
+                extra.append(_rgb(emsg))
                 self._stats['extra_lag_ms'].append(lag * 1000.0)
         except ObservationError as exc:
             self.get_logger().warning(f'frame skipped: {exc}', throttle_duration_sec=2.0)

@@ -147,6 +147,11 @@ retargeting), `ee_twist_node` (목표 pose → `/servo_node/delta_twist_cmds`).
 수집 노드 4종(`session_control_node`, `rdfp_image_viewer_node`, `rdfp_image_recorder`,
 `target_joint_cmds_publisher`)**만** 띄운다. 제어 스택은 별도 터미널에서 미리 올린다.
 
+**손목 카메라가 있는 백엔드는 레코더가 하나 더 뜬다** — `rdfp_image_recorder_wrist_camera`(파일 접두사
+`wrist_camera`, 주 레코더와 같은 `output_dir` · 같은 `enable_image_recorder`). 카메라 정의는 백엔드마다 정본이 다르다:
+Isaac 은 씬 파일 `isaac_scene.json` 의 `wrist_camera` 블록(raw), 펑션베이는 프로파일 `camera.wrist_*`
+(재stamp 중계 출력 `/camera_image_2_aligned/compressed` 를 JPEG 그대로, 2026-12-17). mock 에는 없다.
+
 ```bash
 ros2 launch robot_control panda_mock.launch.py          # 터미널 1 — 로봇
 ros2 launch rdfp rdfp_collect.launch.py backend:=panda_mock   # 터미널 2 — 수집
@@ -423,6 +428,7 @@ rdfp_collect.launch.py        (rdfp — 수집 노드 묶음, 별도 터미널)
  ├─ session_control_node
  ├─ rdfp_image_viewer_node
  ├─ rdfp_image_recorder                         (enable_image_recorder)
+ ├─ rdfp_image_recorder_wrist_camera            (enable_image_recorder, 손목 카메라가 있는 백엔드만)
  └─ target_joint_cmds_publisher
 ```
 

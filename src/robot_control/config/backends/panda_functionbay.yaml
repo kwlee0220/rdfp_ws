@@ -94,6 +94,10 @@ simulator:
   # (stamp 를 관절과 같은 축으로 옮긴 중계 출력)을 받는다. 진단 도구(`fb_checkup`
   # · `fb_stamp`)는 벤더의 stamp 를 봐야 하므로 이 원본을 직접 구독한다.
   camera_compressed_topic: /camera_image/compressed
+  # 손목 카메라 원본 — t1 씬 `RGBCamera_1`(`robotiq_85_base_link` 에 붙음, 640×480 · 10 Hz).
+  # 고정 카메라와 **같은 `frame_id`(`camera_link`)** 로 나오므로 중계가 `camera.wrist_frame_id`
+  # 로 바꿔 낸다. 씬에 손목 카메라가 없으면 중계는 받을 것 없이 떠 있기만 한다.
+  wrist_camera_compressed_topic: /camera_image_2/compressed
   # 시뮬레이터 **설정 DB** — WSL 경로, 빌드 폴더 아래 `MMR_Database`. 고정물 위치(`peg_hole`
   # · `peg_tray`)를 여기의 `Database/ModelSystem/<sim_scene>_ms.json`(옛 빌드는
   # `VariableModel/<sim_scene>__floating_*_vm.xml`)에서 읽고
@@ -163,6 +167,15 @@ camera:
   # 관절 · 명령 · `/session` 과 같은 벽시계 축에 둔다. 세션 레코더 · 뷰어가 이 값을
   # 따르므로 수집 계층은 변환을 모른다. 원본은 `simulator.camera_compressed_topic`.
   compressed_topic: /camera_image_aligned/compressed
+  # 손목 카메라의 중계 출력(stamp 정렬 + frame_id 분리). `rdfp_collect` 가 이 토픽에 레코더를
+  # 하나 더 붙인다(파일 접두사 `wrist_camera`, JPEG 그대로). 이름은 Isaac 손목 카메라
+  # (`isaac_scene.json` 의 `wrist_camera.frame_id`)와 맞췄다.
+  wrist_compressed_topic: /camera_image_2_aligned/compressed
+  wrist_frame_id: wrist_camera
+  # 씬 json `RGBCamera_1` 블록의 `camera/Resolution` · `ROS2/Publish_Frequency`(261214 t1: 640 480 · 10).
+  # **씬 카메라를 바꾸면 함께 바꾼다** — 주 카메라의 `resolution` · `fps` 와 같은 함정이다.
+  wrist_resolution: 640x480
+  wrist_fps: 10
   # raw 를 요구하는 소비자(뷰어)를 위해 `image_transport/republish` 가 되살리는 이름.
   # **raw 로 되살리는 순간 압축으로 아낀 대역폭이 돌아온다** (0.27 → 9.2 MB/s, 36배)
   # — 그래서 되살리기는 뷰어를 켤 때만 뜬다.

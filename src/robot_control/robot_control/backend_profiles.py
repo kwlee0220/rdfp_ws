@@ -99,6 +99,8 @@ _BLOCK_KEYS = {
     # `camera_compressed_topic` 은 **시뮬레이터 원본** 카메라다. 소비자가 받는
     # `camera.compressed_topic` 과 다를 수 있다 — 펑션베이는 그 사이에서 stamp 를
     # 관절과 같은 축으로 옮기는 중계(`fb_camera_restamp`)가 돈다.
+    # `wrist_camera_compressed_topic` 은 손목 카메라의 원본이다 — 있으면 launch 가 중계를
+    # 하나 더 띄워 `camera.wrist_compressed_topic` 으로 낸다.
     #
     # `database_dir` 은 시뮬레이터 **설정 DB**(`MMR_Database`) 폴더다 — 물체 배치의 정본인
     # 씬 설정(`Database/ModelSystem/<씬>_ms.json`, 옛 빌드는 `VariableModel/<씬>__*_vm.xml`)이
@@ -109,7 +111,8 @@ _BLOCK_KEYS = {
     # `/in_/joint_command`)이다. 있으면 launch 가 `fb_topic_adapter` 로 위의 옛 분리 토픽과
     # 잇는다(`robot_control.functionbay.topic_adapter`). `null` 이면 옛 빌드라 어댑터가 없다.
     'simulator': {'joint_report_topic', 'joint_command_topic', 'gripper_command_topic',
-                  'gripper_report_topic', 'camera_compressed_topic', 'database_dir', 'native'},
+                  'gripper_report_topic', 'camera_compressed_topic',
+                  'wrist_camera_compressed_topic', 'database_dir', 'native'},
     'servo': {'linear_scale', 'joint_source', 'command_out_type', 'command_out_topic'},
     # 팔 이동의 **전역 기본값**. 백엔드마다 안전한 속도가 다르다 — 시뮬레이터가
     # 내부 보간을 안 하거나 처짐이 크면 느리게 도는 편이 낫다. 생략하면 코드
@@ -136,8 +139,13 @@ _BLOCK_KEYS = {
     #   · Isaac      — `scene.file`(`isaac_scene.json`)의 `camera` 블록이 정본이고
     #                  시뮬레이터도 그것을 읽는다 (여기 적지 않는다)
     #   · 펑션베이   — 공유 정의 파일이 없다 (여기가 정본이다)
+    #
+    # `wrist_*` 는 펑션베이 손목 카메라다 — 중계 출력 · 그 출력에 붙일 `frame_id` · 레코더에
+    # 선언할 해상도와 fps(공유 정의 파일이 없어 여기가 정본이다). Isaac 손목 카메라는
+    # `scene.file` 의 `wrist_camera` 블록이 갖는다.
     'camera': {'source', 'image_topic', 'compressed_topic', 'resolution', 'fps',
-               'pixel_format'},
+               'pixel_format', 'wrist_compressed_topic', 'wrist_frame_id',
+               'wrist_resolution', 'wrist_fps'},
     # 팔 끝을 가리키는 **두 프레임**. `tip` 은 MoveIt 계획 그룹의 끝 링크라 데카르트
     # 목표가 해석되는 기준이고, `ee` 는 `/ee_pose` 가 발행하는 **작업 기준점**이다.
     # **둘은 같지 않다** — 펑션베이의 `grasp_center` 는 149 mm, mock 의 `panda_hand` 는

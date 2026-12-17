@@ -121,3 +121,30 @@ def test_zero_stamp_frames_get_the_reception_time(node):
     node._on_image(_image(0))
     assert len(sent) == 1
     assert abs(_ns(sent[0].header.stamp) / 1e9 - time.time()) < 1.0
+
+
+def test_keeps_the_source_frame_id_by_default(node):
+    """`frame_id` 를 주지 않으면 원본 frame_id 를 그대로 둔다."""
+    sent = _capture(node)
+    node._on_reference(_pair(SIM0, EPOCH_OFFSET))
+    image = _image(SIM0)
+    image.header.frame_id = 'camera_link'
+    node._on_image(image)
+    assert [m.header.frame_id for m in sent] == ['camera_link']
+
+
+def test_overrides_the_frame_id_when_given():
+    """손목 카메라 인스턴스처럼 `frame_id` 를 주면 출력 frame_id 를 바꾼다."""
+    from rclpy.parameter import Parameter
+    n = CameraRestampNode(parameter_overrides=[
+        Parameter('frame_id', Parameter.Type.STRING, 'wrist_camera')])
+    try:
+        sent = _capture(n)
+        n._on_reference(_pair(SIM0, EPOCH_OFFSET))
+        image = _image(SIM0)
+        image.header.frame_id = 'camera_link'
+        n._on_image(image)
+        assert [m.header.frame_id for m in sent] == ['wrist_camera']
+        assert _ns(sent[0].header.stamp) == SIM0 + EPOCH_OFFSET
+    finally:
+        n.destroy_node()

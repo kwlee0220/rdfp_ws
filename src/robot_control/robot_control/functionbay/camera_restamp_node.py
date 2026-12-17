@@ -20,6 +20,13 @@ aligned`), 카메라도 **같은 오프셋**을 받아야 둘의 관계가 보�
 
 소비자는 stamp 로 정렬하므로 이 지연은 데이터에 영향이 없다.
 
+frame_id
+--------
+`frame_id` 를 주면 출력 `header.frame_id` 를 그 값으로 바꾼다. 비우면(기본) 원본을 그대로 둔다.
+t1 씬의 두 카메라(고정 `RealSenseD435_1` · 손목 `RGBCamera_1`)는 시뮬레이터가 **둘 다
+`camera_link`** 로 내보내므로(2026-12-17 `MMR-Build_261214` 씬 json 확인) 손목 카메라 인스턴스가
+이것으로 프레임을 가른다. 이미지에만 붙는 이름이고 TF 는 내지 않는다.
+
 **출력 stamp 는 거꾸로 가지 않는다.** 정지 직후에는 짝 오프셋 차이가 프레임 간 sim 간격보다
 커질 수 있어(2026-09-17 실측 35 s 에 1건, −5.8 ms) 직전 출력 바로 뒤로 누른다.
 
@@ -32,6 +39,7 @@ input_topic              /camera_image/compressed                시뮬레이터
 output_topic             /camera_image_aligned/compressed        정렬된 재발행
 time_reference_topic     /functionbay/stamp_reference            `joint_state_fusion` 의 쌍
 max_hold_sec             2.0                                     짝을 기다리는 최대 시간
+frame_id                 ''                                      출력 frame_id (빈 값 = 원본 유지)
 ======================== ======================================= =============================
 """
 
@@ -65,18 +73,20 @@ _WARN_INTERVAL_SEC = 5.0
 class CameraRestampNode(Node):
     """카메라 프레임을 관절 표본의 오프셋으로 재stamp 해 재발행한다."""
 
-    def __init__(self) -> None:
-        super().__init__('camera_restamp')
+    def __init__(self, **kwargs) -> None:
+        super().__init__('camera_restamp', **kwargs)
 
         self.declare_parameter('input_topic', _DEFAULT_INPUT_TOPIC)
         self.declare_parameter('output_topic', _DEFAULT_OUTPUT_TOPIC)
         self.declare_parameter('time_reference_topic', STAMP_REFERENCE_TOPIC)
         self.declare_parameter('max_hold_sec', _DEFAULT_MAX_HOLD_SEC)
+        self.declare_parameter('frame_id', '')
 
         input_topic = get_parameter(self, 'input_topic', parse_str)
         output_topic = get_parameter(self, 'output_topic', parse_str)
         reference_topic = get_parameter(self, 'time_reference_topic', parse_str)
         max_hold_sec = get_parameter(self, 'max_hold_sec', parse_float)
+        self._frame_id = get_parameter(self, 'frame_id', parse_str)
         if max_hold_sec <= 0.0:
             raise ValueError(f"'max_hold_sec' must be > 0, got {max_hold_sec}")
         self._max_hold_ns = int(max_hold_sec * 1e9)
@@ -98,7 +108,8 @@ class CameraRestampNode(Node):
 
         self.get_logger().info(
             f'CameraRestampNode started: {input_topic} -> {output_topic} '
-            f'(pairs from {reference_topic}, max_hold={max_hold_sec:.1f}s)')
+            f'(pairs from {reference_topic}, max_hold={max_hold_sec:.1f}s, '
+            f"frame_id={self._frame_id or '<unchanged>'})")
 
     def _on_reference(self, msg: TimeReference) -> None:
         sim_ns = stamp_to_ns(msg.time_ref)
@@ -151,6 +162,8 @@ class CameraRestampNode(Node):
 
     def _publish(self, msg: CompressedImage, stamp_ns: int) -> None:
         msg.header.stamp = ns_to_stamp(self._monotonic(stamp_ns), Time)
+        if self._frame_id:
+            msg.header.frame_id = self._frame_id
         self._publisher.publish(msg)
 
 

@@ -21,7 +21,7 @@
 | 관절 상태 | `joint_state_broadcaster` 100 Hz | `joint_state_broadcaster` 100 Hz (Isaac 은 `/isaac_joint_states` 로 비킨다) | `joint_state_fusion` ← `/output/panda_joint` 50 Hz, 벽시계로 정렬 |
 | 시계 | 벽시계 | **`use_sim_time: true`** (`/clock`) | 벽시계 (`/clock` 은 쓰지 않는다) |
 | `/scene/objects` · `/scene/reset` | `mock_scene_state_node` — 둘 다 | `isaac_scene_state_node` — 둘 다 (`simulation_interfaces`) | `functionbay_scene_state_node` — 둘 다 (`/scene/reset` 은 설정 파일 쓰기 + 씬 재시작, 약 10 s) · `/scene/fixtures` |
-| 카메라 | OpenCV `camera_node` (장치) `bgr8` | Isaac 그래프 `/isaac/camera/image_raw` **`rgb8`** 640×480 10 fps (실측 프레임 누락 있음) | `/camera_image/compressed` (JPEG) → `fb_camera_restamp` |
+| 카메라 | OpenCV `camera_node` (장치) `bgr8` | Isaac 그래프 `/isaac/camera/image_raw` **`rgb8`** 640×480 10 fps (실측 프레임 누락 있음) | `/camera_image/compressed` (JPEG) → `fb_camera_restamp`. t1 손목 `/camera_image_2/compressed` → 두 번째 중계(`frame_id: wrist_camera`) |
 | 그리퍼 | `GripperActionNode` (mock 은 effort 없어 `grasp` 판정 불가) | `GripperActionNode` (`stall_effort` 1.0, 속도 조건 끔) | `Robotiq2FGripperNode` — 씬마다 축 수 · 단위 다름 |
 | 기본 속도 배율 | 1.0 | 1.0 | 0.4 |
 | 학습 데이터 | ✗ (파지 불가) | **○ — 1차 학습** | ○ (peg-in-hole 환경 대기) |

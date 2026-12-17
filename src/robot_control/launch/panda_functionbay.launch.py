@@ -11,6 +11,8 @@
     - /joint_state_fusion  — /output/panda_joint → /joint_states (이름 부여 · stamp 를
       벽시계 축으로 정렬하고 (정렬 timestamp, 원 stamp) 쌍을 /functionbay/stamp_reference 로 낸다)
     - /camera_restamp      — /camera_image/compressed → /camera_image_aligned/compressed
+    - /wrist_camera_restamp — /camera_image_2/compressed → /camera_image_2_aligned/compressed
+                             (frame_id `camera_link` → `wrist_camera`)
       (위 쌍으로 관절과 같은 오프셋을 더한다. 소비자는 이 출력을 받는다)
     - /readiness_gate      — 첫 관절 보고를 기동 완료 신호로 삼고 종료
 - ``moveit``: /move_group, /moveit_servo, /ee_pose_publisher
@@ -143,6 +145,9 @@ CAMERA_COMPRESSED_TOPIC = _BACKEND.value('camera', 'compressed_topic')
 # 시뮬레이터 **원본** 카메라. `CAMERA_COMPRESSED_TOPIC` 은 이것을 관절과 같은 stamp 축으로
 # 옮긴 중계 출력이다 — 둘을 혼동하면 소비자가 벤더의 흔들리는 stamp 를 그대로 받는다.
 FB_CAMERA_COMPRESSED_TOPIC = _BACKEND.value('simulator', 'camera_compressed_topic')
+FB_WRIST_CAMERA_COMPRESSED_TOPIC = _BACKEND.value('simulator', 'wrist_camera_compressed_topic')
+WRIST_CAMERA_COMPRESSED_TOPIC = _BACKEND.value('camera', 'wrist_compressed_topic')
+WRIST_CAMERA_FRAME_ID = _BACKEND.value('camera', 'wrist_frame_id')
 
 # `/joint_states` 의 손가락에 채우는 **고정값** (열림, m).
 #
@@ -304,6 +309,32 @@ def create_camera_restamp_node() -> Node:
     )
 
 
+def create_wrist_camera_restamp_node() -> Optional[Node]:
+    """손목 카메라를 같은 방식으로 재stamp 하고 `frame_id` 를 바꿔 재발행한다.
+
+    시뮬레이터가 두 카메라를 같은 `camera_link` 로 내므로 여기서 갈라 둔다. 프로파일에
+    손목 카메라 원본(`simulator.wrist_camera_compressed_topic`)이 없으면 띄우지 않는다.
+    """
+    if not FB_WRIST_CAMERA_COMPRESSED_TOPIC:
+        return None
+    if not (WRIST_CAMERA_COMPRESSED_TOPIC and WRIST_CAMERA_FRAME_ID):
+        raise ValueError(
+            "simulator.wrist_camera_compressed_topic needs camera.wrist_compressed_topic "
+            "and camera.wrist_frame_id in the backend profile")
+    return Node(
+        package="robot_control",
+        executable="fb_camera_restamp",
+        name="wrist_camera_restamp",
+        output="screen",
+        emulate_tty=True,
+        parameters=[{
+            "input_topic": FB_WRIST_CAMERA_COMPRESSED_TOPIC,
+            "output_topic": WRIST_CAMERA_COMPRESSED_TOPIC,
+            "frame_id": WRIST_CAMERA_FRAME_ID,
+        }],
+    )
+
+
 def create_image_viewer_node_for_functionbay() -> Node:
     """시뮬레이터 이미지를 화면에 띄우는 뷰어 노드. **기본 off** 다.
 
@@ -433,6 +464,7 @@ def generate_launch_description() -> LaunchDescription:
     robot_state_publisher = create_robot_state_publisher(moveit_config)
     joint_state_fusion = create_joint_state_fusion_node()
     camera_restamp = create_camera_restamp_node()
+    wrist_camera_restamp = create_wrist_camera_restamp_node()
     readiness_gate = create_readiness_gate_node()
     topic_adapter = create_topic_adapter_node()
 
@@ -508,6 +540,7 @@ def generate_launch_description() -> LaunchDescription:
         *([topic_adapter] if topic_adapter is not None else []),
         joint_state_fusion,
         camera_restamp,
+        *([wrist_camera_restamp] if wrist_camera_restamp is not None else []),
         readiness_gate,
         startup_handler,
     ])

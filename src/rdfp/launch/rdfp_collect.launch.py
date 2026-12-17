@@ -169,7 +169,7 @@ def _backend_defaults(name: str) -> dict:
         # 압축으로 아낀 대역폭이 그대로 돌아온다.
         "image_recorder_input_format":
             "mjpeg" if backend.camera_source == "compressed" else "rawvideo",
-        "extra_cameras": _scene_extra_cameras(backend),
+        "extra_cameras": _extra_cameras(backend),
     }
 
 
@@ -177,14 +177,23 @@ def _backend_defaults(name: str) -> dict:
 #: 주 카메라(`camera`)는 위의 레코더가 맡는다.
 EXTRA_SCENE_CAMERA_KEYS = ("wrist_camera",)
 
+#: 프로파일 `camera.wrist_*` 로 선언한 손목 카메라의 레코더 이름(= 파일 접두사). Isaac 손목
+#: 카메라(`isaac_scene.json` 의 `wrist_camera.name`)와 같게 둔다 — 백엔드가 달라도 같은 이름이다.
+PROFILE_WRIST_CAMERA_NAME = "wrist_camera"
 
-def _scene_extra_cameras(backend) -> list:
-    """씬 정의 파일이 선언한 추가 카메라 — 레코더 하나씩에 넘길 값.
 
-    `[{"name", "image_topic", "resolution", "fps"}]`. 씬 파일이 없거나 블록이 없으면 빈 목록이다.
+def _extra_cameras(backend) -> list:
+    """주 카메라 말고 레코더를 하나씩 더 붙일 카메라 — 씬 정의 파일과 프로파일에서 모은다.
+
+    `[{"name", "image_topic", "resolution", "fps", "input_format"}]`. 없으면 빈 목록이다.
     **이름이 파일 접두사가 된다** — 같은 `output_dir` 에 주 카메라(`session_*`)와 나란히 쌓이고,
     적재는 metadata 의 `topic` 으로 갈라 등록하므로 자리를 나눌 필요가 없다.
     """
+    return _scene_extra_cameras(backend) + _profile_extra_cameras(backend)
+
+
+def _scene_extra_cameras(backend) -> list:
+    """씬 정의 파일(Isaac `isaac_scene.json`)이 선언한 추가 카메라. raw 로 받는다."""
     path = backend.share_path(backend.value("scene", "file"))
     if not path or not os.path.isfile(path):
         return []
@@ -201,8 +210,33 @@ def _scene_extra_cameras(backend) -> list:
             "image_topic": block["image_topic"],
             "resolution": f"{size[0]}x{size[1]}",
             "fps": block["fps"],
+            "input_format": "rawvideo",
         })
     return cameras
+
+
+def _profile_extra_cameras(backend) -> list:
+    """프로파일 `camera.wrist_*` 가 선언한 손목 카메라(펑션베이, 2026-12-17).
+
+    펑션베이는 씬 정의 파일을 공유하지 않아 프로파일이 정본이다. 받는 토픽은 시뮬레이터 원본이
+    아니라 **재stamp 중계의 출력**(`camera.wrist_compressed_topic`)이다 — 관절과 같은 시계 축에
+    있고 `frame_id` 가 고정 카메라와 갈라져 있다. 주 카메라와 같이 압축(JPEG)을 그대로 받는다.
+    """
+    topic = backend.value("camera", "wrist_compressed_topic")
+    if not topic:
+        return []
+    resolution = backend.value("camera", "wrist_resolution")
+    fps = backend.value("camera", "wrist_fps")
+    if not resolution or not fps:
+        raise ValueError(f"backend {backend.name!r}: camera.wrist_compressed_topic needs "
+                         "camera.wrist_resolution and camera.wrist_fps")
+    return [{
+        "name": PROFILE_WRIST_CAMERA_NAME,
+        "image_topic": topic,
+        "resolution": resolution,
+        "fps": fps,
+        "input_format": "mjpeg" if backend.camera_source == "compressed" else "rawvideo",
+    }]
 
 
 def _camera_geometry(backend) -> tuple:
@@ -427,7 +461,7 @@ def _build_actions(context: LaunchContext) -> list[Any]:
     # --- 추가 카메라 레코더 (손목 카메라 등) ---
     # 주 레코더와 같은 설정에 토픽 · 해상도 · fps · 파일 접두사만 다르다. 노드 이름이 같으면
     # 파라미터 · 로그가 섞이므로 카메라 이름을 붙인다. 같은 `enable_image_recorder` 로 켜고 끈다.
-    # raw 로만 받는다 — 압축 백엔드(펑션베이)에는 추가 카메라 블록이 없다.
+    # 입력 형식은 카메라마다 정해진다 — Isaac 손목은 raw, 펑션베이 손목은 JPEG(mjpeg) 그대로다.
     for camera in defaults.get("extra_cameras", []):
         actions.append(Node(
             package="rdfp",
@@ -447,7 +481,7 @@ def _build_actions(context: LaunchContext) -> list[Any]:
                 "preset": LaunchConfiguration("image_recorder_preset"),
                 "encoder_mode": LaunchConfiguration("image_recorder_encoder_mode"),
                 "resolution": camera["resolution"],
-                "input_format": "rawvideo",
+                "input_format": camera["input_format"],
                 "image_topic": camera["image_topic"],
             }],
         ))

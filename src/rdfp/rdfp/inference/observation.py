@@ -7,6 +7,10 @@
 조용히 갈라진다.
 
 영상은 학습 로더가 mp4 를 ``rgb24`` 로 디코드했으므로 **RGB HWC uint8** 로 맞춘다.
+압축 카메라(펑션베이 — ``sensor_msgs/CompressedImage`` JPEG)는 **PyAV 로 풀어 ``rgb24``** 로
+바꾼다. 레코더가 그 JPEG 을 그대로 mp4 에 담았고(``-c:v copy``) 학습 로더(``rdfp-train``)가
+같은 PyAV · ffmpeg ``mjpeg`` 디코더로 ``rgb24`` 를 만들었으므로, 같은 디코더를 써야 학습과
+같은 화소가 정책에 들어간다(OpenCV 로 풀면 디코더 · 색 변환이 달라 값이 조금씩 다르다).
 
 ROS 메시지 타입을 import 하지 않는다 — 필드 값만 받는다.
 """
@@ -22,7 +26,10 @@ import numpy as np
 from rdfp.dataset.export.observation import NS, GripperWidthSeries, JointSeries, ObservationError
 
 __all__ = ['ExtraFrameBuffer', 'FrameRateMeter', 'GripperWidthBuffer', 'JointStateBuffer', 'ObservationError',
-           'rgb_from_image']
+           'is_compressed_topic', 'require_jpeg_decoder', 'rgb_from_compressed', 'rgb_from_image']
+
+#: image_transport 규약 — 압축 영상 토픽은 base 이름 뒤에 ``/compressed`` 가 붙는다.
+_COMPRESSED_SUFFIX = '/compressed'
 
 
 def rgb_from_image(encoding: str, height: int, width: int, step: int, data: bytes) -> np.ndarray:
@@ -45,6 +52,44 @@ def rgb_from_image(encoding: str, height: int, width: int, step: int, data: byte
     if encoding == 'bgr8':
         img = img[:, :, ::-1]
     return np.ascontiguousarray(img)
+
+
+def is_compressed_topic(topic: str) -> bool:
+    """``sensor_msgs/CompressedImage`` 로 구독할 토픽인가 — image_transport 의 이름 규약으로 판정한다.
+
+    수집 레코더가 받은 토픽(체크포인트의 카메라 토픽)이 곧 이것이다 — 펑션베이는
+    ``/camera_image_aligned/compressed`` · ``/camera_image_2_aligned/compressed`` 다. 타입이 다른데
+    ``Image`` 로 구독하면 ROS 2 는 연결만 안 하고 오류를 내지 않는다.
+    """
+    return topic.rstrip('/').endswith(_COMPRESSED_SUFFIX)
+
+
+def require_jpeg_decoder() -> None:
+    """압축 카메라를 쓸 때 PyAV 가 있는지 기동 시점에 확인한다(첫 프레임에서 죽지 않게)."""
+    try:
+        import av  # noqa: F401
+    except ImportError as exc:
+        raise ImportError('compressed camera topics need PyAV (`av`) — it is in the rdfp-train venv; '
+                          'run the node through scripts/run_act_inference.sh') from exc
+
+
+def rgb_from_compressed(fmt: str, data: bytes) -> np.ndarray:
+    """``sensor_msgs/CompressedImage`` (JPEG) 에서 RGB ``(H, W, 3)`` uint8 배열을 만든다.
+
+    ``format`` 이 JPEG 이 아니면 거부한다 — 레코더 ``mjpeg`` 경로가 JPEG 만 받으므로 그 밖의 형식으로
+    학습한 데이터는 없다.
+    """
+    if 'jpeg' not in fmt.lower() and 'jpg' not in fmt.lower():
+        raise ObservationError(f'unsupported compressed image format {fmt!r} (expected jpeg)')
+    import av
+    codec = av.CodecContext.create('mjpeg', 'r')
+    try:
+        frames = codec.decode(av.Packet(bytes(data)))
+    except av.error.FFmpegError as exc:      # 깨진 JPEG
+        raise ObservationError(f'jpeg decode failed: {exc}') from exc
+    if not frames:
+        raise ObservationError('jpeg decode produced no frame')
+    return np.ascontiguousarray(frames[0].to_ndarray(format='rgb24'))
 
 
 class JointStateBuffer:
