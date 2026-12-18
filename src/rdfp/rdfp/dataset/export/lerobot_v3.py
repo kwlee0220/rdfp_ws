@@ -41,6 +41,7 @@ from .observation import (GRIPPER_SYMBOLS, load_gripper_commands, load_gripper_w
                           load_joint_series, qpos)
 from .perturbation_mask import UnsupportedPerturbation
 from .perturbation_mask import parse as parse_perturbation
+from .stall_mask import find_stalls
 from .writer import (DEFAULT_COMMAND_TOPIC, DEFAULT_JOINT_TOPIC, EXCLUDE_ASSUMED_FULL_DURATION,
                      EXCLUDE_MIXED_COMMAND_SOURCES, EXCLUDE_NO_USABLE_OPERATION,
                      LABEL_COMMAND, LABEL_PLAN,
@@ -53,6 +54,8 @@ NS = 1_000_000_000
 
 #: 바로잡기 시연 에피소드 — 이 형식은 chunk 원소 마스크가 없어 섭동 연산을 가릴 수 없다.
 EXCLUDE_PERTURBATION_FORMAT = 'perturbation_unsupported_by_format'
+#: 실행 중 멈춤으로 레이블이 앞선 구간이 있다 — 가릴 원소 마스크 자리가 없어 뺀다(:mod:`.stall_mask`).
+EXCLUDE_STALL_FORMAT = 'execution_stall_unsupported_by_format'
 
 
 class ImageGapError(ExportError):
@@ -216,6 +219,12 @@ def export_lerobot_v3(conn: Any, episode_ids: Sequence[int], *, out_dir: str, fp
                                              or not perturbation.complete):
                 excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_PERTURBATION_FORMAT,
                                  'count': len(perturbation.masked_operations)})
+                continue
+            # **실행 중 멈춤도 같은 이유로 뺀다** — 멈춤 이후 레이블이 실제보다 앞서는데 가릴 자리가 없다.
+            stalls = find_stalls(built.operations, [frame.t for frame in clock.frames])
+            if stalls:
+                excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_STALL_FORMAT,
+                                 'count': len(stalls)})
                 continue
             if built.assumed_full_duration and skip_untrustworthy:
                 excluded.append({'episode_id': ep_id, 'reason': EXCLUDE_ASSUMED_FULL_DURATION,

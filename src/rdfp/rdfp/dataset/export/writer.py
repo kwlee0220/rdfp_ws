@@ -47,6 +47,8 @@ from .observation import (GRIPPER_SYMBOLS, JointSeries, load_gripper_commands,
                           load_gripper_width, load_joint_series, qpos)
 from .perturbation_mask import MASK_RULE, UnsupportedPerturbation, mask_episode
 from .perturbation_mask import parse as parse_perturbation
+from .stall_mask import MASK_RULE as STALL_MASK_RULE
+from .stall_mask import find_stalls, mask_stalls
 from .still_trim import StillTrim, plan_trim
 from .servo_stream import SERVO_SETPOINT_TOPIC, load_servo_operations, servo_joint_names
 
@@ -199,6 +201,9 @@ class EpisodeExport:
     #: 정지 구간 잘라내기 요약(`--trim-still`) — ``cuts`` · ``removed_sec`` · ``dropped_rows``.
     #: 잘라내지 않은 export 는 ``None`` 이다.
     still_trim: Optional[dict] = None
+    #: 실행 중 멈춤 가림 요약(`stall_mask.StallMaskResult.to_dict`). 멈춘 연산이 없으면 ``None`` 이다.
+    #: 제외 사유가 아니다 — 틀린 구간만 가리고 나머지는 쓴다.
+    stall_mask: Optional[dict] = None
 
     @property
     def exclusion_reason(self) -> Optional[str]:
@@ -251,7 +256,8 @@ class EpisodeExport:
                 **({'extra_mp4': list(self.extra_mp4)} if self.extra_mp4 else {}),
                 **({'extra_camera_unpaired': self.extra_camera_unpaired}
                    if self.extra_camera_unpaired else {}),
-                **({'still_trim': self.still_trim} if self.still_trim is not None else {})}
+                **({'still_trim': self.still_trim} if self.still_trim is not None else {}),
+                **({'stall_mask': self.stall_mask} if self.stall_mask is not None else {})}
 
 
 @dataclass(frozen=True)
@@ -532,10 +538,23 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                             perturbation=perturbation, operations=operations, targets=targets)
         # 첫 스텝이 섭동 목표인 행은 행동 통계에서 뺀다 — 정규화가 빗나간 목표에 끌리지 않게.
         # 원래 패딩(에피소드 끝 뒤)은 건드리지 않아 깨끗한 에피소드의 통계는 그대로다.
-        stats_rows = ~mask.first_step_masked
+        stats_rows &= ~mask.first_step_masked
         notes = notes + (f'perturbation: {mask.masked_elements} chunk element(s) masked from '
                          f'{mask.masked_operations} operation(s)'
                          + (f'; unmatched {list(mask.unmatched)}' if mask.unmatched else ''),)
+
+    # **실행 중 멈춤** — 시스템이 멈춰 늦게 끝난 연산은 멈춤 이후 레이블이 실제보다 앞선다
+    # (:mod:`.stall_mask`). 관절-계획 레이블만 해당한다 — 관절-명령은 실제로 보낸 timestamp로 찍혀 있다.
+    stall = None
+    if spec.label == LABEL_PLAN:
+        stalls = find_stalls(built.operations, t_all)
+        if stalls:
+            stall = mask_stalls(pad, taus, delta=spec.delta_sec, step=spec.step_sec, stalls=stalls,
+                                targets=targets)
+            stats_rows &= ~stall.first_step_masked
+            notes = notes + (f'execution stall: {stall.masked_elements} chunk element(s) masked over '
+                             f'{len(stalls)} delayed operation(s) (event delay '
+                             f'{", ".join(f"{s.delay_sec:.2f}" for s in stalls)} s)',)
 
     if qpos_stats is not None:
         qpos_stats.update_many(obs.tolist())
@@ -580,7 +599,8 @@ def export_episode(conn: Any, episode_id: int, *, out_dir: str, spec: ExportSpec
                          extra_mp4=tuple(_relative_mp4(c.stream.mp4_path, recordings_dir)
                                          for c in extra_clocks),
                          extra_camera_unpaired=sum(p.unpaired for p in pairings),
-                         still_trim=trim_summary)
+                         still_trim=trim_summary,
+                         stall_mask=stall.to_dict() if stall is not None else None)
 
 
 def _pair_extra_cameras(conn: Any, episode_id: int, clock: FrameClock, spec: ExportSpec, *,
@@ -734,6 +754,11 @@ def _manifest_extra(media_filter: Optional[Any], selection: Optional[dict],
             'perturbed_episodes': sum(1 for e in included
                                       if e.perturbation_mask['masked_operations']),
             'masked_elements': sum(e.perturbation_mask['masked_elements'] for e in included)}
+    stalled = [e for e in lines if e.stall_mask is not None and e.episode_id in set(kept)]
+    if stalled:
+        extra['stall_mask'] = {**STALL_MASK_RULE, 'episodes': len(stalled),
+                               'operations': sum(e.stall_mask['operations'] for e in stalled),
+                               'masked_elements': sum(e.stall_mask['masked_elements'] for e in stalled)}
     return extra
 
 

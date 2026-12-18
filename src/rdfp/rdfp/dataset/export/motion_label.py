@@ -70,6 +70,9 @@ class Operation:
         operation_id: 두 채널을 이은 값. 진단용이다.
         source: 출처 — :data:`SOURCE_TWIN` 또는 :data:`SOURCE_SERVO`. 출처가 다른 연산이
             겹친 것만 :attr:`LabelStats.cross_source_overlap` 으로 센다.
+        event_t: R2 이벤트의 **절대 timestamp**(``header.stamp``) — 실행이 실제로 끝난 시점이다.
+            이벤트가 없거나 servo 연산이면 ``None``. ``end`` 보다 크게 늦으면 실행 도중 시스템이
+            멈춘 것이다(:mod:`.stall_mask`).
     """
 
     t0: float
@@ -79,6 +82,7 @@ class Operation:
     result: str = 'succeeded'
     operation_id: str = ''
     source: str = SOURCE_TWIN
+    event_t: Optional[float] = None
 
     @property
     def duration(self) -> float:
@@ -319,7 +323,7 @@ def load_operations(conn: Any, episode_id: int) -> tuple[list, LabelStats]:
     sql = """
         SELECT tr.stamp_sec, tr.stamp_nanosec, tr.joint_names, tr.points,
                tr.duration_sec, tr.operation_id,
-               ev.result, ev.truncated_at_sec
+               ev.result, ev.truncated_at_sec, ev.stamp_sec, ev.stamp_nanosec
         FROM motion_trajectories tr
         LEFT JOIN motion_events ev
                ON ev.episode_id = tr.episode_id AND ev.operation_id = tr.operation_id
@@ -331,9 +335,10 @@ def load_operations(conn: Any, episode_id: int) -> tuple[list, LabelStats]:
         rows = cur.fetchall()
 
     operations = []
-    for sec, nsec, names, points, duration, op_id, result, cut in rows:
+    for sec, nsec, names, points, duration, op_id, result, cut, ev_sec, ev_nsec in rows:
         stats.operations += 1
         t0 = sec + nsec / 1_000_000_000
+        event_t = None if ev_sec is None else ev_sec + (ev_nsec or 0) / 1_000_000_000
         if result is None:
             stats.assumed_full_duration += 1
             result, cut = 'succeeded', duration
@@ -345,7 +350,8 @@ def load_operations(conn: Any, episode_id: int) -> tuple[list, LabelStats]:
                                      positions=tuple(p.get('positions') or ()),
                                      velocities=tuple(p.get('velocities') or ()))
                             for p in (points or [])),
-            end=t0 + float(cut), result=str(result), operation_id=str(op_id or '')))
+            end=t0 + float(cut), result=str(result), operation_id=str(op_id or ''),
+            event_t=event_t))
     if stats.assumed_full_duration:
         stats.notes.append(
             f'{stats.assumed_full_duration} trajectory(ies) had no matching event; '

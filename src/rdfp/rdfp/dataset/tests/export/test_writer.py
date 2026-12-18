@@ -1031,3 +1031,39 @@ def test_without_still_trim_nothing_changes(conn, tmp_path):
     assert len(a.t) == 50
     assert 'still_trim' not in lines[0].to_dict()
     assert 'still_trim' not in json.loads((tmp_path / 'out' / 'manifest.json').read_text())
+
+
+# ----- 실행 중 멈춤 가림 (2026-12-18) ---------------------------------------------
+
+def test_a_late_operation_is_masked_after_it_stalled(conn, tmp_path):
+    """이벤트가 계획상 끝보다 1 s 늦으면 연산 시작부터 이벤트까지의 목표를 가린다.
+
+    카메라 공백이 없으므로 멈춤 시작을 모른다 — 연산 시작부터 가린다. 에피소드는 빼지 않는다.
+    """
+    ep, t0 = _make_episode(conn, with_event=False, n_frames=40)
+    _event(conn, ep, t=t0 + 3.0, op_id='op-1', result='succeeded', truncated=2.0)
+    conn.commit()
+    meta, lines = export_dataset(conn, [ep], out_dir=str(tmp_path), arm_joints=ARM,
+                                 camera_topic='/camera/image_raw', chunk_len=4)
+    line = lines[0]
+    assert line.trustworthy
+    assert line.stall_mask['operations'] == 1
+    assert line.stall_mask['delays_sec'] == [1.0]
+    z = np.load(tmp_path / 'episodes' / f'{ep}.npz')
+    taus = z['t'][:, None] + 0.1 + np.arange(4)[None, :] * 0.1
+    inside = (taus >= t0) & (taus < t0 + 3.0 - 1e-6)
+    assert z['is_pad'][inside].all()
+    after = taus > t0 + 3.0 + 1e-6
+    assert not z['is_pad'][after & (taus <= t0 + 3.9)].any()
+    manifest = json.loads((tmp_path / 'manifest.json').read_text())
+    assert manifest['stall_mask']['episodes'] == 1
+    row = json.loads((tmp_path / 'episodes.jsonl').read_text().splitlines()[0])
+    assert row['stall_mask']['operations'] == 1
+
+
+def test_an_on_time_operation_has_no_stall_mask(conn, tmp_path):
+    ep, _ = _make_episode(conn, n_frames=40)
+    _, lines = export_dataset(conn, [ep], out_dir=str(tmp_path), arm_joints=ARM,
+                              camera_topic='/camera/image_raw', chunk_len=4)
+    assert lines[0].stall_mask is None
+    assert 'stall_mask' not in json.loads((tmp_path / 'manifest.json').read_text())
