@@ -14,7 +14,7 @@
 # **도메인/RMW 를 시뮬레이터 쪽과 반드시 일치시킨다.** 어긋나면 게이트가 조용히
 # 타임아웃될 뿐 원인이 로그에 드러나지 않는다.
 #
-#   source ~/development/ros/.ros2rc     # RMW=fastdds, ROS_DOMAIN_ID
+#   ROS2_DOMAIN_PROFILE=functionbay rdfp_env   # RMW=fastdds, ROS_DOMAIN_ID=41 (펑션베이 전용, 아니면 거부한다)
 #
 # 카메라는 시뮬레이터가 /camera_image/compressed (CompressedImage, jpeg, 10 Hz) 로
 # 발행한다 — 2026-09-08 새 빌드에서 /camera_image (Image) 에서 바뀌었다. 뷰어는
@@ -37,5 +37,10 @@
 #   ./scripts/run_panda_functionbay.sh enable_image_viewer:=true   # 화면에 띄운다
 #   ./scripts/run_panda_functionbay.sh fb_ready_timeout:=120
 #   ./scripts/run_panda_functionbay.sh --show-args
+
+# 펑션베이 전용 도메인(41)인지 본다 — 같은 LAN 의 31 번 스택과 섞이지 않게 (2026-12-17).
+# shellcheck source=functionbay/fb_domain.sh
+source "$(dirname "${BASH_SOURCE[0]}")/functionbay/fb_domain.sh"
+fb_require_domain stack || exit 1
 
 ros2 launch robot_control panda_functionbay.launch.py "$@"

@@ -761,6 +761,21 @@ db: { dsn_env: RDFP_DB_DSN, schema: public }
 
 `.rdfprc` 적용이 실패하면(ROS 배포판을 찾지 못하는 등) 하위 명령을 실행하지 않고 `.rdfprc` 의 종료 코드로 끝난다.
 
+#### 8.1.3 ROS 도메인 — 펑션베이는 41
+
+`.rdfprc` 가 부르는 `~/development/ros/.ros2rc` 는 **도메인 프로파일** 환경 변수 `ROS2_DOMAIN_PROFILE` 로 `ROS_DOMAIN_ID` 를 정한다 — 비우면 배포판 기본(Humble 31 · Jazzy 32), `functionbay` 면 41, 모르는 값이면 적용을 거부한다. `rdfpctl` 은 백엔드 · 트윈 id 를 받는 명령(`stack up` · `twin up` · `collect start` · `collect layer` · `teleop keyboard`)에서 이 변수를 **스스로 정해** 하위 명령의 환경에 넣는다.
+
+| 인자 | `ROS2_DOMAIN_PROFILE` | `ROS_DOMAIN_ID` |
+|---|---|---|
+| `panda_functionbay` · `rdfp01` | `functionbay` | 41 |
+| `panda_isaac` · `panda01` | `''`(빈 값) | 31 |
+
+Isaac 쪽에도 빈 값을 **명시하는** 것은 사용자 셸에 남은 `functionbay` 를 물려받지 않게 하려는 것이다. `--dry-run` 의 `environ` 줄에 이 값이 보인다.
+
+**왜 펑션베이만 따로인가 (2026-12-17).** 도메인은 이 PC 안이 아니라 LAN 전체에서 공유된다 — WSL 이 mirrored 네트워크라 같은 서브넷의 다른 PC 가 같은 ID 를 쓰면 토픽 · 서비스 · 액션이 섞인다. 그날 펑션베이 스택(31)이 다른 PC 의 Isaac 수집(31)에 붙어 시뮬레이터 `/clock` 이 그쪽 `use_sim_time` 노드들의 시계를 바꾸고 `/session_control/*` 서버가 둘이 되었는데, 오류는 하나도 나지 않았다. 펑션베이 진입 스크립트는 `scripts/functionbay/fb_domain.sh` 로 셸과 `ros_tcp_endpoint` 가 41 인지 다시 본다 — endpoint 는 사용자가 띄우므로 `rdfpctl` 이 도메인을 정해 줄 수 없고, 31 에 남아 있으면 스택이 시뮬레이터를 못 본다.
+
+하위 명령 없이 셸에서 같은 환경을 켜려면 `ROS2_DOMAIN_PROFILE=functionbay rdfp_env` 를 쓴다.
+
 ### 8.2 exec 사슬
 
 ```mermaid

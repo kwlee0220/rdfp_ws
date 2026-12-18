@@ -49,9 +49,20 @@ def test_backend_positional_selects_script(ws):
     assert _resolve(ws, 'collect', 'start', 'panda_functionbay').argv == [f'{ws}/scripts/run_collect_functionbay.sh']
     assert _resolve(ws, 'stack', 'up', 'panda_isaac').argv == [f'{ws}/scripts/run_panda_isaac.sh']
     inv = _resolve(ws, 'teleop', 'keyboard', 'panda_isaac')
-    assert inv.environ == {'TELEOP_BACKEND': 'panda_isaac'}
+    assert inv.environ == {'TELEOP_BACKEND': 'panda_isaac', 'ROS2_DOMAIN_PROFILE': ''}
     assert _resolve(ws, 'collect', 'layer', 'panda_isaac', 'enable_image_viewer:=false').argv[-2:] == [
         'backend:=panda_isaac', 'enable_image_viewer:=false']
+
+
+def test_functionbay_runs_on_its_own_domain_profile(ws):
+    # 펑션베이는 전용 도메인(41)이다 — 같은 LAN 의 31 번 스택과 섞이지 않게 (2026-12-17).
+    # Isaac 쪽은 빈 값을 명시해, 사용자 셸에 남은 functionbay 프로파일을 물려받지 않게 한다.
+    for args in (('stack', 'up'), ('collect', 'start'), ('collect', 'layer')):
+        assert _resolve(ws, *args, 'panda_functionbay').environ['ROS2_DOMAIN_PROFILE'] == 'functionbay'
+        assert _resolve(ws, *args, 'panda_isaac').environ['ROS2_DOMAIN_PROFILE'] == ''
+    assert _resolve(ws, 'twin', 'up', 'rdfp01').environ['ROS2_DOMAIN_PROFILE'] == 'functionbay'
+    assert _resolve(ws, 'twin', 'up', 'panda01').environ['ROS2_DOMAIN_PROFILE'] == ''
+    assert _resolve(ws, 'teleop', 'keyboard', 'panda_functionbay').environ['ROS2_DOMAIN_PROFILE'] == 'functionbay'
 
 
 def test_rejects_unknown_or_missing_positional(ws):

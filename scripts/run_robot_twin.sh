@@ -69,10 +69,12 @@
 # `panda_mock_jgpc` 백엔드에는 출하 트윈 설정이 없다 — 필요하면 mock 설정을 복사해 `twin.backend:
 # panda_mock_jgpc` 로 바꾸고 `--config` 로 준다.
 #
-# **트윈 쪽은 `ROS_DOMAIN_ID` 를 export 할 필요가 없다** — `main.py` 가 YAML 의 `ros.domain_id`(31)
+# **트윈 쪽은 `ROS_DOMAIN_ID` 를 export 할 필요가 없다** — `main.py` 가 YAML 의 `ros.domain_id`(panda01 31 ·
+# rdfp01 41 — 펑션베이 전용 도메인)
 # 와 `rmw` 를 rclpy 초기화 **전에** 프로세스 환경변수로 넣는다. 반대로 셸에 다른 값이
 # 있어도 YAML 이 이긴다(기동 로그에 덮어쓴 사실이 남고, 셸 값이 다르면 WARN). **로봇 스택 ·
-# 수집 계층은 셸 값을 그대로 쓰므로** 그쪽 터미널은 `rdfp_env` 로 같은 도메인을 켜야 한다 —
+# 수집 계층은 셸 값을 그대로 쓰므로** 그쪽 터미널은 `rdfp_env`(펑션베이는
+# `ROS2_DOMAIN_PROFILE=functionbay rdfp_env`)로 같은 도메인을 켜야 한다 —
 # 안 켜면 도메인 0 으로 떠서 트윈이 아무것도 못 받는다(증상은 변수의 `NO_DATA` 뿐).
 #
 #

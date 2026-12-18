@@ -134,6 +134,28 @@ def test_shipped_isaac_config_loads():
     assert config.ros.use_sim_time is True
 
 
+def test_shipped_functionbay_twin_uses_the_functionbay_domain():
+    """`rdfp01` 은 펑션베이 전용 도메인(41)에, `panda01` 은 기본 31 에 있는가 (2026-12-17).
+
+    도메인은 LAN 전체에서 공유되므로 펑션베이가 31 에 있으면 다른 PC 의 Isaac 스택과 섞인다.
+    값의 짝은 `scripts/functionbay/fb_domain.sh` 의 `FB_ROS_DOMAIN_ID` 다 — 트윈만 31 에 남으면
+    스택(41)이 안 보여 트윈의 모든 변수가 조용히 stale 이 된다.
+    """
+    import re
+    from robot_twin.config import load_config
+
+    fb = _config_dir() / 'rdfp01.yaml'
+    isaac = _config_dir() / 'panda01.yaml'
+    guard = _config_dir().parents[2].parent / 'scripts' / 'functionbay' / 'fb_domain.sh'
+    if not (fb.is_file() and isaac.is_file() and guard.is_file()):
+        pytest.skip('배포 설정 · 스크립트가 없는 트리 (installed)')
+
+    expected = int(re.search(r'^FB_ROS_DOMAIN_ID=(\d+)$', guard.read_text(), re.M).group(1))
+    assert expected == 41
+    assert load_config(str(fb)).ros.domain_id == expected
+    assert load_config(str(isaac)).ros.domain_id == 31
+
+
 def test_shipped_isaac_config_exposes_reset_scene():
     """Isaac 트윈은 `reset_scene` 을 연다.
 

@@ -119,6 +119,11 @@ for exe in "$SIM_EXE" CrispSolver.exe SolverTCPServer.exe; do
 done
 [[ "$STOP_ONLY" == "1" ]] && { echo "[sim] 내렸다 (--stop-only)"; exit 0; }
 
+# 펑션베이 전용 도메인(41) — 시뮬레이터 `/clock` 이 다른 PC 의 31 번 스택에 섞이지 않게 기동 전에 본다.
+# shellcheck source=fb_domain.sh
+source "$HERE/fb_domain.sh"
+fb_require_domain sim || exit 1
+
 # ── 띄우기 ───────────────────────────────────────────────────────────────────
 [[ -e "$(_win_path "${BUILD_DIR_WIN}\\${SOLVER_DIR}\\${SOLVER_EXE}")" ]] \
     || fail "솔버가 없다: ${BUILD_DIR_WIN}\\${SOLVER_DIR}\\${SOLVER_EXE} (FB_BUILD_DIR 를 본다)"

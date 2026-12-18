@@ -261,6 +261,11 @@ trap cleanup INT TERM EXIT
 
 # ── 선행 조건 ────────────────────────────────────────────────────────────────
 
+# 펑션베이 전용 도메인(41) — 이 셸 · ros_tcp_endpoint 가 31 이면 같은 LAN 의 다른 PC 스택과 섞인다(2026-12-17).
+# shellcheck source=functionbay/fb_domain.sh
+source "$WS_ROOT/scripts/functionbay/fb_domain.sh"
+fb_require_domain collect || exit 1
+
 command -v ros2 >/dev/null 2>&1 || fail "ros2 가 없다 — install/setup.bash 를 소싱한다"
 
 # **ros2 CLI 데몬을 먼저 띄운다** (2026-11-27). 아래 확인들(`ros2 node list` · `service list` ·

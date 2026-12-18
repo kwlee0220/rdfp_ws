@@ -41,4 +41,9 @@
 #   ./scripts/run_rdfp_panda_functionbay.sh enable_image_recorder:=false
 #   ./scripts/run_rdfp_panda_functionbay.sh --show-args
 
+# 펑션베이 전용 도메인(41)인지 본다 (2026-12-17).
+# shellcheck source=functionbay/fb_domain.sh
+source "$(dirname "${BASH_SOURCE[0]}")/functionbay/fb_domain.sh"
+fb_require_domain collect || exit 1
+
 ros2 launch rdfp rdfp_collect.launch.py backend:=panda_functionbay "$@"

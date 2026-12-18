@@ -49,7 +49,9 @@ http:
   tls: false
 
 ros:
-  domain_id: 31
+  # 펑션베이 전용 도메인 41 (2026-12-17) — 31 은 같은 LAN 의 Isaac 스택이 쓴다. 정본은 `.ros2rc` 의
+  # `ROS2_DOMAIN_PROFILE=functionbay`, 스크립트 쪽 대조는 `scripts/functionbay/fb_domain.sh`.
+  domain_id: 41
   rmw: rmw_fastrtps_cpp
   node_name: robot_twin_rdfp01
   # `use_sim_time` 은 적지 않는다 — `twin.backend` 의 프로파일(`config/backends/panda_functionbay.yaml`)이
