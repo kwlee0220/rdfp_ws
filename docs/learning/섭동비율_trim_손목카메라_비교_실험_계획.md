@@ -157,7 +157,7 @@ robot-twin-eval --record --repeat 50 --seed 900000 --timeout 60 \
 
 ### 6.2 성공 판정
 
-블록이 실린더 위에 얹혀 있고 그리퍼가 열려 있으면 성공이다. 앞선 실험의 가로 거리 조건은 뺀다.
+블록이 실린더 위에 얹혀 있고 그리퍼가 열려 있으면 성공이다. 앞선 실험의 가로 거리 조건은 뺀다 (2026-12-17 확정).
 
 | 조건 | 새 기준 | 옛 기준(앞선 실험) |
 |---|---|---|
@@ -183,12 +183,32 @@ robot-twin-eval --record --repeat 50 --seed 900000 --timeout 60 \
 - 차이가 애매하면(두 모델 차가 20 %p 안쪽) 그 두 모델만 평가 seed 50개를 더 돌린다(900050 부터).
 - 모든 평가는 Isaac 의 한 scene(블록 1 · 실린더 1)이다.
 
-## 8. 자료 위치 (진행하며 채운다)
+## 8. 자료 위치와 수집 기록
 
 | 무엇 | 경로 |
 |---|---|
-| 수집 요약 | `/data/rdfp/collect_summaries/clean2_*.json` · `pert2_*.json` |
-| 유효 목록 | (기준 export 뒤 정한다) |
-| 데이터셋 | (정한다) |
-| 체크포인트 | `rdfp-train/outputs/<모델>/` |
+| 수집 요약 | `/data/rdfp/collect_summaries/clean2_*.json` · `clean3_30300.json` · `pert2_*.json` |
+| 실행 스크립트 · 로그 | `/data/rdfp/logs/exp20261217/` (`run_*.sh` · `validate.py` · `build_datasets.sh` · `train_all.sh`) |
+| rosbag (적재 끝) | `/mnt/sda1/rdfp/rosbag_imported/2026-12-17/` (세션 3개) |
+| 기준 export | `/mnt/sda1/rdfp/datasets/exp1217_baseline2` (후보 616 → 남김 612) |
+| 유효 목록 | `/data/rdfp/logs/exp20261217/valid.json` — 무섭동 305 · 섭동 307 |
+| 데이터셋 | `/mnt/sda1/rdfp/datasets/exp1217_{mix_trim,mix,pert_trim,clean_trim,clean}` |
+| 체크포인트 | `rdfp-train/outputs/exp1217/<모델>/` (로그 `<모델>.log`) |
 | 평가 녹화 · 요약 | (정한다) |
+
+### 8.1 수집 기록 (2026-12-17)
+
+- **무섭동**: 30000~30299 300회 전부 녹화 · 성공. 유효 297 — 30000 · 30001 은 export 가
+  `assumed_full_duration` 으로 빼고, 30002 는 DB 에 에피소드가 없다. 30300~30307 8회를 보충해 305.
+- **섭동 간섭**: 다른 머신(10.254.91.75, 펑션베이 스택 + Unity endpoint)이 같은 `ROS_DOMAIN_ID` 31 에서
+  `/clock` · `/tf` · `/session` 등을 냈다. 15:53~15:54 와 16:19 이후에 `reset_scene` 의 `unknown object` ·
+  `start_episode rejected` · `TIMED_OUT` 가 났고, 그 머신을 내린 뒤 스택을 다시 띄워 40135 부터 이었다.
+  **40017~40026 · 40055~40134 는 버린다** (40100~40134 는 수집하지 않았다). 외부 `/session` 이 만든
+  메타데이터 없는 에피소드 하나(DB id 822)도 쓰지 않는다. 같은 일을 막으려면 수집 중에는 도메인 31 의
+  discovery 포트(7400 + 250×31 = 15150)에 다른 IP 가 보이는지 감시한다.
+- **섭동**: 40000~40399 중 간섭 구간을 뺀 365회의 요약에서 유효 307 (스크립트 실패 18 · 녹화 안 됨 39 ·
+  DB 없음 1). 간섭 이후 묶음(40135~40399)은 265회 중 263회가 섭동 2회까지 정상이었다.
+- **데이터셋** (모두 300 에피소드, 제외 0): `mix_trim` 87,532 · `mix` 120,861 · `pert_trim` 94,276 ·
+  `clean_trim` 73,961 · `clean` 93,437 샘플.
+- **export 주의**: 카메라가 둘이라 `--camera-topic /isaac/camera/image_raw` 를 줘야 한다. 프레임 · 관절 상태가
+  없는 에피소드(전부 간섭 구간)는 export 를 멈추게 하므로 후보에서 미리 뺐다.
