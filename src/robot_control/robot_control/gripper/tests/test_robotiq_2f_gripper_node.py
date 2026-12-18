@@ -267,3 +267,41 @@ def test_negative_ramp_is_refused() -> None:
 
     with pytest.raises(ValueError):
         GripperProfile({'axis_count': 1, 'axis_signs': [1.0], 'close_ramp_sec': -1.0}, 'test')
+
+
+# ----------------------------------------------------------------------
+# 개구 폭 — 패드를 움직이는 두 사슬의 보고에서 푼다 (2026-12-17)
+# ----------------------------------------------------------------------
+
+class _WidthStub:
+    """폭 계산에 필요한 상태만 갖춘 대역."""
+
+    def __init__(self, names: list, positions: list, profile=None) -> None:
+        self._names = names
+        self._positions = positions
+        self._profile = profile
+
+    _width = Robotiq2FGripperNode._width
+
+
+_T1_NAMES = ['finger_joint', 'left_inner_knuckle_joint', 'left_inner_finger_joint',
+             'right_outer_knuckle_joint', 'right_inner_knuckle_joint', 'right_inner_finger_joint']
+
+
+def test_width_comes_from_the_named_report():
+    assert _WidthStub(_T1_NAMES, _spread(0.0))._width() == pytest.approx(0.0785, abs=1e-4)
+    peg = [0.725, 0.6574, -0.7527, -0.725, -0.6574, 0.7527]   # t1 실측 peg 파지
+    assert _WidthStub(_T1_NAMES, peg)._width() == pytest.approx(0.0168, abs=1e-4)
+
+
+def test_unnamed_report_uses_the_convention_axis_order():
+    """시뮬레이터가 이름을 비워 보내면 규약 파일의 `native_joint_names` 순서로 읽는다."""
+    stub = _WidthStub([], _spread(0.0), profile=_convention('crisp'))
+    assert stub._width() == pytest.approx(0.0785, abs=1e-4)
+
+
+def test_width_is_nan_when_the_pad_joints_are_unknown():
+    """이름도 규약도 없거나(옛 기본 경로), r2 처럼 inner_finger 를 보고하지 않으면 모른다."""
+    assert math.isnan(_WidthStub([], _spread(0.3))._width())
+    assert math.isnan(_WidthStub([], [0.3, -0.3], profile=_convention('recurdyn'))._width())
+    assert math.isnan(_WidthStub(_T1_NAMES, [])._width())

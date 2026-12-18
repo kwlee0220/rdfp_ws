@@ -50,7 +50,7 @@
 | [control/servo_client_user_guide.md](control/servo_client_user_guide.md) | 사양 | `ServoClient` — `/servo_node` 시작 · 정지 · 상태, `servo_auto_start_node` |
 | [control/gripper_node_design.md](control/gripper_node_design.md) | 사양 | ⭐ 그리퍼 계약 — 명령은 심볼 · 관측은 물리량, `at_goal` 판정식, 백엔드별 실현 가능성 |
 | [control/gripper_action_node_guide.md](control/gripper_action_node_guide.md) | 사양 | `GripperActionNode`(mock · Isaac) — 파라미터 · `stalled` · 단위 변환 · 트러블슈팅, §9 에 `/panda_hand_controller/gripper_cmd` 액션 서버 계층 노트 |
-| [control/robotiq_2f_gripper_node_guide.md](control/robotiq_2f_gripper_node_guide.md) | 사양 | `Robotiq2FGripperNode`(펑션베이) — 6축 펼치기, 잔차 · 토크 판정, `width` 는 NaN |
+| [control/robotiq_2f_gripper_node_guide.md](control/robotiq_2f_gripper_node_guide.md) | 사양 | `Robotiq2FGripperNode`(펑션베이) — 6축 펼치기, 잔차 · 토크 판정, `width` 는 패드 사슬 순기구학 |
 | [control/camera_nodes_guide.md](control/camera_nodes_guide.md) | 사양 | 카메라 노드 셋 중 고르기(§0) · `camera_node`(§A) · `image_capture_node`(§B) · `ImageViewerNode` — 이미지 토픽을 창에(§C) |
 | [control/opencv_camera_guide.md](control/opencv_camera_guide.md) | 사양 | `OpenCvCamera` · `ReconnectingCamera` — 장치 · 파일 · 스트림 래퍼와 재연결 |
 | [control/compressed_image_pipeline_design.md](control/compressed_image_pipeline_design.md) | 설계 | 시뮬레이터가 JPEG 으로 발행할 때 뷰어 · 레코더를 잇는 법 — `camera.source` · `enable_camera` · 36배 대역폭 |

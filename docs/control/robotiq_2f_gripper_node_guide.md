@@ -18,7 +18,7 @@
 | 실행 | `control_msgs/GripperCommand` 액션 | 관절 목표각 토픽 |
 | 쓰는 스택 | mock · Isaac | 펑션베이 |
 | `at_goal` 근거 | 개구 폭 | **관절 잔차** |
-| `width` | 손가락 관절 × 2 | **NaN** (§5) |
+| `width` | 손가락 관절 × 2 | **두 패드 사슬의 순기구학** (§5, t1 · 2026-12-17) |
 | `stalled` | ✅ 토크(`stall_effort` — 기본 0 은 판정 안 함, Isaac 1.0) | ✅ 토크 + 속도 |
 
 ---
@@ -181,9 +181,21 @@ max|effort| > stall_effort  AND  max|velocity| < stall_velocity
 
 ---
 
-## 5. `width` 는 NaN 이다
+## 5. `width` 는 패드를 움직이는 두 사슬에서 푼다 (2026-12-17)
 
-개구 폭은 관절 각도에서 바로 나오지 않고(2F-85 링키지 · 비선형 · 제원 없음), 근사값을 넣지 않는다 — 이유는 [설계서](gripper_node_design.md) §4.1. **`at_goal` 은 영향받지 않는다** — 잔차로 판정하기 때문이다(§4.1).
+`width` 는 **좌우 패드 끝(손끝 쪽 접촉면) 사이 거리(m)** 다. 계산은 `robot_control/gripper/robotiq_2f85_width.py` 의 `pad_gap()` 이 한다 — 보고의 `*_inner_knuckle_joint`(평행 링크) · `*_inner_finger_joint`(패드가 붙은 링크) 네 값을 URDF(`panda_ftsensor_robotiq`) 의 관절 원점 · 축으로 이어 붙여 패드 끝 두 점을 구하고, 2F-85 베이스 x 축 방향 차를 낸다. 패드 끝은 `inner_finger` 프레임의 `(-0.0078, 0, 0.044)` 다(충돌 메시에서 잰 접촉면 · 손끝).
+
+**구동축 `finger_joint` 하나로 풀지 않는다.** 실기 2F-85 는 링키지가 네 관절을 묶지만 **시뮬레이터는 묶지 않는다** — peg 를 쥐면 `inner_knuckle` 은 0.657 에서 서는데 `inner_finger` 는 −0.753 까지 계속 돌고 `finger_joint` 는 목표 0.725 에 닿는다. 그래서 `finger_joint` 로 풀면 파지 중에도 '닫혔다'(≈ 0)가 나온다. 패드 위치를 직접 정하는 두 관절을 써야 물체 두께가 나온다.
+
+| 상황 (t1, 2026-12-17 실측 보고) | `width` | 대조 |
+|---|---|---|
+| 열림 (전 관절 0) | **78.49 mm** | 사양 스트로크 85 mm (패드 두께 · 원점 차) |
+| 빈손 닫힘 | **0.63 mm** | 패드가 맞닿는다 |
+| peg 파지 | **16.79 mm** | peg 지름 16.0 mm + 패드 고무 압입 전 접촉 |
+
+이름이 붙은 보고(t1)는 이름으로 찾고, 이름이 비면 규약 파일의 `native_joint_names` 순서로 읽는다. **네 관절 중 하나라도 없으면 `NaN`** 이다 — `r2`(RecurDyn) 씬은 2축(`finger_joint` 계열)만 보고해 `inner_finger` 가 없으므로 지금도 `NaN` 이다. 근사로 채우지 않는 원칙은 그대로다([설계서](gripper_node_design.md) §4.1).
+
+⚠️ **2026-12-17 이전에 모은 펑션베이 에피소드의 `width` 는 전부 `NaN` 이다.** 그 데이터와 새 데이터를 한 LeRobot v3 export 에 섞으면 '일부만 `NaN`' 이라 거부된다([결정 기록](../learning/결정_기록.md) 42). 폭을 관측에 쓰려면 새로 모은 에피소드만 내보낸다.
 
 > ⚠️ **`/joint_states` 의 `panda_finger_joint1` 을 폭으로 읽지 않는다.** 그 값은 펑션베이 launch 가 TF 성립용으로 주입하는 **고정값 0.04** 다 — URDF 는 Panda Hand 인데 시뮬레이터는 2F-85 라 관절이 대응하지 않는다. 이 노드가 떠 있어도 그 값은 여전히 고정이며, "항상 열려 있다"고 거짓말한다 ([토픽 규약](../topic_naming_contract.md) §2.2).
 
@@ -227,7 +239,7 @@ ros2 topic echo /gripper_states --once
 | 상태가 갱신되지 않는다 | 보고 길이가 축 수와 다르다 | 로그의 `has N positions, expected M` (5 초 스로틀) |
 | `stalled` 이 안 선다 | 보고에 `effort` 가 없다 | `ros2 topic echo /output/gripper_joint --once` |
 | 한 축만 어긋난 자세로 간다 | 이 노드를 거치지 않고 직접 발행했다 | `/input/gripper_joint` 의 퍼블리셔 수 |
-| `width` 가 `NaN` | **의도된 동작** (§5) | 기동 시 WARN 로그 |
+| `width` 가 `NaN` | 보고에 패드 사슬 네 관절이 없다(`r2` 씬은 정상) — §5 | `ros2 topic echo /output/gripper_joint --once` 의 `name` · 길이 |
 
 ---
 

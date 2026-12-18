@@ -37,16 +37,20 @@ Robotiq 2F-85 는 6축이 링키지로 묶여 있어 **한 축만 바꾸면 어�
 관절 공간이라 실측 잔차가 0.0000 이기 때문이다. 개구 폭으로 환산하면 2F-85 링키지
 근사 오차만 더해진다.
 
-`width` 는 NaN 이다
-------------------
+`width` 는 패드를 움직이는 두 사슬의 보고값으로 푼다 (2026-12-17)
+------------------------------------------------------------------
 
-개구 폭은 6축 각도에서 바로 나오지 않는다. 2F-85 링키지 기하가 필요하고 **선형이
-아니며** 제원이 아직 없다. 근사값을 실으면 "폭을 안다"는 신호가 데이터셋에 남아,
-나중에 제원을 받아 고칠 때 과거 에피소드의 의미가 조용히 바뀐다. 계약이 NaN 을
-"모른다"로 정의해 두었으므로 그대로 둔다.
+개구 폭은 구동각 하나로 나오지 않는다 — 2F-85 는 링키지이고, 펑션베이는 링키지를 강제하지
+않아 물체에 막히면 `inner_knuckle` 은 멈추고 `inner_finger` 만 더 돈다(패드가 평행을 잃는다).
+그래서 좌우 `inner_knuckle` → `inner_finger` 보고값으로 벤더 URDF 기하의 정운동학을 풀어
+**패드 손끝 사이 거리**를 낸다(`robot_control.gripper.robotiq_2f85_width`). t1 실측: 열림
+78.5 mm · 빈손 닫힘 0.6 mm · peg(16 mm) 파지 16.8 mm.
 
-**`at_goal` 은 영향받지 않는다** — 잔차로 판정하기 때문이다. 잃는 것은 `grasp` 성공과
-헛닫힘을 폭으로 교차 검증하는 것뿐이며, 판정 자체는 `stalled` 이 가른다.
+**그 네 관절이 보고에 없으면 NaN 이다** — r2 씬은 `inner_knuckle` 두 축만 보고한다. 0 을 넣으면
+'닫혀 있다'는 거짓말이 된다. 2026-12-17 이전에 모은 펑션베이 에피소드는 전부 NaN 이다(그때는
+기하가 없다고 보고 일부러 비웠다).
+
+**`at_goal` 은 영향받지 않는다** — 잔차로 판정하기 때문이다.
 
 파라미터
 --------
@@ -82,6 +86,8 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray
 
 from rdfp_msgs.msg import GripperCommand, GripperState
+
+from robot_control.gripper import robotiq_2f85_width
 
 # 계약 채널 — 루트 상대 (`~/` 가 아니다). 노드 이름이 바뀌어도 이동하지 않는다.
 _CMD_TOPIC = 'gripper_cmds'
@@ -177,6 +183,8 @@ class Robotiq2FGripperNode(Node):
         # 안 맞으면 명령이 통째로 잘못 해석되고, 증상은 "거의 안 움직인다" 뿐이다.
         self._convention_mismatch = False
         self._positions: list[float] = []
+        # 보고의 관절 이름 — 폭 계산이 이름으로 관절을 고른다. 비면 규약의 축 순서를 쓴다.
+        self._names: list[str] = []
         self._velocities: list[float] = []
         self._efforts: list[float] = []
 
@@ -204,9 +212,9 @@ class Robotiq2FGripperNode(Node):
         self.get_logger().info(
             f'  stalled: |effort| > {self._stall_effort} N·m '
             f'AND |velocity| < {self._stall_velocity} rad/s')
-        self.get_logger().warning(
-            '  width is always NaN — the 2F-85 gap needs linkage geometry we do not '
-            'have. at_goal is unaffected (judged on joint residual).')
+        self.get_logger().info(
+            '  width: pad-tip gap from the inner knuckle/finger reports '
+            f'({", ".join(robotiq_2f85_width.REQUIRED_JOINTS)}); NaN when any is missing')
 
     # ── 명령 ────────────────────────────────────────────────────
 
@@ -338,6 +346,7 @@ class Robotiq2FGripperNode(Node):
             self.get_logger().info(
                 f'[gripper] report is back to {expected} axes — accepting commands again')
         self._positions = list(msg.position)
+        self._names = list(msg.name)
         self._velocities = list(msg.velocity)
         self._efforts = list(msg.effort)
 
@@ -373,13 +382,18 @@ class Robotiq2FGripperNode(Node):
             return False
         return residual <= self._tolerance and not self._stalled()
 
+    def _width(self) -> float:
+        """패드 손끝 사이 거리 [m]. 필요한 관절을 모르면 NaN (0 은 '닫혀 있다'는 거짓말이다)."""
+        fallback = self._profile.native_joint_names if self._profile is not None else None
+        return robotiq_2f85_width.pad_gap(
+            robotiq_2f85_width.positions_by_name(self._names, self._positions, fallback))
+
     def _on_timer(self) -> None:
         """명령이 없어도 주기 발행한다 — 연속 상태 채널이다."""
         msg = GripperState()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.goal = self._goal
-        # 개구 폭을 구할 수단이 없다. 0 을 넣으면 "닫혀 있다"는 거짓말이 된다.
-        msg.width = math.nan
+        msg.width = self._width()
         msg.stalled = self._stalled()
         msg.at_goal = self._at_goal()
         self._state_pub.publish(msg)
