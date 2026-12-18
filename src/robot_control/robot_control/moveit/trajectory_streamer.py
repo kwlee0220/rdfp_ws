@@ -125,11 +125,15 @@ class TrajectoryStreamer:
         self._streaming = threading.Event()
         self._closed = False
         self._command_format = command_format
-        # R1 실행 궤적 · R2 연산 이벤트 발행자. 처음 쓸 때 만든다 — 스트리밍을
-        # 안 하는 사용처에 쓸데없는 발행자를 남기지 않기 위해서다.
-        # ⚠️ **여기서 선언하지 않으면 첫 `stream()` 이 AttributeError 로 죽는다.**
+        # R1 실행 궤적 · R2 연산 이벤트 발행자. 기록할 때만, **여기서 미리** 만든다.
+        # **처음 쓸 때 만들면 첫 메시지가 녹화에서 빠진다** (2026-12-18) — QoS 가 VOLATILE 이라
+        # 막 생긴 발행자의 첫 메시지는 rosbag 구독이 아직 연결되기 전이면 그대로 사라진다. 트윈 기동 뒤
+        # 첫 연산이 그렇게 bag 에서 빠져, 수집 회차의 첫 에피소드 레이블이 첫 이동 동안 시작 자세에 머물렀다.
         self._motion_pub: Optional[MotionTrajectoryPublisher] = None
         self._event_pub: Optional[MotionEventPublisher] = None
+        if self._record_motion:
+            self._motion_pub = MotionTrajectoryPublisher(node)
+            self._event_pub = MotionEventPublisher(node)
         msg_type = (JointState if command_format == COMMAND_FORMAT_JOINT_STATE
                     else Float64MultiArray)
         self._publisher = node.create_publisher(msg_type, self._command_topic, qos_depth)
@@ -381,7 +385,7 @@ class TrajectoryStreamer:
 
     def _publish_event(self, ctx: MotionContext, *, result: str, reason: str = '',
                        truncated_at_sec: Optional[float] = None) -> None:
-        """연산 이벤트를 한 건 발행한다 (R2). 발행자는 처음 쓸 때 만든다."""
+        """연산 이벤트를 한 건 발행한다 (R2). 발행자는 생성자가 만들어 둔다."""
         if not self._record_motion:
             return
         if self._event_pub is None:

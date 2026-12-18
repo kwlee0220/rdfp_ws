@@ -109,7 +109,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
             **kwargs: :class:`MoveGroupClient` 생성자 인자.
         """
         super().__init__(node, **kwargs)
-        # 퍼블리셔를 미리 만들지 않도록 스트리머는 lazy 생성한다.
+        # 스트리머는 아래(속성을 다 정한 뒤)에서 만든다.
         self._arm_command_topic = arm_command_topic
         self._arm_command_joint_names = arm_command_joint_names
         self._arm_command_format = arm_command_format
@@ -118,7 +118,12 @@ class MoveGroupJgpcClient(MoveGroupClient):
         self._streamer: Optional[TrajectoryStreamer] = None
         # R2 연산 이벤트. **계획 실패 전용이다** — 실행 결과는 스트리머가 낸다
         # (잘렸는지를 아는 자리가 거기뿐이다, R2 설계 §3.2).
-        self._event_pub: Optional[MotionEventPublisher] = None
+        self._event_pub: Optional[MotionEventPublisher] = MotionEventPublisher(node)
+        # 스트리머도 여기서 만든다 — 그 생성자가 R1 · R2 발행자를 만든다.
+        # **처음 쓸 때 만들면 첫 메시지가 녹화에서 빠진다** (2026-12-18) — QoS 가 VOLATILE 이라
+        # 막 생긴 발행자의 첫 메시지는 rosbag 구독이 아직 연결되기 전이면 그대로 사라진다. 트윈 기동 뒤
+        # 첫 연산이 그렇게 bag 에서 빠져, 수집 회차의 첫 에피소드 레이블이 첫 이동 동안 시작 자세에 머물렀다.
+        self._get_streamer()
 
     # ----- Lifecycle ------------------------------------------------------
 
@@ -691,7 +696,7 @@ class MoveGroupJgpcClient(MoveGroupClient):
             result=RESULT_FAILED, reason=reason)
 
     def _get_streamer(self) -> TrajectoryStreamer:
-        """궤적 스트리머를 lazy 생성한다 (명령 퍼블리셔도 이때 만들어진다)."""
+        """궤적 스트리머. 생성자가 만들어 둔다(없으면 지금 만든다)."""
         if self._streamer is None:
             self._streamer = TrajectoryStreamer(self._node, command_topic=self._arm_command_topic,
                                                 joint_names=self._arm_command_joint_names,

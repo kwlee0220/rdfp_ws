@@ -109,11 +109,12 @@ class MoveGroupJtcClient(MoveGroupClient):
         """
         super().__init__(node, **kwargs)
         self._execute_trajectory_action = execute_trajectory_action
-        # R1 실행 궤적 채널. 처음 쓸 때 만든다 — 발행하지 않는 사용처에
-        # 쓸데없는 발행자를 남기지 않기 위해서다.
-        self._motion_pub: Optional[MotionTrajectoryPublisher] = None
-        # R2 연산 이벤트 채널. 같은 이유로 지연 생성한다.
-        self._event_pub: Optional[MotionEventPublisher] = None
+        # R1 실행 궤적 · R2 연산 이벤트 채널. **여기서 미리** 만든다.
+        # **처음 쓸 때 만들면 첫 메시지가 녹화에서 빠진다** (2026-12-18) — QoS 가 VOLATILE 이라
+        # 막 생긴 발행자의 첫 메시지는 rosbag 구독이 아직 연결되기 전이면 그대로 사라진다. 트윈 기동 뒤
+        # 첫 연산이 그렇게 bag 에서 빠져, 수집 회차의 첫 에피소드 레이블이 첫 이동 동안 시작 자세에 머물렀다.
+        self._motion_pub: Optional[MotionTrajectoryPublisher] = MotionTrajectoryPublisher(node)
+        self._event_pub: Optional[MotionEventPublisher] = MotionEventPublisher(node)
         # 컨트롤러 액션의 CancelGoal 서비스. goal 핸들을 소유하지 않아도 취소를
         # 보낼 수 있는 유일한 경로다 (:meth:`cancel` 참조).
         self._controller_cancel_service = f'{controller_action}/_action/cancel_goal'
