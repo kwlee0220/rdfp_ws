@@ -28,7 +28,7 @@
    - [5.6 프레임 누락 시 슬롯 발행 트리거 선택](#56-프레임-누락-시-슬롯-발행-트리거-선택)
    - [5.7 에피소드(회차) 초기화](#57-에피소드회차-초기화)
 6. [검증 및 실험 계획](#6-검증-및-실험-계획)
-7. [향후 확장 — FunctionBay 단계의 변경 사항](#7-향후-확장--functionbay-단계의-변경-사항)
+7. [FunctionBay 단계 — 격자 밖 프레임 보간 (2026-12-17 구현)](#7-functionbay-단계--격자-밖-프레임-보간-2026-12-17-구현)
 - [부록 A. 확인 근거](#부록-a-확인-근거)
 - [부록 B. 관련 문서](#부록-b-관련-문서)
 
@@ -39,7 +39,7 @@
 - **기법 정의**: ACT는 단일 관측으로 미래 $k$ 스텝의 행동 시퀀스(action chunk)를 예측한다(본 프로젝트 기준 $k = 20$, 스텝 간격 $\text{step} = 100\text{ ms}$, 총 $2.0\text{ s}$). **Temporal Ensembling**은 매 스텝 추론을 수행하고, 동일한 미래 목표 시점을 가리키는 여러 chunk의 예측값을 지수 가중 평균하여 최종 명령을 산출하는 **추론 전용(학습 무관)** 기법이다.
 - **기존 구현의 한계**: `lerobot==0.4.4`의 `ACTTemporalEnsembler`는 **메서드 호출 1회 = 1스텝 경과**로 가정한다. 반면 본 프로젝트의 행동 레이블은 **물리 시간**($\tau_j = t_i + \Delta + j \times 100\text{ ms}$)으로 정의되어 있으므로, 카메라 프레임이 누락되거나 콜백이 지연되면 앙상블 버퍼의 시간 위상이 어긋난다. 이때 예외나 경고는 발생하지 않는다.
 - **권고 방식**: **(b) Timestamp 인덱스 앙상블**을 추론 노드(P1)에 직접 구현하고, **(c) 앙상블 미사용**을 성능 비교 기준선(baseline)으로 함께 구현한다. 구현 시 `policy.select_action()` 대신 `policy.predict_action_chunk()`를 호출하여 `lerobot` 내부의 앙상블러와 행동 큐를 모두 우회한다(§5).
-- **전제 조건 실측**: Isaac 환경에서는 카메라 프레임 stamp 14,425개가 모두 동일 위상의 $100\text{ ms}$ 격자 위에 있으며, 프레임 간격도 예외 없이 $100\text{ ms}$의 정수배(최대 $600\text{ ms}$)임을 실측으로 확인했다(부록 A.1).
+- **전제 조건 실측**: Isaac 환경에서는 카메라 프레임 stamp 14,425개가 모두 동일 위상의 $100\text{ ms}$ 격자 위에 있으며, 프레임 간격도 예외 없이 $100\text{ ms}$의 정수배(최대 $600\text{ ms}$)임을 실측으로 확인했다(부록 A.1). **벽시계 카메라(FunctionBay · 실기)는 격자에 오지 않으므로** chunk 를 격자 칸에 선형 보간해 넣는다(§7, 2026-12-17).
 
 | 핵심 항목 | 본 프로젝트 기준값 / 결정 | 근거 위치 |
 |---|---|---|
@@ -47,6 +47,7 @@
 | 채택 방식 / 비교 기준선 | **(b) Timestamp 인덱스 앙상블** / (c) 앙상블 미사용 | §4, [추론기_배치_스택_구성.md](추론기_배치_스택_구성.md) §5.2 |
 | 정책 호출 메서드 | `policy.predict_action_chunk(batch)` (`select_action` 미사용) | §3.1, §5.4 |
 | 추론 지연 예산 | $< 100\text{ ms}$ (프레임 수신 ~ 명령 발행) | §5.6, §6 |
+| 격자 밖 프레임 | `frame_grid`: sim 시계면 `strict`(멈춤), 벽시계면 `resample`(칸에 선형 보간) — 기본 `auto` | §5.2, §7 |
 | 미확정 설계 항목 | 프레임 누락 시 발행 트리거(격자 타이머 vs 다점 궤적) | §5.6, [열린_결정.md](열린_결정.md) O-23 |
 
 ---
@@ -194,7 +195,8 @@ $$n(t) = \operatorname{round}\!\left(\frac{t - t_{\text{ref}}}{\text{step}}\righ
 
 **부동소수점 비교 및 격자 검증 규칙**:
 - 실측 stamp에는 $1\text{--}2\text{ ns}$ 수준의 반올림 오차가 존재하므로(부록 A.1) `==` 비교 대신 반올림(`round`)을 사용한다.
-- 정규화 잔차 $\left|\frac{t - t_{\text{ref}}}{\text{step}} - n\right|$가 허용 임계값(예: $0.1$, 즉 $10\text{ ms}$)을 초과하면 격자가 깨진 것으로 판정하고 예외를 발생시키거나 경고한다. 이를 통해 sim 시계 이상이나 FunctionBay식 비격자 프레임이 조용히 섞이는 상황을 즉시 감지할 수 있다.
+- 정규화 잔차 $\left|\frac{t - t_{\text{ref}}}{\text{step}} - n\right|$가 허용 임계값($0.1$, 즉 $10\text{ ms}$)을 초과하면 격자가 깨진 것으로 판정하고 정책을 끈다(`OffGridError`). 이를 통해 sim 시계 이상이 조용히 섞이는 상황을 즉시 감지할 수 있다.
+- **이 엄격 판정은 sim 시계(Isaac)에만 쓴다** — 노드 파라미터 `frame_grid` 가 `strict` 일 때다. 벽시계 카메라(펑션베이 · 실기)는 프레임이 격자에 오지 않는 것이 정상이라 `resample` 로 chunk 를 격자 칸에 보간해 넣는다(§7). 기본 `auto` 가 백엔드 프로파일의 `use_sim_time` 으로 고른다.
 
 ### 5.3 `TimestampEnsembler` 구현 참고 코드
 
@@ -376,14 +378,40 @@ sequenceDiagram
 
 ---
 
-## 7. 향후 확장 — FunctionBay 단계의 변경 사항
+## 7. FunctionBay 단계 — 격자 밖 프레임 보간 (2026-12-17 구현)
 
-FunctionBay 시뮬레이터의 카메라는 설정 $10\text{ Hz}$ 대비 실측 주기가 **$9.54\text{--}9.60\text{ Hz}$**이며 stamp가 $100\text{ ms}$ 정수 격자 위에 있지 않다. 따라서 §5.2의 반올림 격자 검증이 즉시 실패한다. FunctionBay 단계(②) 진입 시 다음 두 가지 중 하나로 앙상블러를 확장한다.
+FunctionBay 카메라는 벽시계 stamp이고 주기가 정확히 $10\text{ Hz}$가 아니다 — `MMR-Build_261214` `t1`에서 실측 $10.2\text{--}10.5\text{ Hz}$(학습 데이터 평균 $10.53\text{ Hz}$), 간격도 프레임마다 흔들린다(옛 빌드는 $9.54\text{--}9.60\text{ Hz}$). 그래서 §5.2의 엄격 판정이 **둘째 프레임에서** 실패했다(실측 잔차 $0.118$ 스텝, 활성 $0.5\text{ s}$ 만에 정지). 실기 카메라도 같다 — 지터가 없어도 주기가 $0.1\,\%$만 어긋나면 프레임당 $0.1\text{ ms}$씩 밀려 $10\text{ s}$ 뒤 $10\text{ ms}$ 한도를 넘는다.
 
-1. **고정 격자 + 선형 보간**: 앙상블 버퍼는 $100\text{ ms}$ 고정 격자로 유지하되, 각 chunk의 목표 시점 $\tau_j$를 격자점으로 보간하여 누적한다.
-2. **비격자 시간 근접도 가중**: 고정 슬롯 없이 임의의 목표 시점 주변에 기여하는 예측들을 시간 거리에 따라 가중 평균한다.
+**택한 방식은 아래 1번(고정 격자 + 선형 보간)이다.**
 
-또한 FunctionBay에는 JTC가 없으므로 어댑터(P2)가 슬롯 사이를 직접 보간하여 프로파일의 `arm_command.publish_rate`(예: $50\text{ Hz}$)로 스트리밍하고 중력 보상을 적용해야 한다([추론기_배치_스택_구성.md](추론기_배치_스택_구성.md) §1.1). 상세 설계는 ② 착수 시점에 확정한다.
+1. **고정 격자 + 선형 보간 (채택)**: 출력 격자(첫 프레임 기준 $100\text{ ms}$ 칸)는 그대로 두고, chunk 를 그 칸들에 보간해 넣는다.
+2. **비격자 시간 근접도 가중 (미채택)**: 칸 없이 목표 시점 주변의 예측을 시간 거리로 가중한다 — 출력 · 어댑터 · 프레임 누락 처리(§5.6)가 모두 칸을 전제로 하므로 바꿀 것이 많다.
+
+반올림으로 가장 가까운 칸에 넣는 방식도 쓰지 않았다. 예측을 최대 $50\text{ ms}$ 밀어 넣게 되고, 주기가 $10\text{ Hz}$가 아니면 프레임이 격자 위를 미끄러져 두 프레임이 한 칸에 겹치거나 칸을 건너뛴다. 학습 레이블은 원래 프레임 시각 기준 $\tau_j = t_i + \Delta + j \cdot \text{step}$에서 만든 것이라 격자에 묶여 있지 않으므로, 시간 기준 보간이 레이블의 정의와 맞는다.
+
+**보간 규칙** (`planner.py`, `resample=True`): 프레임 $i$의 연속 격자 좌표를
+
+$$x_i = \frac{t_i - t_{\text{ref}}}{\text{step}}$$
+
+로 두면 chunk 의 $j$번째 점은 좌표 $x_i + \delta_{\text{steps}} + j$에 있다. 칸 $n$($\lceil x_i + \delta_{\text{steps}} \rceil \le n \le x_i + \delta_{\text{steps}} + k - 1$)마다 $u = n - x_i - \delta_{\text{steps}}$, $q = \lfloor u \rfloor$로
+
+$$\hat a_n = (1 - (u - q))\, a_{i,q} + (u - q)\, a_{i,q+1}$$
+
+을 그 칸에 넣는다. chunk 범위 밖의 칸은 채우지 않는다(외삽 없음). 그 뒤는 엄격 모드와 같다 — (b)는 칸마다 도착 순서 가중치 $\exp(-m \cdot i)$로 누적하고(§5.3), (c)는 앞 $n$칸을 채운 뒤 $\lceil x + \delta_{\text{steps}} \rceil$가 계획 끝에 닿으면 다시 추론한다. 프레임 좌표가 앞으로 가지 않으면 거부하는 것도 같다. 격자 위 프레임($x_i$가 정수)이면 $u$가 정수라 엄격 모드와 **같은 값**을 낸다(시험 `test_resample_matches_strict_on_grid`).
+
+**모드 선택** — 노드 파라미터 `frame_grid`:
+
+| 값 | 동작 |
+|---|---|
+| `auto` (기본) | 백엔드 프로파일이 `use_sim_time` 이면 `strict`, 아니면 `resample`. 기동 로그 `ready (… frame grid …)` 에 고른 값이 나온다 |
+| `strict` | §5.2 — 격자 밖 프레임이면 정책을 끈다. Isaac 에서 벗어나면 고장이다 |
+| `resample` | 위 보간 |
+
+**한계**: 보간된 예측도 도착 순서로만 가중한다 — 그 칸에서 얼마나 떨어진 두 점으로 보간됐는지는 가중치에 넣지 않았다. 실기에서는 stamp가 노출 시각인지 수신 시각인지가 별도 문제다 — 학습 데이터와 배치가 같은 기준이어야 한다.
+
+**실측** (2026-12-17, 펑션베이 `t1`, `peg_v2v3` 체크포인트): P3 통과(카메라 $10.38\text{ Hz}$ vs 학습 $10.53\text{ Hz}$), 정책이 $60\text{ s}$ 상한까지 멈추지 않았고 어댑터가 회당 약 600 건의 다점 궤적을 받아 팔이 명령을 $0.04\text{ rad}$ 이내로 따랐다.
+
+FunctionBay에는 JTC가 없으므로 어댑터(P2)가 목표 열을 기억해 프로파일 `arm_command.publish_rate`($50\text{ Hz}$)로 선형 보간 자세를 직접 스트리밍하고 중력 보상을 더한다([추론기_배치_스택_구성.md](추론기_배치_스택_구성.md) §4.4 항목 6).
 
 ---
 
@@ -435,6 +463,7 @@ ORDER BY 2 DESC;
 | `lerobot==0.4.4` | `policies/act/modeling_act.py:165~253` | `ACTTemporalEnsembler` — $w_i = \exp(-m \cdot i)$, $i = 0$이 가장 오래된 예측, online 평균, 호출마다 0번 슬롯 소비 |
 | `lerobot==0.4.4` | `policies/act/configuration_act.py:139` | `temporal_ensemble_coeff` 설정 시 `n_action_steps == 1` 강제 (`NotImplementedError`) |
 | `lerobot==0.4.4` | `policies/act/processor_act.py:56~72` | 전처리기: `RenameObservations` → `AddBatchDimension` → `Device` → `Normalizer`, 후처리기: `UnnormalizerProcessorStep` → `DeviceProcessorStep(device="cpu")` |
+| `rdfp` | `src/rdfp/rdfp/inference/planner.py` (`SlotGrid.position`, `SlotPlanner._resampled`, `make_planner(resample=…)`) · `act_inference_node.py` (`frame_grid`) | 격자 밖 프레임 보간(§7) |
 | `rdfp-train` | `src/rdfp_train/dataset.py:298~325` | `lerobot_stats()` — 팔 통계 유지, 그리퍼 one-hot 3차원은 $\text{mean} = 0, \text{std} = 1$ 설정 |
 
 ---

@@ -199,6 +199,22 @@ variables:
       qos: { reliability: reliable, durability: transient_local, depth: 1 }
     staleness_ms: null
 
+  # 학습된 정책(ACT 추론 노드 P1)이 팔을 움직이고 있는가 — panda01 과 같은 정의다(2026-12-17).
+  # 노드가 `~/active` 를 TRANSIENT_LOCAL 로 내므로 durability 를 맞춘다. 노드가 없으면 값이 영영
+  # 오지 않는다(NO_DATA) — 정책을 안 쓰는 운용에서는 그것이 정상이다.
+  - name: policy_active
+    description: >-
+      학습된 정책(추론 노드)이 지금 팔을 움직이고 있는지 — data 가 true 면 켜져 있다.
+      **true 인 동안 팔 연산(move_*)을 부르지 않는다** — 정책과 같은 명령 채널을 두고 싸운다.
+      켜고 끄는 것은 set_policy_active 다. 노드가 스스로 끄기도 하므로(켜진 시간 상한)
+      평가 중에는 이 값으로 정책이 아직 도는지 확인한다. 추론 노드가 없으면 값이 없다.
+    source:
+      type: topic
+      topic: /act_inference/active
+      msg: std_msgs/msg/Bool
+      qos: { reliability: reliable, durability: transient_local, depth: 1 }
+    staleness_ms: null
+
   # 고정물(구멍·트레이) 목록. **`/tf` 에도 `/scene/objects` 에도 없는 것들이다** —
   # 벤더가 `static="false"` 인 body 만 TF 로 내보내고, `/scene/objects` 는 조작 대상
   # 전용이라 고정물을 구분할 필드가 없다. 그래서 조회할 프레임 자체가 없고, 이 변수가
@@ -552,3 +568,31 @@ operations:
         metadata: { type: object }
       additionalProperties: false
     sync_timeout_sec: 5.0
+
+  # --- 정책 (추론 노드 P1 · 어댑터 P2 — docs/learning/추론기_배치_스택_구성.md §8) ---
+  # panda01 과 같은 정의다(2026-12-17). 펑션베이에서는 어댑터가 스트리밍 모드로
+  # `/input/panda_joint` 에 낸다. 거절은 PRECONDITION_FAILED 로 온다.
+  - name: set_policy_active
+    description: >-
+      학습된 정책(추론 노드)을 켜거나 끈다 — active=true 면 정책이 카메라 영상을 보고 팔과
+      그리퍼를 움직이기 시작하고, false 면 그 자리에 멈춘다. **켜기 전에** reset_scene 과
+      ready 복귀를 끝내고, **켜져 있는 동안 팔 연산(move_*)을 부르지 않는다.**
+      켤 때마다 정책 상태를 비운다(회차 시작). 노드가 아직 카메라 주기를 재는 중이거나
+      학습 규약과 배치 조건이 어긋나면 PRECONDITION_FAILED 로 거절하며 사유를 준다 —
+      주기 측정 중이면 몇 초 뒤 다시 부른다. 노드는 켜진 시간 상한이 지나면 스스로 끈다
+      (policy_active 로 확인한다).
+    kind: sync
+    # 팔 연산이 도는 중에는 켜지 않는다 — 켜진 뒤의 배타는 트윈이 못 지킨다(위 설명).
+    resource: arm
+    idempotent: true
+    backend:
+      service: /act_inference/enable
+      service_type: std_srvs/srv/SetBool
+    inputs_schema:
+      type: object
+      required: [active]
+      properties:
+        active: { type: boolean }
+      additionalProperties: false
+    # 켤 때 노드가 GPU 예열(첫 추론 0.1 ~ 0.3 s)을 하고 응답한다.
+    sync_timeout_sec: 10.0

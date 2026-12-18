@@ -5,6 +5,7 @@
 #   ./scripts/run_act_inference.sh --checkpoint ~/development/rdfp/rdfp-train/outputs/act/final
 #   ./scripts/run_act_inference.sh --checkpoint <dir> --backend panda_isaac --mode chunk
 #   ./scripts/run_act_inference.sh --checkpoint <dir> -- -p horizon_steps:=15   # `--` 뒤는 노드 파라미터
+#   (`frame_grid` 는 기본 auto — 백엔드가 벽시계(펑션베이)면 격자 밖 프레임을 보간한다. 강제: `-- -p frame_grid:=strict`)
 #
 # 켜기 · 끄기 (출력은 비공개 토픽이라 팔은 움직이지 않는다 — 어댑터 P2 가 JTC 로 넘긴다):
 #   ros2 run robot_control joint_target_adapter_node --ros-args -p backend:=panda_isaac   # P2

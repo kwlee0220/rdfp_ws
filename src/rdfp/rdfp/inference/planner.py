@@ -12,6 +12,12 @@
 평균한다(오류 없이 동작만 흐려진다). 여기서는 프레임 stamp 를 100 ms 격자의 슬롯 번호로
 바꾸어 칸을 정한다.
 
+**격자 밖 프레임은 보간해 넣는다 (``resample``, 2026-12-17).** 펑션베이는 벽시계 timestamp 이고
+카메라가 정확히 10 Hz 가 아니라(실측 10.2~10.5 Hz, 간격도 흔들린다) 둘째 프레임부터 격자를 벗어난다.
+학습 레이블은 프레임마다 ``t_frame + δ + j·T_a`` 시점의 계획이므로(격자가 아니다), chunk 를 그 시점들
+위의 연속 궤적으로 보고 출력 격자(첫 프레임 기준 100 ms)의 칸 값을 선형 보간한다. 엄격 모드(기본)는
+지금처럼 격자 밖 프레임에서 멈춘다 — Isaac 은 sim 시계라 격자에 있어야 하고, 벗어나면 고장이다.
+
 값은 **정규화 공간**의 행동 벡터다(numpy). 역정규화는 내보낼 값에만 건다 — 평균과
 역정규화(affine)는 순서를 바꿔도 같다(설명서 §3.3).
 """
@@ -64,6 +70,12 @@ class SlotGrid:
                                f'(t_ref {self.t_ref:.9f}, residual {abs(x - n):.3f} step)')
         return n
 
+    def position(self, t: float) -> float:
+        """stamp ``t`` 의 연속 격자 좌표(슬롯 단위). 첫 호출이 기준점을 잡는다 — 허용 오차를 보지 않는다."""
+        if self.t_ref is None:
+            self.t_ref = t
+        return (t - self.t_ref) / self.step
+
     def time(self, n: int) -> float:
         """슬롯 ``n`` 의 목표 timestamp."""
         if self.t_ref is None:
@@ -74,7 +86,8 @@ class SlotGrid:
 class SlotPlanner:
     """슬롯 → 정규화 행동 값. 두 방식의 공통 부분이다."""
 
-    def __init__(self, chunk_len: int, step: float, delta: float) -> None:
+    def __init__(self, chunk_len: int, step: float, delta: float, resample: bool = False) -> None:
+        self.resample = resample
         if chunk_len <= 0:
             raise ValueError(f'chunk_len must be positive, got {chunk_len}')
         self.chunk_len = chunk_len
@@ -88,6 +101,7 @@ class SlotPlanner:
         """회차 시작 — 기준점과 쌓인 값을 모두 비운다."""
         self.grid.reset()
         self._last_frame_slot = None
+        self._last_x: Optional[float] = None
         self._values = {}
 
     def wants(self, t_frame: float) -> bool:
@@ -132,6 +146,31 @@ class SlotPlanner:
             raise NonMonotonicFrameError(f'non-monotonic frame slot: {n0} <= {self._last_frame_slot}')
         return n0
 
+    def _frame_position(self, t_frame: float) -> float:
+        """보간 모드의 프레임 좌표. 앞으로 가지 않으면 거부한다."""
+        x = self.grid.position(t_frame)
+        if self._last_x is not None and x <= self._last_x:
+            raise NonMonotonicFrameError(f'non-monotonic frame position: {x:.3f} <= {self._last_x:.3f}')
+        return x
+
+    def _resampled(self, x: float, chunk: np.ndarray, first: int, count: int) -> list:
+        """chunk(점 j 의 시점 = 좌표 ``x + Δ + j``)를 칸 ``first … first+count-1`` 에 선형 보간한다.
+
+        chunk 범위를 넘는 칸은 넣지 않는다(외삽하지 않는다).
+        """
+        out = []
+        last = self.chunk_len - 1
+        for n in range(first, first + count):
+            u = n - x - self.delta_steps
+            if u < -1e-9 or u > last + 1e-9:
+                break
+            u = min(max(u, 0.0), float(last))
+            k = min(int(math.floor(u)), last - 1) if last > 0 else 0
+            a = u - k
+            value = chunk[k] if last == 0 else (1.0 - a) * chunk[k] + a * chunk[k + 1]
+            out.append((n, value))
+        return out
+
     def _check_chunk(self, chunk: np.ndarray) -> np.ndarray:
         chunk = np.asarray(chunk, dtype=np.float64)
         if chunk.ndim != 2 or chunk.shape[0] < self.chunk_len:
@@ -147,8 +186,9 @@ class TimestampEnsembler(SlotPlanner):
     칸도 평균이 옳다(기여 수만 적다). 누락이 없으면 lerobot 과 같은 값을 낸다.
     """
 
-    def __init__(self, coeff: float, chunk_len: int, step: float, delta: float) -> None:
-        super().__init__(chunk_len, step, delta)
+    def __init__(self, coeff: float, chunk_len: int, step: float, delta: float,
+                 resample: bool = False) -> None:
+        super().__init__(chunk_len, step, delta, resample)
         self.coeff = coeff
 
     def reset(self) -> None:
@@ -161,19 +201,29 @@ class TimestampEnsembler(SlotPlanner):
 
     def add(self, t_frame: float, chunk: np.ndarray) -> int:
         chunk = self._check_chunk(chunk)
+        if self.resample:
+            x = self._frame_position(t_frame)
+            self._last_x = x
+            first = int(math.ceil(x + self.delta_steps - 1e-9))
+            for n, value in self._resampled(x, chunk, first, self.chunk_len):
+                self._accumulate(n, value)
+            return first - self.delta_steps
         n0 = self._frame_slot(t_frame)
         self._last_frame_slot = n0
         for j in range(self.chunk_len):
-            n = n0 + self.delta_steps + j
-            i = self._count.get(n, 0)
-            w = math.exp(-self.coeff * i)
-            if n in self._values:
-                self._values[n] = self._values[n] + w * chunk[j]
-            else:
-                self._values[n] = w * chunk[j]
-            self._wsum[n] = self._wsum.get(n, 0.0) + w
-            self._count[n] = i + 1
+            self._accumulate(n0 + self.delta_steps + j, chunk[j])
         return n0
+
+    def _accumulate(self, n: int, value: np.ndarray) -> None:
+        """칸 ``n`` 에 도착 순서 가중치로 값을 더한다."""
+        i = self._count.get(n, 0)
+        w = math.exp(-self.coeff * i)
+        if n in self._values:
+            self._values[n] = self._values[n] + w * value
+        else:
+            self._values[n] = w * value
+        self._wsum[n] = self._wsum.get(n, 0.0) + w
+        self._count[n] = i + 1
 
     def value(self, n: int) -> Optional[np.ndarray]:
         if n not in self._values:
@@ -199,8 +249,9 @@ class ChunkExecutor(SlotPlanner):
     빠지면 다음 프레임까지 계획이 끊긴다(기준선이라 보완하지 않는다).
     """
 
-    def __init__(self, n_exec: int, chunk_len: int, step: float, delta: float) -> None:
-        super().__init__(chunk_len, step, delta)
+    def __init__(self, n_exec: int, chunk_len: int, step: float, delta: float,
+                 resample: bool = False) -> None:
+        super().__init__(chunk_len, step, delta, resample)
         if not 1 <= n_exec <= chunk_len:
             raise ValueError(f'n_exec must be in [1, {chunk_len}], got {n_exec}')
         self.n_exec = n_exec
@@ -213,11 +264,23 @@ class ChunkExecutor(SlotPlanner):
     def wants(self, t_frame: float) -> bool:
         if self._plan_end is None:
             return True
+        if self.resample:
+            x = self.grid.position(t_frame)
+            return int(math.ceil(x + self.delta_steps - 1e-9)) >= self._plan_end
         n = self.grid.slot(t_frame)
         return n + self.delta_steps >= self._plan_end
 
     def add(self, t_frame: float, chunk: np.ndarray) -> int:
         chunk = self._check_chunk(chunk)
+        if self.resample:
+            x = self._frame_position(t_frame)
+            self._last_x = x
+            first = int(math.ceil(x + self.delta_steps - 1e-9))
+            planned = self._resampled(x, chunk, first, self.n_exec)
+            for n, value in planned:
+                self._values[n] = np.array(value, copy=True)
+            self._plan_end = first + len(planned)
+            return first - self.delta_steps
         n0 = self._frame_slot(t_frame)
         self._last_frame_slot = n0
         first = n0 + self.delta_steps
@@ -231,12 +294,15 @@ class ChunkExecutor(SlotPlanner):
 
 
 def make_planner(mode: str, *, chunk_len: int, step: float, delta: float, ensemble_coeff: float,
-                 chunk_exec_steps: int) -> SlotPlanner:
-    """파라미터 ``mode`` 로 방식을 고른다 — ``ensemble`` (b) · ``chunk`` (c)."""
+                 chunk_exec_steps: int, resample: bool = False) -> SlotPlanner:
+    """파라미터 ``mode`` 로 방식을 고른다 — ``ensemble`` (b) · ``chunk`` (c).
+
+    ``resample`` 이면 격자 밖 프레임의 chunk 를 격자 칸에 보간해 넣는다(모듈 머리말).
+    """
     if mode == 'ensemble':
-        return TimestampEnsembler(ensemble_coeff, chunk_len, step, delta)
+        return TimestampEnsembler(ensemble_coeff, chunk_len, step, delta, resample)
     if mode == 'chunk':
-        return ChunkExecutor(chunk_exec_steps, chunk_len, step, delta)
+        return ChunkExecutor(chunk_exec_steps, chunk_len, step, delta, resample)
     raise ValueError(f"mode must be 'ensemble' or 'chunk', got {mode!r}")
 
 

@@ -15,8 +15,12 @@ JTC 는 받아 둔 궤적을 이어 간다(발행 트리거 — 다점 궤적).
 JTC 가 받아 둔 궤적(최대 약 1 s)을 끝까지 따라간다. 그리퍼 명령(``gripper_in_topic``)도 활성일
 때만 ``gripper_out_topic`` 으로 넘긴다.
 
-JTC 백엔드(``panda_isaac`` · mock)만 지원한다. 펑션베이는 컨트롤러가 없어 어댑터가 직접 보간해
-일정 주기로 내야 한다 — 그 변형은 펑션베이 단계(②)에서 만든다.
+**스트리밍 백엔드(펑션베이, 2026-12-17)** — 컨트롤러가 없어 어댑터가 JTC 몫까지 한다. 목표 열을
+같은 가드로 거른 뒤 **기억만 하고**, 프로파일 ``arm_command.publish_rate``(50 Hz) 타이머가 그 시점의
+선형 보간 자세를 ``arm_command.topic``(``/input/panda_joint``) 으로 낸다. ``JointState`` 의
+``velocity`` 는 0 으로 채운다 — 비우면 시뮬레이터가 명령을 통째로 버린다. 우리 쪽 중력 보상이 켜진
+씬이면 스트리머와 같은 오프셋을 얹는다. 궤적 끝을 ``stream_tail_sec`` 넘기면 발행을 멈춘다 — 펑션베이
+팔은 마지막 지령을 붙든다. 비활성이 되면 지금 자세를 한 번 내고 멈춘다.
 
 시계는 백엔드 프로파일의 ``use_sim_time`` 을 따른다 — 목표 timestamp 와 ``now`` 가 같은 시계여야
 ``τ − now`` 가 성립한다.
@@ -36,11 +40,12 @@ from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rdfp_msgs.msg import GripperCommand
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Float64MultiArray
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from robot_control.backend_profiles import resolve_backend_channel
 from robot_control.backends import get_backend
+from robot_control.gravity import load_gravity_compensator
 from robot_control.ros2_utils import log_periodic
 from robot_control.target_adapter.core import (AdapterError, CommandMemory, adapt_targets,
                                                central_velocities, load_joint_limits,
@@ -48,6 +53,7 @@ from robot_control.target_adapter.core import (AdapterError, CommandMemory, adap
 
 _DEFAULT_JTC_TOPIC = '/panda_arm_controller/joint_trajectory'
 _DEFAULT_LIMITS = 'panda_real_joint_limits.yaml'
+_DEFAULT_STREAM_RATE = 50.0
 _VELOCITY_MODES = ('none', 'central')
 _WARN_INTERVAL_SEC = 2.0
 
@@ -77,7 +83,8 @@ class JointTargetAdapter(Node):
         p('active_topic', 'act_inference/active')
         p('gripper_in_topic', 'act_inference/gripper_cmd')
         p('gripper_out_topic', 'gripper_cmds')
-        p('output_topic', _DEFAULT_JTC_TOPIC)
+        p('output_topic', '')               # 비우면 JTC 는 기본 토픽, 스트리밍은 프로파일 채널
+        p('stream_tail_sec', 0.2)           # 스트리밍: 궤적 끝을 이만큼 넘기면 발행을 멈춘다
         p('joint_states_topic', 'joint_states')
         p('joint_names', [f'panda_joint{i}' for i in range(1, 8)])
         p('limits_file', '')                # 비우면 robot_control share 의 실제 스펙
@@ -93,10 +100,11 @@ class JointTargetAdapter(Node):
         self.backend = str(g('backend').value)
         if not self.backend:
             raise ValueError('parameter backend is required (e.g. panda_isaac)')
-        mode = resolve_backend_channel(self.backend)['arm_command_mode']
-        if mode != 'jtc':
-            raise ValueError(f'backend {self.backend!r} uses {mode!r}; only JTC backends are '
-                             'supported (the FunctionBay streaming adapter is not built yet)')
+        channel = resolve_backend_channel(self.backend)
+        mode = channel['arm_command_mode']
+        if mode not in ('jtc', 'jgpc'):
+            raise ValueError(f'backend {self.backend!r} uses unknown arm command mode {mode!r}')
+        self.streaming = mode == 'jgpc'
         self._follow_profile_clock()
 
         self.joint_names = [str(n) for n in g('joint_names').value]
@@ -121,8 +129,20 @@ class JointTargetAdapter(Node):
         self._warn_ts = 0.0
         self._stats = self._new_stats()
 
-        self.output_topic = str(g('output_topic').value)
-        self.arm_pub = self.create_publisher(JointTrajectory, self.output_topic, 10)
+        self.output_topic = str(g('output_topic').value) or (
+            str(channel['arm_command_topic']) if self.streaming else _DEFAULT_JTC_TOPIC)
+        self._gravity = None
+        if self.streaming:
+            self.command_format = str(channel['arm_command_format'])
+            self.stream_tail = float(g('stream_tail_sec').value)
+            rate = get_backend(self.backend).arm_command_publish_rate or _DEFAULT_STREAM_RATE
+            self.stream_rate = float(rate)
+            self._gravity = load_gravity_compensator(self.backend)
+            msg_type = JointState if self.command_format == 'joint_state' else Float64MultiArray
+            self.arm_pub = self.create_publisher(msg_type, self.output_topic, 10)
+            self.create_timer(1.0 / self.stream_rate, self._on_stream)
+        else:
+            self.arm_pub = self.create_publisher(JointTrajectory, self.output_topic, 10)
         self.grip_pub = self.create_publisher(GripperCommand, str(g('gripper_out_topic').value), 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
@@ -142,6 +162,11 @@ class JointTargetAdapter(Node):
             f'(backend={self.backend}, velocity_scale={self.velocity_scale}, '
             f'margin={self.margin} rad, min_lead={self.min_lead} s, '
             f'velocity_mode={self.velocity_mode}, limits={limits_file}: {lim})')
+        if self.streaming:
+            self.get_logger().info(
+                f'streaming mode ({self.backend}): {self.command_format} at {self.stream_rate:g} '
+                f'Hz, tail {self.stream_tail} s, gravity offset '
+                f'{"on" if self._gravity is not None else "off (none for this scene)"}')
 
     # ----- 시계 ---------------------------------------------------------------
 
@@ -227,7 +252,9 @@ class JointTargetAdapter(Node):
         if result.empty:
             st['rejected'] += 1
             return  # JTC 는 받아 둔 궤적을 이어 간다
-        self.arm_pub.publish(self._build(result, reference, clock_now.to_msg()))
+        if not self.streaming:
+            self.arm_pub.publish(self._build(result, reference, clock_now.to_msg()))
+        # 스트리밍은 기억만 한다 — 타이머가 보간해 낸다(`_on_stream`).
         self.memory.record(now, reference, result.absolute_times, result.positions)
         st['points'].append(len(result.times))
         st['lead_ms'].append(result.times[0] * 1e3)
@@ -262,6 +289,31 @@ class JointTargetAdapter(Node):
             out.points.append(pt)
         return out
 
+    # ----- 스트리밍 (펑션베이) ----------------------------------------------------
+
+    def _on_stream(self) -> None:
+        """지금 시각의 명령 자세를 낸다. 궤적 끝을 ``stream_tail`` 넘기면 멈춘다(팔이 붙든다)."""
+        if not self.active or self.memory.empty:
+            return
+        now = self._now()
+        if now > self.memory.end + self.stream_tail:
+            return
+        self.arm_pub.publish(self._build_command(self.memory.position_at(now)))
+
+    def _build_command(self, positions):
+        """스트리밍 명령 한 개. ``velocity`` 를 0 으로 채운다 — 비우면 펑션베이가 버린다."""
+        q = [float(v) for v in positions]
+        if self._gravity is not None:
+            q = list(self._gravity.compensate(q))
+        if self.command_format == 'joint_state':
+            msg = JointState()
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.name = list(self.joint_names)
+            msg.position = q
+            msg.velocity = [0.0] * len(q)
+            return msg
+        return Float64MultiArray(data=q)
+
     # ----- 정지 · 감시 ---------------------------------------------------------
 
     def _hold(self) -> None:
@@ -269,6 +321,10 @@ class JointTargetAdapter(Node):
         if self.memory.empty:
             return
         q = self.memory.position_at(self._now())
+        if self.streaming:
+            self.arm_pub.publish(self._build_command(q))
+            self.memory.clear()
+            return
         out = JointTrajectory()
         out.joint_names = list(self.joint_names)
         pt = JointTrajectoryPoint()
@@ -283,7 +339,7 @@ class JointTargetAdapter(Node):
             return
         idle = self._now() - self.last_input
         if idle > self.stale_warn:
-            self._warn(f'active but no targets for {idle:.2f} s — the controller stops at the '
+            self._warn(f'active but no targets for {idle:.2f} s — the arm stops at the '
                        'end of the last trajectory')
 
     def _log_other_publishers(self) -> None:

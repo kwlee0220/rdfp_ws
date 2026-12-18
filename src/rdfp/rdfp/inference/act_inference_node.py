@@ -127,9 +127,11 @@ class ActInferenceNode(Node):
         if self.runner.state_dim != n_arm + 1:
             raise ValueError(f'state dim {self.runner.state_dim} != arm {n_arm} + gripper width 1')
 
+        self.frame_grid = self._resolve_frame_grid(p('frame_grid').value)
         self.planner = make_planner(
             p('mode').value, chunk_len=self.runner.chunk_size, step=self.step_sec, delta=self.delta_sec,
-            ensemble_coeff=float(p('ensemble_coeff').value), chunk_exec_steps=int(p('chunk_exec_steps').value))
+            ensemble_coeff=float(p('ensemble_coeff').value), chunk_exec_steps=int(p('chunk_exec_steps').value),
+            resample=self.frame_grid == 'resample')
         self.mode = p('mode').value
         self.latch = GripperLatch(spec.gripper_symbols)
         self.joints = JointStateBuffer(spec.arm_joints)
@@ -163,10 +165,22 @@ class ActInferenceNode(Node):
             self.create_timer(0.01, self._on_pending_deadline)
         extra = f' + extra {self.extra_topics}' if self.extra_topics else ''
         self.get_logger().info(
-            f'ready (mode {self.mode}, horizon {self.horizon_steps} steps, camera {self.camera_topic}{extra}, '
+            f'ready (mode {self.mode}, frame grid {self.frame_grid}, horizon {self.horizon_steps} steps, '
+            f'camera {self.camera_topic}{extra}, '
             f'outputs ~/arm_targets ~/gripper_cmd) — call ~/enable to start')
 
     # ----- 파라미터 · 시계 ------------------------------------------------------
+
+    def _resolve_frame_grid(self, value: str) -> str:
+        """``frame_grid`` 를 ``strict`` · ``resample`` 로 정한다. ``auto`` 는 백엔드 시계를 본다."""
+        value = str(value or 'auto')
+        if value not in ('auto', 'strict', 'resample'):
+            raise ValueError(f"frame_grid must be 'auto', 'strict' or 'resample', got {value!r}")
+        if value != 'auto':
+            return value
+        if self.backend and not get_backend(self.backend).use_sim_time:
+            return 'resample'
+        return 'strict'
 
     def _declare_parameters(self) -> None:
         self.declare_parameter('checkpoint_dir', '')
@@ -185,6 +199,9 @@ class ActInferenceNode(Node):
         self.declare_parameter('joint_states_topic', 'joint_states')
         self.declare_parameter('gripper_states_topic', 'gripper_states')
         self.declare_parameter('backend', '')
+        # 프레임 timestamp 격자 — auto: 백엔드가 sim 시계면 strict(Isaac — 격자 밖이면 멈춘다), 벽시계면
+        # resample(펑션베이 — chunk 를 격자 칸에 보간해 넣는다). planner 머리말 참고.
+        self.declare_parameter('frame_grid', 'auto')
         self.declare_parameter('camera_hz_window', 30)
         self.declare_parameter('camera_hz_tol', 0.2)
         self.declare_parameter('max_duration_sec', 60.0)         # 0 이면 끄지 않는다

@@ -125,3 +125,56 @@ def test_gripper_latch_emits_only_on_change():
     assert latch.update(np.array([0.2, 0.1, 0.7])) == 'grasp'
     with pytest.raises(ValueError):
         latch.update(np.array([1.0, 0.0]))
+
+
+# ----- 격자 밖 프레임 보간 (resample, 2026-12-17 펑션베이) ----------------------------------
+
+def _ramp(t0: float, chunk_len: int = 20, step: float = 0.1, delta: float = 0.1) -> np.ndarray:
+    """점 j 의 값 = 그 목표 시점(초) — 보간이 맞으면 칸 값이 곧 칸의 시각이다."""
+    return np.array([[t0 + delta + j * step] for j in range(chunk_len)])
+
+
+@pytest.mark.parametrize('mode', ['ensemble', 'chunk'])
+def test_resample_matches_strict_on_grid(mode) -> None:
+    """프레임이 격자 위에 있으면 보간 모드도 엄격 모드와 같은 값을 낸다."""
+    kw = dict(chunk_len=20, step=0.1, delta=0.1, ensemble_coeff=0.01, chunk_exec_steps=10)
+    strict = make_planner(mode, **kw)
+    loose = make_planner(mode, resample=True, **kw)
+    for k in range(5):
+        t = 100.0 + 0.1 * k
+        chunk = np.random.default_rng(k).normal(size=(20, 3))
+        if strict.wants(t):
+            assert loose.wants(t)
+            assert strict.add(t, chunk) == loose.add(t, chunk)
+    for n in range(0, 25):
+        a, b = strict.value(n), loose.value(n)
+        assert (a is None) == (b is None)
+        if a is not None:
+            assert np.allclose(a, b)
+
+
+def test_resample_puts_off_grid_chunks_on_the_grid_by_time() -> None:
+    """펑션베이 실측처럼 약 96 ms 간격으로 흔들리는 프레임도 칸 값이 칸의 시각이 된다.
+
+    엄격 모드는 둘째 프레임에서 `OffGridError` 로 멈췄다(잔차 0.118 스텝).
+    """
+    planner = make_planner('ensemble', chunk_len=20, step=0.1, delta=0.1, ensemble_coeff=0.01,
+                           chunk_exec_steps=10, resample=True)
+    t0 = 1000.0
+    stamps = [t0, t0 + 0.0962, t0 + 0.1881, t0 + 0.2903, t0 + 0.3790]
+    for t in stamps:
+        first = planner.first_target_slot(planner.add(t, _ramp(t)))
+        assert planner.grid.time(first) >= t + 0.1 - 1e-9, '첫 칸은 프레임 + δ 보다 앞서지 않는다'
+    for n in range(1, 20):
+        v = planner.value(n)
+        assert v is not None
+        assert v[0] == pytest.approx(planner.grid.time(n), abs=1e-9)
+
+
+def test_resample_still_rejects_frames_that_do_not_move_forward() -> None:
+    from rdfp.inference.planner import NonMonotonicFrameError
+    planner = make_planner('ensemble', chunk_len=20, step=0.1, delta=0.1, ensemble_coeff=0.01,
+                           chunk_exec_steps=10, resample=True)
+    planner.add(5.0, _ramp(5.0))
+    with pytest.raises(NonMonotonicFrameError):
+        planner.add(5.0, _ramp(5.0))
